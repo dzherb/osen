@@ -19,6 +19,35 @@ make run    # go run ./examples/basic/
 **Always run `make fmt` then `make lint` before committing.** The CI will
 reject unformatted code and lint errors.
 
+## Commit style
+
+Use [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+<type>(<scope>): <subject>
+
+<body>        # optional, wrap at 72 chars
+```
+
+**Types:** `feat` · `fix` · `refactor` · `test` · `docs` · `chore`
+
+**Scope** is the package or area changed: `engine`, `collision`, `network`,
+`examples`, `build`, etc. Omit when the change is truly cross-cutting.
+
+**Subject:** imperative, lowercase, no trailing period, ≤ 72 chars total
+including type and scope.
+
+```
+feat(engine): add Engine.Paused for scene-level pause
+fix(collision): clear exited map after one frame
+refactor(examples): remove PausableLevel, use Engine.Paused
+test(engine): add testify tests for collision and network
+docs(claude): add conventional commits rules
+chore(build): add make test target
+```
+
+Breaking changes: add `!` after the type/scope and explain in the body.
+
 ## Tests
 
 Tests live alongside sources in `engine/` as `package engine` (white-box —
@@ -50,7 +79,7 @@ engine/
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
   game.go       — Engine (wraps ebiten.Game)
 examples/
-  basic/main.go — Player, HealthBar, Orbiter, PausableLevel demo
+  basic/main.go — Player, HealthBar, Orbiter demo + scene/pause switcher
 ```
 
 ### Key design choices
