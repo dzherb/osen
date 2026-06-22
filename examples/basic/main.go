@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"image/color"
 	"log"
 	"math"
@@ -52,13 +53,15 @@ func (g *ExampleGame) Run() error {
 func newFirstLevel() engine.Node {
 	scene := engine.NewScene()
 
+	scene.AddChild(newTileGround())
+
 	player := NewPlayer()
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(1)
 	scene.AddChild(player)
 
 	wallImg := ebiten.NewImage(20, 200)
-	wallImg.Fill(color.RGBA{R: 120, G: 120, B: 120, A: 255})
+	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
 	wall := engine.NewSprite(wallImg)
 	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
 	scene.AddChild(wall)
@@ -87,6 +90,55 @@ func newSecondLevel() engine.Node {
 	wall.AddChild(wallHitbox)
 
 	return scene
+}
+
+// --- Tile ground ------------------------------------------------------------
+
+// makeTileSet builds a 3-tile sheet procedurally (grass / dirt / stone), the
+// same fill-an-image trick the rest of this demo uses instead of shipping PNG
+// assets. One source image => ebiten batches the whole layer.
+func makeTileSet() *engine.TileSet {
+	const ts = 32
+
+	colors := []color.RGBA{
+		{R: 60, G: 160, B: 70, A: 255},   // 0: grass
+		{R: 150, G: 110, B: 60, A: 255},  // 1: dirt
+		{R: 120, G: 120, B: 130, A: 255}, // 2: stone
+	}
+
+	sheet := ebiten.NewImage(ts*len(colors), ts)
+	for i, c := range colors {
+		sheet.SubImage(image.Rect(i*ts, 0, (i+1)*ts, ts)).(*ebiten.Image).Fill(c)
+	}
+
+	return engine.NewTileSet(sheet, ts, ts)
+}
+
+// newTileGround fills a 20x15 grid (exactly the 640x480 window at 32px tiles)
+// with grass, dirt near the bottom, and scattered stone. Drawn behind
+// everything via a low z-index.
+func newTileGround() *engine.TileMapLayer {
+	const cols, rows = 20, 15
+
+	layer := engine.NewTileMapLayer(makeTileSet(), cols, rows)
+	layer.SetZIndex(-10)
+
+	for row := range rows {
+		for col := range cols {
+			idx := 0 // grass
+			if row >= rows-3 {
+				idx = 1 // dirt
+			}
+
+			if (col+row)%7 == 0 {
+				idx = 2 // stone
+			}
+
+			layer.SetTile(col, row, idx)
+		}
+	}
+
+	return layer
 }
 
 // --- Player ---------------------------------------------------------------

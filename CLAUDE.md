@@ -61,6 +61,7 @@ Coverage:
 - `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager
 - `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
 - `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
+- `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -79,6 +80,8 @@ engine/
   sprite.go     — Sprite
   shape.go      — Shape interface, RectShape, CircleShape
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
+  tilemap.go    — TileSet (sheet slicing) + TileMapLayer (one node, []int grid,
+                  culled draw; CellAt/At for game-side tile collision)
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go    — Player, HealthBar, Orbiter demo + scene/pause switcher
