@@ -12,11 +12,27 @@ Module: `osen`. Go 1.22+.
 make fmt    # gofmt + golines + gci (run before committing)
 make lint   # golangci-lint
 make build  # go build ./...
+make test   # go test ./...
 make run    # go run ./examples/basic/
 ```
 
 **Always run `make fmt` then `make lint` before committing.** The CI will
 reject unformatted code and lint errors.
+
+## Tests
+
+Tests live alongside sources in `engine/` as `package engine` (white-box —
+access to unexported helpers like `refreshTransforms`). Uses
+`github.com/stretchr/testify` (`assert` + `require`).
+
+Coverage:
+- `math_test.go` — Vector2, Transform, RectShape, CircleShape, Rect
+- `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager
+- `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
+- `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
+
+Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
+the `examples/basic` integration run (`make run`) for those.
 
 ## Architecture
 

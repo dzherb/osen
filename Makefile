@@ -1,4 +1,4 @@
-.PHONY: lint fmt build run
+.PHONY: lint fmt build run test
 
 lint:
 	golangci-lint run ./...
@@ -8,6 +8,9 @@ fmt:
 
 build:
 	go build ./...
+
+test:
+	go test ./...
 
 run:
 	go run ./examples/basic/
