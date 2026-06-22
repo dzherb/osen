@@ -9,11 +9,13 @@ Module: `osen`. Go 1.22+.
 ## Commands
 
 ```
-make fmt    # gofmt + golines + gci (run before committing)
-make lint   # golangci-lint
-make build  # go build ./...
-make test   # go test ./...
-make run    # go run ./examples/basic/
+make fmt         # gofmt + golines + gci (run before committing)
+make lint        # golangci-lint
+make build       # go build ./...
+make test        # go test ./...
+make run         # go run ./examples/basic/
+make run-server  # go run ./examples/network/ -mode=server
+make run-client  # go run ./examples/network/ -mode=client
 ```
 
 **Always run `make fmt` then `make lint` before committing.** The CI will
@@ -79,7 +81,8 @@ engine/
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
   game.go       — Engine (wraps ebiten.Game)
 examples/
-  basic/main.go — Player, HealthBar, Orbiter demo + scene/pause switcher
+  basic/main.go          — Player, HealthBar, Orbiter demo + scene/pause switcher
+  network/{main,server,client}.go — authoritative multiplayer demo (TCP, NetworkInterpolator)
 ```
 
 ### Key design choices
