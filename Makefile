@@ -1,4 +1,4 @@
-.PHONY: lint fmt build run test
+.PHONY: lint fmt build run test run-server run-client
 
 lint:
 	golangci-lint run ./...
@@ -14,3 +14,9 @@ test:
 
 run:
 	go run ./examples/basic/
+
+run-server:
+	go run ./examples/network/ -mode=server
+
+run-client:
+	go run ./examples/network/ -mode=client
