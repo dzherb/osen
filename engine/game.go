@@ -49,6 +49,7 @@ func (e *Engine) Update() error {
 	// Persistent always runs so menus and global managers stay live on pause.
 	// The current scene is skipped when Paused.
 	e.Scenes.Persistent.UpdateTree(dt)
+
 	if !e.Paused {
 		if c := e.Scenes.Current(); c != nil {
 			c.UpdateTree(dt)
@@ -92,6 +93,11 @@ func (e *Engine) Run(title string) error {
 
 	return ebiten.RunGame(e)
 }
+
+// Now returns elapsed seconds since the engine was created.
+// Use this as the timestamp when feeding snapshots into NetworkInterpolator.Receive
+// so that Receive and the internal Network.Step share the same time origin.
+func (e *Engine) Now() float64 { return e.now() }
 
 func (e *Engine) now() float64 {
 	return time.Since(e.startTime).Seconds()
