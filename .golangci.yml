@@ -106,6 +106,7 @@ linters:
           - mnd
           - nestif
           - errchkjson # Msg float64 fields are game coords; NaN/Inf is a logic bug, not a JSON concern
+          - gosec # demo uses math/rand for network-sim jitter/loss; not a security context
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

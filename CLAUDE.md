@@ -79,10 +79,17 @@ engine/
   sprite.go     — Sprite
   shape.go      — Shape interface, RectShape, CircleShape
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
-  game.go       — Engine (wraps ebiten.Game)
+  game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
-  basic/main.go          — Player, HealthBar, Orbiter demo + scene/pause switcher
-  network/{main,server,client}.go — authoritative multiplayer demo (TCP, NetworkInterpolator)
+  basic/main.go    — Player, HealthBar, Orbiter demo + scene/pause switcher
+  network/         — authoritative multiplayer demo (TCP):
+    main.go        — wire protocol (Msg), shared gameplay constants
+    server.go      — runs the engine headless via Engine.Simulate, generic
+                     tick/broadcast over Synchronizable nodes (no per-type code)
+    client.go      — ebiten client; spawns peers from snapshots via SpawnRegistry
+    player.go      — LocalPlayer (input + prediction), RemotePlayer, ServerPlayer, Orbiter
+    crate.go       — Crate: one node, server-physics vs client-decoration by Authority
+    netsim.go      — Conditioner (latency/jitter/loss presets) + NetHUD
 ```
 
 ### Key design choices
@@ -92,10 +99,12 @@ examples/
   type's overridden hooks (Ready/Update/Draw/ExitTree). Required for all
   custom node types.
 
-- **Two-pass update** — `Engine.Update` runs `UpdateTree` (game logic, all
+- **Two-pass update** — `Engine.Simulate` runs `UpdateTree` (game logic, all
   local transforms settled), then `refreshTransforms` (one top-down sweep),
-  then collision/picking. Draw reads the refreshed `globalCache`. This
-  eliminates one-frame lag.
+  then collision. Draw reads the refreshed `globalCache`. This eliminates
+  one-frame lag. `Simulate` has no ebiten dependency, so a headless server can
+  run the same node tree; `Engine.Update` is the ebiten wrapper that adds
+  cursor picking and network interpolation on top.
 
 - **Poll over callback** — `HoverState` and `CollisionState` are embedded
   mixins; nodes query `IsHovered()`, `JustPressed()`, `JustEntered()` from
