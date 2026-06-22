@@ -96,14 +96,16 @@ linters:
     rules:
       - path: (.+)\.go$
         text: G104
-      - path: _test.go
+      - path: _test\.go
         linters:
           - funlen
           - lll
+          - testpackage # white-box tests require package engine, not engine_test
       - path: examples/
         linters:
           - mnd
           - nestif
+          - errchkjson # Msg float64 fields are game coords; NaN/Inf is a logic bug, not a JSON concern
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
