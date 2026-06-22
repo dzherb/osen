@@ -42,9 +42,12 @@ func NewEngine(width, height int) *Engine {
 	}
 }
 
-func (e *Engine) Update() error {
-	dt := 1.0 / float64(ebiten.TPS())
-
+// Simulate advances the scene graph by dt with no ebiten dependency, so the
+// exact same node tree can run headless on an authoritative server (its own
+// ticker, no window) and inside the client's ebiten loop. It does the engine's
+// three game-logic passes; the client layers cursor picking and network
+// interpolation on top in Update, neither of which a server needs.
+func (e *Engine) Simulate(dt float64) {
 	// Pass 1: game logic.
 	// Persistent always runs so menus and global managers stay live on pause.
 	// The current scene is skipped when Paused.
@@ -66,6 +69,10 @@ func (e *Engine) Update() error {
 
 	// Pass 3: systems that need this-frame world positions.
 	e.Collision.Step(e.Scenes.Root)
+}
+
+func (e *Engine) Update() error {
+	e.Simulate(1.0 / float64(ebiten.TPS()))
 
 	cx, cy := ebiten.CursorPosition()
 	mouseDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
