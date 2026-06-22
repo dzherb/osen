@@ -6,34 +6,34 @@ import (
 	"log"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"osen/engine"
 )
 
-type serverPlayer struct {
-	id  uint64
-	pos engine.Vector2 // written by gameLoop, read by broadcast — both hold s.mu
-	// input fields — written by client reader goroutine, read by gameLoop; all under s.mu
-	dx, dy float64
-	drag   bool
-	tx, ty float64 // drag: absolute target position
-}
-
 type clientConn struct {
-	id   uint64
+	id   engine.NodeID
 	send chan Msg // buffered; drop on overflow so a slow client can't stall others
 }
 
-// Server is deliberately self-contained plain Go — no ebiten, no engine tree.
-// The authoritative simulation is simple enough that pulling in the full engine
-// would be premature.
+// Server runs the engine headless: the same node types as the client, driven
+// by Engine.Simulate on a fixed ticker with no window. It owns no per-object
+// logic — crates and players simulate themselves in their own Update — so it
+// only routes input, runs the tick, and broadcasts whatever Synchronizable
+// nodes report. Adding a new object type touches none of this.
+//
+// Concurrency model: the scene graph is touched only by the gameLoop
+// goroutine. Connection goroutines hand off joins/leaves through channels and
+// write input straight onto their own ServerPlayer (guarded by the player's
+// own mutex). The conns map is the one piece shared with broadcast, under mu.
 type Server struct {
-	nextID  atomic.Uint64
-	mu      sync.Mutex // protects players + conns maps
-	players map[uint64]*serverPlayer
-	conns   map[uint64]*clientConn
+	eng     *engine.Engine
+	addCh   chan *ServerPlayer
+	leaveCh chan engine.NodeID
+
+	mu      sync.Mutex
+	conns   map[engine.NodeID]*clientConn
+	players map[engine.NodeID]*ServerPlayer // gameLoop-only; for QueueFree on leave
 }
 
 func runServer(addr string) error {
@@ -44,10 +44,17 @@ func runServer(addr string) error {
 
 	log.Println("server listening on", addr)
 
+	eng := engine.NewEngine(screenW, screenH)
+	eng.Scenes.Goto(newServerScene())
+
 	s := &Server{
-		players: make(map[uint64]*serverPlayer),
-		conns:   make(map[uint64]*clientConn),
+		eng:     eng,
+		addCh:   make(chan *ServerPlayer, 16),
+		leaveCh: make(chan engine.NodeID, 16),
+		conns:   make(map[engine.NodeID]*clientConn),
+		players: make(map[engine.NodeID]*ServerPlayer),
 	}
+
 	go s.gameLoop()
 
 	for {
@@ -60,6 +67,22 @@ func runServer(addr string) error {
 	}
 }
 
+// newServerScene builds the authoritative world. Spawning the shared crates is
+// the scene's job, not the server loop's.
+func newServerScene() engine.Node {
+	scene := engine.NewScene()
+
+	positions := []engine.Vector2{
+		{X: 200, Y: 160}, {X: 440, Y: 160},
+		{X: 200, Y: 320}, {X: 440, Y: 320},
+	}
+	for _, p := range positions {
+		scene.AddChild(newServerCrate(p))
+	}
+
+	return scene
+}
+
 func (s *Server) gameLoop() {
 	ticker := time.NewTicker(time.Second / tickRate)
 	defer ticker.Stop()
@@ -69,97 +92,95 @@ func (s *Server) gameLoop() {
 		dt := now.Sub(last).Seconds()
 		last = now
 
-		s.tick(dt)
+		s.applyJoinsLeaves()
+		s.eng.Simulate(dt)
 		s.broadcast()
 	}
 }
 
-const playerSpeed = 200.0 // pixels / second
+// applyJoinsLeaves is the only place the scene graph is mutated, keeping it off
+// the connection goroutines and out of a data race with Simulate.
+func (s *Server) applyJoinsLeaves() {
+	for {
+		select {
+		case p := <-s.addCh:
+			s.eng.Scenes.Current().AddChild(p)
+			s.players[p.ID()] = p
+		case id := <-s.leaveCh:
+			if p, ok := s.players[id]; ok {
+				p.QueueFree()
+				delete(s.players, id)
+			}
 
-func (s *Server) tick(dt float64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, p := range s.players {
-		if p.drag {
-			// Drag: teleport to cursor — latency is visible on the client.
-			p.pos.X = p.tx
-			p.pos.Y = p.ty
-		} else {
-			p.pos.X += p.dx * playerSpeed * dt
-			p.pos.Y += p.dy * playerSpeed * dt
+			s.sendToAll(Msg{T: msgTypeDespawn, ID: uint64(id)})
+		default:
+			return
 		}
 	}
 }
 
+// broadcast walks the live tree and sends a snapshot for every server-owned
+// Synchronizable node. It neither knows nor cares which concrete types exist.
 func (s *Server) broadcast() {
-	s.mu.Lock()
+	var snaps []Msg
 
-	snaps := make([]Msg, 0, len(s.players))
-	for _, p := range s.players {
-		snaps = append(snaps, Msg{T: "snap", ID: p.id, X: p.pos.X, Y: p.pos.Y})
-	}
+	collectSnapshots(s.eng.Scenes.Root, &snaps)
 
-	conns := make([]*clientConn, 0, len(s.conns))
-	for _, c := range s.conns {
-		conns = append(conns, c)
-	}
-
-	s.mu.Unlock()
-
-	for _, c := range conns {
-		for _, snap := range snaps {
-			select {
-			case c.send <- snap:
-			default: // slow client: drop rather than block the broadcast
-			}
-		}
+	for _, m := range snaps {
+		s.sendToAll(m)
 	}
 }
 
-// registerPlayer snapshots existing players, adds the newcomer to the maps,
-// and notifies all other clients of the new spawn. Returns the others list
-// for the welcome message. Must be called before the write goroutine starts.
-func (s *Server) registerPlayer(id uint64, cc *clientConn, sp *serverPlayer) []OtherInfo {
+func collectSnapshots(n engine.Node, out *[]Msg) {
+	if sync, ok := n.(engine.Synchronizable); ok && sync.Authority() == engine.AuthorityServer {
+		snap := sync.NetworkSnapshot()
+		*out = append(*out, Msg{
+			T:    msgTypeSnap,
+			ID:   uint64(sync.ID()),
+			Kind: snap.Kind,
+			X:    snap.Pos.X,
+			Y:    snap.Pos.Y,
+		})
+	}
+
+	for _, c := range n.Children() {
+		collectSnapshots(c, out)
+	}
+}
+
+func (s *Server) sendToAll(m Msg) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	others := make([]OtherInfo, 0, len(s.players))
-	for _, p := range s.players {
-		others = append(others, OtherInfo{ID: p.id, X: p.pos.X, Y: p.pos.Y})
-	}
-
-	s.players[id] = sp
-	s.conns[id] = cc
-
-	for oid, oc := range s.conns {
-		if oid != id {
-			select {
-			case oc.send <- Msg{T: "spawn", ID: id, X: sp.pos.X, Y: sp.pos.Y}:
-			default:
-			}
+	for _, c := range s.conns {
+		select {
+		case c.send <- m:
+		default: // slow client: drop rather than block the broadcast
 		}
 	}
-
-	return others
 }
 
 func (s *Server) handleConn(nc net.Conn) {
-	id := s.nextID.Add(1)
+	player := newServerPlayer(engine.Vector2{X: 320, Y: 240})
+	id := player.ID()
 	log.Printf("player %d connected (%s)", id, nc.RemoteAddr())
 
 	cc := &clientConn{id: id, send: make(chan Msg, 128)}
-	sp := &serverPlayer{id: id, pos: engine.Vector2{X: 320, Y: 240}}
-	others := s.registerPlayer(id, cc, sp)
 
-	// Welcome is sent directly (before the write goroutine starts) so it
-	// arrives before any snap messages the gameLoop may have buffered.
+	s.mu.Lock()
+	s.conns[id] = cc
+	s.mu.Unlock()
+
+	s.addCh <- player
+
+	// Welcome is written directly so it reliably arrives before any snapshot,
+	// telling the client which node id is its own.
 	enc := json.NewEncoder(nc)
-	_ = enc.Encode(Msg{T: "welcome", YourID: id, X: sp.pos.X, Y: sp.pos.Y, Others: others})
+	_ = enc.Encode(Msg{T: msgTypeWelcome, YourID: uint64(id), X: 320, Y: 240})
 
 	go func() {
-		for msg := range cc.send {
-			if enc.Encode(msg) != nil {
+		for m := range cc.send {
+			if enc.Encode(m) != nil {
 				return
 			}
 		}
@@ -167,36 +188,26 @@ func (s *Server) handleConn(nc net.Conn) {
 
 	sc := bufio.NewScanner(nc)
 	for sc.Scan() {
-		var msg Msg
-		if json.Unmarshal(sc.Bytes(), &msg) != nil {
+		var m Msg
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
 			continue
 		}
 
-		if msg.T == msgTypeInput {
-			s.mu.Lock()
-
-			sp.dx, sp.dy = msg.DX, msg.DY
-			sp.drag = msg.Drag
-			sp.tx, sp.ty = msg.TX, msg.TY
-
-			s.mu.Unlock()
+		if m.T == msgTypeInput {
+			player.setInput(m)
 		}
 	}
 
-	// Cleanup: remove player, notify remaining clients.
+	// Disconnect: drop the conn (under mu, so broadcast can't be mid-send to
+	// it), close its queue to end the writer goroutine, then let the gameLoop
+	// free the node and notify the others.
 	s.mu.Lock()
-	delete(s.players, id)
 	delete(s.conns, id)
-
-	for _, oc := range s.conns {
-		select {
-		case oc.send <- Msg{T: "despawn", ID: id}:
-		default:
-		}
-	}
-
 	s.mu.Unlock()
+
 	close(cc.send)
+
+	s.leaveCh <- id
 
 	_ = nc.Close()
 

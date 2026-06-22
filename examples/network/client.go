@@ -11,18 +11,24 @@ import (
 	"osen/engine"
 )
 
-// ClientGame embeds *engine.Engine so Draw and Layout are inherited.
-// Update is overridden only to drain incoming network messages before the
-// normal engine tick — all game logic lives in LocalPlayer and RemotePlayer.
+// ClientGame embeds *engine.Engine so Draw and Layout are inherited. Update is
+// overridden only to drain incoming messages before the normal engine tick —
+// all gameplay lives in the node types.
+//
+// Spawning is driven entirely by snapshots: the first time a snapshot arrives
+// for an unknown id, the matching node is built from its Kind via the engine's
+// SpawnRegistry. The only special case is the local player (known from the
+// welcome message), which is a LocalPlayer that reads input rather than a
+// passive RemotePlayer.
 type ClientGame struct {
 	*engine.Engine
-	localID     uint64
-	localPlayer *LocalPlayer
-	remotes     map[uint64]*RemotePlayer
-	netToEng    map[uint64]engine.NodeID // server-assigned ID → local engine NodeID
-	conn        net.Conn
-	inCh        chan Msg
-	outCh       chan Msg
+	reg     *engine.SpawnRegistry
+	localID uint64
+	spawned map[uint64]engine.Node // server node id → local node
+	conn    net.Conn
+	cond    *Conditioner
+	inCh    chan Msg
+	outCh   chan Msg
 }
 
 func runClient(addr string) error {
@@ -31,41 +37,35 @@ func runClient(addr string) error {
 		return err
 	}
 
-	eng := engine.NewEngine(640, 480)
+	eng := engine.NewEngine(screenW, screenH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
 	eng.Scenes.Goto(engine.NewScene())
 
-	outCh := make(chan Msg, 64)
+	reg := engine.NewSpawnRegistry()
+	reg.Register(kindPlayer, newRemotePlayer)
+	reg.Register(kindCrate, newClientCrate)
+
+	inCh := make(chan Msg, 256)
 	g := &ClientGame{
-		Engine:   eng,
-		remotes:  make(map[uint64]*RemotePlayer),
-		netToEng: make(map[uint64]engine.NodeID),
-		conn:     c,
-		inCh:     make(chan Msg, 256),
-		outCh:    outCh,
+		Engine:  eng,
+		reg:     reg,
+		spawned: make(map[uint64]engine.Node),
+		conn:    c,
+		cond:    newConditioner(inCh),
+		inCh:    inCh,
+		outCh:   make(chan Msg, 64),
 	}
 
-	// Write goroutine: drains outCh and sends to server asynchronously,
-	// so LocalPlayer.Update never blocks on network I/O.
-	go func() {
-		for msg := range outCh {
-			b, err := json.Marshal(msg)
-			if err != nil {
-				log.Println("marshal:", err)
+	// HUD goes in Persistent (global UI) and is bumped above the scene so it
+	// draws on top; Root sorts its children ascending by z-index.
+	eng.Scenes.Persistent.SetZIndex(1)
+	eng.Scenes.Persistent.AddChild(newNetHUD(g.cond))
 
-				continue
-			}
-
-			if _, err := g.conn.Write(append(b, '\n')); err != nil {
-				return
-			}
-		}
-	}()
-
+	go g.writeLoop()
 	go g.readLoop()
 
-	ebiten.SetWindowSize(640, 480)
-	ebiten.SetWindowTitle("network demo — yellow: you (WASD/arrows + drag), blue: others")
+	ebiten.SetWindowSize(screenW, screenH)
+	ebiten.SetWindowTitle("osen network demo — see on-screen controls")
 
 	return ebiten.RunGame(g)
 }
@@ -86,59 +86,103 @@ drain:
 
 func (g *ClientGame) handleMsg(msg Msg) {
 	switch msg.T {
-	case "welcome":
+	case msgTypeWelcome:
 		log.Printf("joined as player %d", msg.YourID)
+		g.localID = msg.YourID
 		g.spawnLocal(msg.YourID, engine.Vector2{X: msg.X, Y: msg.Y})
+	case msgTypeSnap:
+		g.applySnapshot(msg)
+	case msgTypeDespawn:
+		g.despawn(msg.ID)
+	}
+}
 
-		for _, o := range msg.Others {
-			g.spawnRemote(o.ID, engine.Vector2{X: o.X, Y: o.Y})
-		}
-	case "spawn":
-		g.spawnRemote(msg.ID, engine.Vector2{X: msg.X, Y: msg.Y})
-	case "despawn":
-		if p, ok := g.remotes[msg.ID]; ok {
-			g.Network.Unregister(p.ID())
-			p.QueueFree()
-			delete(g.remotes, msg.ID)
-			delete(g.netToEng, msg.ID)
-		}
-	case "snap":
-		if engID, ok := g.netToEng[msg.ID]; ok {
-			g.Network.Receive(engID, g.Now(), engine.Snapshot{
-				Pos: engine.Vector2{X: msg.X, Y: msg.Y},
-			})
+// applySnapshot feeds an interpolation sample, lazily spawning the node from
+// its Kind the first time an unknown id appears.
+func (g *ClientGame) applySnapshot(msg Msg) {
+	node, ok := g.spawned[msg.ID]
+	if !ok {
+		node, ok = g.spawnRemote(msg.ID, msg.Kind, engine.Vector2{X: msg.X, Y: msg.Y})
+		if !ok {
+			return
 		}
 	}
+
+	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{Pos: engine.Vector2{X: msg.X, Y: msg.Y}})
 }
 
 func (g *ClientGame) spawnLocal(serverID uint64, pos engine.Vector2) {
 	p := newLocalPlayer(g.outCh)
 	p.Transform().Position = pos
-	g.Engine.Scenes.Current().AddChild(p)
-	g.localID = serverID
-	g.localPlayer = p
-	g.netToEng[serverID] = p.ID()
+	p.predicted = pos
+	g.Scenes.Current().AddChild(p)
+	g.spawned[serverID] = p
 	g.Network.Register(p)
 }
 
-func (g *ClientGame) spawnRemote(serverID uint64, pos engine.Vector2) {
-	p := newRemotePlayer()
-	p.Transform().Position = pos
-	g.Engine.Scenes.Current().AddChild(p)
-	g.remotes[serverID] = p
-	g.netToEng[serverID] = p.ID()
-	g.Network.Register(p)
+func (g *ClientGame) spawnRemote(
+	serverID uint64,
+	kind string,
+	pos engine.Vector2,
+) (engine.Node, bool) {
+	sync, ok := g.reg.Spawn(kind)
+	if !ok {
+		log.Println("unknown entity kind:", kind)
+
+		return nil, false
+	}
+
+	sync.Transform().Position = pos
+	g.Scenes.Current().AddChild(sync)
+	g.spawned[serverID] = sync
+	g.Network.Register(sync)
+
+	return sync, true
 }
 
+func (g *ClientGame) despawn(serverID uint64) {
+	node, ok := g.spawned[serverID]
+	if !ok {
+		return
+	}
+
+	g.Network.Unregister(node.ID())
+	node.QueueFree()
+	delete(g.spawned, serverID)
+}
+
+// writeLoop drains outCh and sends to the server asynchronously, so
+// LocalPlayer.Update never blocks on network I/O.
+func (g *ClientGame) writeLoop() {
+	for msg := range g.outCh {
+		b, err := json.Marshal(msg)
+		if err != nil {
+			log.Println("marshal:", err)
+
+			continue
+		}
+
+		if _, err := g.conn.Write(append(b, '\n')); err != nil {
+			return
+		}
+	}
+}
+
+// readLoop decodes server messages and hands them to the conditioner. Position
+// snapshots are subject to the simulated latency/loss; control messages are
+// always delivered reliably so the demo can't get stuck in a broken state.
 func (g *ClientGame) readLoop() {
 	sc := bufio.NewScanner(g.conn)
 	for sc.Scan() {
 		var msg Msg
-		if json.Unmarshal(sc.Bytes(), &msg) == nil {
-			select {
-			case g.inCh <- msg:
-			default: // buffer full: drop; game loop is too slow — acceptable for demo
-			}
+		if json.Unmarshal(sc.Bytes(), &msg) != nil {
+			continue
+		}
+
+		if msg.T == msgTypeSnap {
+			g.cond.deliver(msg)
+		} else {
+			g.cond.send(msg)
 		}
 	}
 }

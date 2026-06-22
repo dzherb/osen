@@ -6,10 +6,33 @@ import (
 )
 
 const (
-	defaultAddr  = "localhost:7777"
-	tickRate     = 20      // server broadcast Hz
-	interpDelay  = 0.075   // client renders this many seconds behind
-	msgTypeInput = "input" // client→server: movement intent this frame
+	defaultAddr = "localhost:7777"
+	tickRate    = 20    // server simulation + broadcast Hz
+	interpDelay = 0.075 // client renders this many seconds behind
+
+	screenW = 640
+	screenH = 480
+
+	// Shared gameplay constants — the same numbers drive the server's
+	// authoritative simulation and the client's local prediction, so they
+	// must agree. This is why they live here rather than on either side.
+	playerSpeed = 200.0 // pixels / second
+	pushRadius  = 70.0  // a player within this distance shoves a crate
+	pushForce   = 900.0 // shove acceleration at point-blank range
+	crateDamp   = 0.86  // per-tick crate velocity damping
+
+	// Collision layers: crates listen for players (to be shoved); players
+	// listen for nothing (the server reads pushes from the crate side).
+	layerPlayer uint32 = 1 << 0
+	layerCrate  uint32 = 1 << 1
+
+	msgTypeWelcome = "welcome" // server→client: your node id + spawn position
+	msgTypeSnap    = "snap"    // server→client: authoritative snapshot (any entity)
+	msgTypeDespawn = "despawn" // server→client: an entity left
+	msgTypeInput   = "input"   // client→server: movement intent this frame
+
+	kindPlayer = "player"
+	kindCrate  = "crate"
 )
 
 // Msg is the flat wire format for all messages (server ↔ client).
@@ -17,31 +40,26 @@ const (
 //
 // t field discriminates:
 //
-//	welcome — server→client on connect: your id + existing players
-//	spawn   — server→client: a new player joined
-//	despawn — server→client: a player left
-//	snap    — server→client: authoritative position snapshot
+//	welcome — server→client on connect: the id of your own player node
+//	snap    — server→client: one entity's authoritative position + kind
+//	despawn — server→client: an entity left
 //	input   — client→server: movement intent this frame
+//
+// There is no explicit spawn message: a client spawns a node the first time it
+// sees a snapshot for an unknown id, building the right type from Kind via the
+// engine's SpawnRegistry. New object types need no protocol change.
 type Msg struct {
-	T      string      `json:"t"`
-	ID     uint64      `json:"id,omitempty"`      // player id (spawn/despawn/snap)
-	YourID uint64      `json:"your_id,omitempty"` // welcome only
-	X      float64     `json:"x"`                 // no omitempty: 0 is a valid coord
-	Y      float64     `json:"y"`
-	DX     float64     `json:"dx"` // keyboard input: normalised direction [-1,1]
-	DY     float64     `json:"dy"`
-	Drag   bool        `json:"drag,omitempty"`   // if true, TX/TY is the target position
-	TX     float64     `json:"tx"`               // drag target x (no omitempty: 0 is valid)
-	TY     float64     `json:"ty"`               // drag target y
-	Others []OtherInfo `json:"others,omitempty"` // welcome: existing players
-}
-
-// OtherInfo is a compact snapshot of an already-connected player
-// sent inside the welcome message.
-type OtherInfo struct {
-	ID uint64  `json:"id"`
-	X  float64 `json:"x"`
-	Y  float64 `json:"y"`
+	T      string  `json:"t"`
+	ID     uint64  `json:"id,omitempty"`      // entity id (snap/despawn)
+	YourID uint64  `json:"your_id,omitempty"` // welcome only
+	Kind   string  `json:"k,omitempty"`       // snap: kindPlayer | kindCrate
+	X      float64 `json:"x"`                 // no omitempty: 0 is a valid coord
+	Y      float64 `json:"y"`
+	DX     float64 `json:"dx"` // keyboard input: normalised direction [-1,1]
+	DY     float64 `json:"dy"`
+	Drag   bool    `json:"drag,omitempty"` // if true, TX/TY is the target position
+	TX     float64 `json:"tx"`             // drag target x (no omitempty: 0 is valid)
+	TY     float64 `json:"ty"`             // drag target y
 }
 
 func main() {
