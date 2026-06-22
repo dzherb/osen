@@ -15,7 +15,7 @@ type trackNode struct {
 	exitCalls   int
 }
 
-func newTrackNode() *trackNode { return InitNode(&trackNode{}) }
+func newTrackNode() *trackNode      { return InitNode(&trackNode{}) }
 func (n *trackNode) Ready()         { n.readyCalls++ }
 func (n *trackNode) Update(float64) { n.updateCalls++ }
 func (n *trackNode) ExitTree()      { n.exitCalls++ }
@@ -23,11 +23,15 @@ func (n *trackNode) ExitTree()      { n.exitCalls++ }
 // --- Identity ---
 
 func TestInitNodeAssignsUniqueIDs(t *testing.T) {
+	t.Parallel()
+
 	a, b := NewGroup(), NewGroup()
 	assert.NotEqual(t, a.ID(), b.ID())
 }
 
 func TestInitNodeIdentityTransform(t *testing.T) {
+	t.Parallel()
+
 	g := NewGroup()
 	tr := g.Transform()
 	assert.Equal(t, Vector2{1, 1}, tr.Scale)
@@ -38,6 +42,8 @@ func TestInitNodeIdentityTransform(t *testing.T) {
 // --- Tree links ---
 
 func TestAddChildSetsParent(t *testing.T) {
+	t.Parallel()
+
 	parent, child := NewGroup(), NewGroup()
 	parent.AddChild(child)
 	assert.Equal(t, parent, child.Parent())
@@ -46,6 +52,8 @@ func TestAddChildSetsParent(t *testing.T) {
 }
 
 func TestRemoveChildClearsParent(t *testing.T) {
+	t.Parallel()
+
 	parent, child := NewGroup(), NewGroup()
 	parent.AddChild(child)
 	parent.RemoveChild(child)
@@ -54,6 +62,8 @@ func TestRemoveChildClearsParent(t *testing.T) {
 }
 
 func TestQueueFree(t *testing.T) {
+	t.Parallel()
+
 	g := NewGroup()
 	assert.False(t, g.IsQueuedForFree())
 	g.QueueFree()
@@ -63,6 +73,8 @@ func TestQueueFree(t *testing.T) {
 // --- Tree traversal ---
 
 func TestReadyCalledExactlyOnce(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	n := newTrackNode()
 	root.AddChild(n)
@@ -73,6 +85,8 @@ func TestReadyCalledExactlyOnce(t *testing.T) {
 }
 
 func TestQueueFreeRemovedAndExitTreeCalled(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	child := newTrackNode()
 	root.AddChild(child)
@@ -84,6 +98,8 @@ func TestQueueFreeRemovedAndExitTreeCalled(t *testing.T) {
 }
 
 func TestZIndexSortedOnUpdate(t *testing.T) {
+	t.Parallel()
+
 	parent := NewGroup()
 	c1, c2 := NewGroup(), NewGroup()
 	c1.SetZIndex(5)
@@ -98,6 +114,8 @@ func TestZIndexSortedOnUpdate(t *testing.T) {
 }
 
 func TestRefreshTransformsPropagates(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	child := NewGroup()
 	root.Transform().Position = Vector2{10, 0}
@@ -110,21 +128,27 @@ func TestRefreshTransformsPropagates(t *testing.T) {
 // --- SceneManager ---
 
 func TestSceneManagerGoto(t *testing.T) {
+	t.Parallel()
+
 	sm := NewSceneManager()
 	s := NewScene()
 	sm.Goto(s)
 	assert.Equal(t, s, sm.Current())
 
 	found := false
+
 	for _, c := range sm.Root.Children() {
 		if c.ID() == s.ID() {
 			found = true
 		}
 	}
+
 	assert.True(t, found, "current scene should be a child of Root")
 }
 
 func TestSceneManagerPreviousQueuedFree(t *testing.T) {
+	t.Parallel()
+
 	sm := NewSceneManager()
 	first := NewScene()
 	sm.Goto(first)
@@ -133,6 +157,8 @@ func TestSceneManagerPreviousQueuedFree(t *testing.T) {
 }
 
 func TestSceneManagerPersistentSurvivesGoto(t *testing.T) {
+	t.Parallel()
+
 	sm := NewSceneManager()
 	marker := NewGroup()
 	sm.Persistent.AddChild(marker)
@@ -141,10 +167,12 @@ func TestSceneManagerPersistentSurvivesGoto(t *testing.T) {
 	sm.Goto(NewScene())
 
 	found := false
+
 	for _, c := range sm.Persistent.Children() {
 		if c.ID() == marker.ID() {
 			found = true
 		}
 	}
+
 	assert.True(t, found, "Persistent children survive scene transitions")
 }

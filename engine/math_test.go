@@ -10,6 +10,8 @@ import (
 // --- Vector2 ---
 
 func TestVector2Ops(t *testing.T) {
+	t.Parallel()
+
 	a, b := Vector2{3, 4}, Vector2{1, 2}
 	assert.Equal(t, Vector2{4, 6}, a.Add(b))
 	assert.Equal(t, Vector2{2, 2}, a.Sub(b))
@@ -18,6 +20,8 @@ func TestVector2Ops(t *testing.T) {
 }
 
 func TestVector2Lerp(t *testing.T) {
+	t.Parallel()
+
 	a, b := Vector2{0, 0}, Vector2{10, 20}
 	assert.Equal(t, a, a.Lerp(b, 0))
 	assert.Equal(t, b, a.Lerp(b, 1))
@@ -27,6 +31,8 @@ func TestVector2Lerp(t *testing.T) {
 // --- Transform ---
 
 func TestNewTransformIsIdentity(t *testing.T) {
+	t.Parallel()
+
 	tr := NewTransform()
 	p := Vector2{3, 7}
 	assert.Equal(t, p, tr.Apply(p))
@@ -34,12 +40,16 @@ func TestNewTransformIsIdentity(t *testing.T) {
 }
 
 func TestTransformApplyTranslation(t *testing.T) {
+	t.Parallel()
+
 	tr := NewTransform()
 	tr.Position = Vector2{5, 10}
 	assert.Equal(t, Vector2{5, 10}, tr.Apply(Vector2{0, 0}))
 }
 
 func TestTransformApplyRotation(t *testing.T) {
+	t.Parallel()
+
 	tr := NewTransform()
 	tr.Rotation = math.Pi / 2
 	got := tr.Apply(Vector2{1, 0})
@@ -48,6 +58,8 @@ func TestTransformApplyRotation(t *testing.T) {
 }
 
 func TestTransformUnapplyRoundtrip(t *testing.T) {
+	t.Parallel()
+
 	tr := Transform{
 		Position: Vector2{3, -4},
 		Rotation: math.Pi / 6,
@@ -60,6 +72,8 @@ func TestTransformUnapplyRoundtrip(t *testing.T) {
 }
 
 func TestTransformCombine(t *testing.T) {
+	t.Parallel()
+
 	parent := NewTransform()
 	parent.Position = Vector2{10, 0}
 	child := NewTransform()
@@ -70,6 +84,8 @@ func TestTransformCombine(t *testing.T) {
 // --- Rect / Shape ---
 
 func TestRectIntersects(t *testing.T) {
+	t.Parallel()
+
 	r := Rect{Min: Vector2{0, 0}, Max: Vector2{10, 10}}
 	assert.True(t, r.Intersects(Rect{Min: Vector2{5, 5}, Max: Vector2{15, 15}}))
 	assert.True(t, r.Intersects(Rect{Min: Vector2{10, 10}, Max: Vector2{20, 20}})) // touching edge
@@ -77,6 +93,8 @@ func TestRectIntersects(t *testing.T) {
 }
 
 func TestRectShape(t *testing.T) {
+	t.Parallel()
+
 	s := RectShape{HalfWidth: 5, HalfHeight: 3}
 	aabb := s.AABB()
 	assert.Equal(t, Vector2{-5, -3}, aabb.Min)
@@ -87,6 +105,8 @@ func TestRectShape(t *testing.T) {
 }
 
 func TestCircleShape(t *testing.T) {
+	t.Parallel()
+
 	s := CircleShape{Radius: 5}
 	aabb := s.AABB()
 	assert.Equal(t, Vector2{-5, -5}, aabb.Min)

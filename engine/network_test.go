@@ -14,21 +14,27 @@ type syncNode struct {
 	authority Authority
 }
 
-func newSyncNode(auth Authority) *syncNode { return InitNode(&syncNode{authority: auth}) }
+func newSyncNode(auth Authority) *syncNode          { return InitNode(&syncNode{authority: auth}) }
 func (n *syncNode) NetworkSnapshot() Snapshot       { return n.snap }
 func (n *syncNode) ApplyNetworkSnapshot(s Snapshot) { n.snap = s }
-func (n *syncNode) Authority() Authority             { return n.authority }
+func (n *syncNode) Authority() Authority            { return n.authority }
 
 // --- SnapshotBuffer ---
 
 func TestSnapshotBufferEmpty(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	_, ok := buf.Sample(0)
 	assert.False(t, ok)
 }
 
 func TestSnapshotBufferSingle(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	snap := Snapshot{Kind: "player", Pos: Vector2{1, 2}}
 	buf.Push(0, snap)
 	got, ok := buf.Sample(0)
@@ -37,7 +43,10 @@ func TestSnapshotBufferSingle(t *testing.T) {
 }
 
 func TestSnapshotBufferInterpolation(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	buf.Push(0, Snapshot{Pos: Vector2{0, 0}})
 	buf.Push(1, Snapshot{Pos: Vector2{10, 0}})
 	got, ok := buf.Sample(0.5)
@@ -46,7 +55,10 @@ func TestSnapshotBufferInterpolation(t *testing.T) {
 }
 
 func TestSnapshotBufferExtraInterpolation(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	buf.Push(0, Snapshot{Extra: map[string]float64{"hp": 100}})
 	buf.Push(1, Snapshot{Extra: map[string]float64{"hp": 50}})
 	got, ok := buf.Sample(0.5)
@@ -55,17 +67,24 @@ func TestSnapshotBufferExtraInterpolation(t *testing.T) {
 }
 
 func TestSnapshotBufferCapsAtMaxSize(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	for i := range snapshotBufferSize + 2 {
 		buf.Push(float64(i), Snapshot{Pos: Vector2{float64(i), 0}})
 	}
+
 	assert.Len(t, buf.entries, snapshotBufferSize)
 	// oldest entry should be gone; earliest retained starts at offset 2
 	assert.Equal(t, 2.0, buf.entries[0].receivedAt)
 }
 
 func TestSnapshotBufferBeforeRange(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	buf.Push(5, Snapshot{Pos: Vector2{5, 0}})
 	buf.Push(10, Snapshot{Pos: Vector2{10, 0}})
 	got, ok := buf.Sample(0) // before first entry
@@ -74,7 +93,10 @@ func TestSnapshotBufferBeforeRange(t *testing.T) {
 }
 
 func TestSnapshotBufferAfterRange(t *testing.T) {
+	t.Parallel()
+
 	var buf SnapshotBuffer
+
 	buf.Push(0, Snapshot{Pos: Vector2{0, 0}})
 	buf.Push(1, Snapshot{Pos: Vector2{10, 0}})
 	got, ok := buf.Sample(99) // past last entry
@@ -85,6 +107,8 @@ func TestSnapshotBufferAfterRange(t *testing.T) {
 // --- SpawnRegistry ---
 
 func TestSpawnRegistryHit(t *testing.T) {
+	t.Parallel()
+
 	reg := NewSpawnRegistry()
 	reg.Register("player", func() Synchronizable { return newSyncNode(AuthorityServer) })
 	node, ok := reg.Spawn("player")
@@ -93,6 +117,8 @@ func TestSpawnRegistryHit(t *testing.T) {
 }
 
 func TestSpawnRegistryMiss(t *testing.T) {
+	t.Parallel()
+
 	reg := NewSpawnRegistry()
 	_, ok := reg.Spawn("unknown")
 	assert.False(t, ok)
@@ -101,6 +127,8 @@ func TestSpawnRegistryMiss(t *testing.T) {
 // --- NetworkInterpolator ---
 
 func TestNetworkInterpolatorAppliesRemote(t *testing.T) {
+	t.Parallel()
+
 	ni := NewNetworkInterpolator(0.1)
 	node := newSyncNode(AuthorityRemote)
 	ni.Register(node)
@@ -113,6 +141,8 @@ func TestNetworkInterpolatorAppliesRemote(t *testing.T) {
 }
 
 func TestNetworkInterpolatorSkipsServer(t *testing.T) {
+	t.Parallel()
+
 	ni := NewNetworkInterpolator(0)
 	node := newSyncNode(AuthorityServer)
 	ni.Register(node)
@@ -123,6 +153,8 @@ func TestNetworkInterpolatorSkipsServer(t *testing.T) {
 }
 
 func TestNetworkInterpolatorUnregister(t *testing.T) {
+	t.Parallel()
+
 	ni := NewNetworkInterpolator(0)
 	node := newSyncNode(AuthorityRemote)
 	ni.Register(node)

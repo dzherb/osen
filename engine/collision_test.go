@@ -9,6 +9,7 @@ import (
 func makeCS(pos Vector2, hw, hh float64) *CollisionShape {
 	cs := NewCollisionShape(RectShape{HalfWidth: hw, HalfHeight: hh})
 	cs.Transform().Position = pos
+
 	return cs
 }
 
@@ -17,13 +18,17 @@ func setupWorld(shapes ...*CollisionShape) (*Group, *CollisionWorld) {
 	for _, s := range shapes {
 		root.AddChild(s)
 	}
+
 	refreshTransforms(root, NewTransform())
+
 	return root, NewCollisionWorld()
 }
 
 // --- CollisionWorld ---
 
 func TestCollisionOverlap(t *testing.T) {
+	t.Parallel()
+
 	a := makeCS(Vector2{0, 0}, 10, 10)
 	b := makeCS(Vector2{5, 5}, 10, 10)
 	root, world := setupWorld(a, b)
@@ -33,6 +38,8 @@ func TestCollisionOverlap(t *testing.T) {
 }
 
 func TestCollisionNoOverlap(t *testing.T) {
+	t.Parallel()
+
 	a := makeCS(Vector2{0, 0}, 5, 5)
 	b := makeCS(Vector2{20, 0}, 5, 5)
 	root, world := setupWorld(a, b)
@@ -42,6 +49,8 @@ func TestCollisionNoOverlap(t *testing.T) {
 }
 
 func TestCollisionJustEntered(t *testing.T) {
+	t.Parallel()
+
 	a := makeCS(Vector2{0, 0}, 10, 10)
 	b := makeCS(Vector2{5, 5}, 10, 10)
 	root, world := setupWorld(a, b)
@@ -54,6 +63,8 @@ func TestCollisionJustEntered(t *testing.T) {
 }
 
 func TestCollisionJustExited(t *testing.T) {
+	t.Parallel()
+
 	a := makeCS(Vector2{0, 0}, 10, 10)
 	b := makeCS(Vector2{5, 5}, 10, 10)
 	root, world := setupWorld(a, b)
@@ -61,6 +72,7 @@ func TestCollisionJustExited(t *testing.T) {
 	world.Step(root)
 
 	b.Transform().Position = Vector2{100, 100}
+
 	refreshTransforms(root, NewTransform())
 	world.Step(root)
 
@@ -69,6 +81,8 @@ func TestCollisionJustExited(t *testing.T) {
 }
 
 func TestCollisionLayerMaskFiltering(t *testing.T) {
+	t.Parallel()
+
 	a := makeCS(Vector2{0, 0}, 10, 10)
 	b := makeCS(Vector2{5, 5}, 10, 10)
 	// Disjoint layers: neither listens to the other's layer.
@@ -85,6 +99,8 @@ func TestCollisionLayerMaskFiltering(t *testing.T) {
 // --- PickingSystem ---
 
 func TestPickingHit(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	cs := NewCollisionShape(RectShape{HalfWidth: 10, HalfHeight: 10})
 	root.AddChild(cs)
@@ -98,13 +114,15 @@ func TestPickingHit(t *testing.T) {
 }
 
 func TestPickingMiss(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	cs := NewCollisionShape(RectShape{HalfWidth: 10, HalfHeight: 10})
 	root.AddChild(cs)
 	refreshTransforms(root, NewTransform())
 
 	ps := NewPickingSystem()
-	ps.Update(root, Vector2{0, 0}, false)  // hit
+	ps.Update(root, Vector2{0, 0}, false)     // hit
 	ps.Update(root, Vector2{100, 100}, false) // miss
 	assert.Nil(t, ps.Hovered())
 	assert.False(t, cs.IsHovered())
@@ -112,6 +130,8 @@ func TestPickingMiss(t *testing.T) {
 }
 
 func TestPickingJustPressed(t *testing.T) {
+	t.Parallel()
+
 	root := NewGroup()
 	cs := NewCollisionShape(RectShape{HalfWidth: 10, HalfHeight: 10})
 	root.AddChild(cs)
