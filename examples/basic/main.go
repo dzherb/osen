@@ -20,21 +20,6 @@ func NewLevelManager(eng *engine.Engine) *LevelManager {
 	return engine.InitNode(&LevelManager{eng: eng})
 }
 
-type PausableLevel struct {
-	engine.Scene
-	isPaused bool
-}
-
-func NewPausableLevel() *PausableLevel {
-	return engine.InitNode(&PausableLevel{})
-}
-
-func (p *PausableLevel) UpdateTree(dt float64) {
-	if !p.isPaused {
-		p.BaseNode.UpdateTree(dt)
-	}
-}
-
 func (g *LevelManager) Update(dt float64) {
 	if inpututil.IsKeyJustPressed(ebiten.Key1) {
 		g.eng.Scenes.Goto(newFirstLevel())
@@ -45,9 +30,7 @@ func (g *LevelManager) Update(dt float64) {
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
-		if lvl, ok := g.eng.Scenes.Current().(*PausableLevel); ok {
-			lvl.isPaused = !lvl.isPaused
-		}
+		g.eng.Paused = !g.eng.Paused
 	}
 }
 
@@ -67,7 +50,7 @@ func (g *ExampleGame) Run() error {
 }
 
 func newFirstLevel() engine.Node {
-	scene := NewPausableLevel()
+	scene := engine.NewScene()
 
 	player := NewPlayer()
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
@@ -87,7 +70,7 @@ func newFirstLevel() engine.Node {
 }
 
 func newSecondLevel() engine.Node {
-	scene := NewPausableLevel()
+	scene := engine.NewScene()
 
 	player := NewPlayer()
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}

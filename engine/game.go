@@ -18,6 +18,14 @@ type Engine struct {
 	// for Synchronizable nodes with AuthorityRemote.
 	Network *NetworkInterpolator
 
+	// Paused freezes the current scene's update loop while leaving Persistent
+	// untouched. Attach pause menus, audio managers, or any overlay to
+	// Persistent — they stay live; gameplay nodes in the current scene stop.
+	//
+	// ponytail: no PersistentPaused — Persistent is for always-on managers;
+	// a global freeze belongs in a dedicated scene (Goto). Add if a real case appears.
+	Paused bool
+
 	ScreenWidth, ScreenHeight int
 
 	startTime time.Time
@@ -37,8 +45,18 @@ func NewEngine(width, height int) *Engine {
 func (e *Engine) Update() error {
 	dt := 1.0 / float64(ebiten.TPS())
 
-	// Pass 1: game logic -- all Updates run, local transforms become final.
-	e.Scenes.Root.UpdateTree(dt)
+	// Pass 1: game logic.
+	// Persistent always runs so menus and global managers stay live on pause.
+	// The current scene is skipped when Paused.
+	e.Scenes.Persistent.UpdateTree(dt)
+	if !e.Paused {
+		if c := e.Scenes.Current(); c != nil {
+			c.UpdateTree(dt)
+		}
+	}
+	// Sweep QueueFree'd children of Root (e.g. the old scene after Goto)
+	// even while paused, so scene transitions work regardless of pause state.
+	e.Scenes.Root.base().removeFreedChildren()
 
 	// Pass 2: propagate transforms top-down now that all positions are set.
 	// Collision, Picking, and Draw all read globalCache, so they must come
