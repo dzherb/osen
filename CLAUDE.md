@@ -1,0 +1,80 @@
+# osen
+
+Go game engine wrapper over [ebiten](https://ebitengine.org/). Provides a
+Godot-like scene tree, transform propagation, collision, picking, and optional
+network interpolation.
+
+Module: `osen`. Go 1.22+.
+
+## Commands
+
+```
+make fmt    # gofmt + golines + gci (run before committing)
+make lint   # golangci-lint
+make build  # go build ./...
+make run    # go run ./examples/basic/
+```
+
+**Always run `make fmt` then `make lint` before committing.** The CI will
+reject unformatted code and lint errors.
+
+## Architecture
+
+```
+engine/
+  node.go       — Node interface, BaseNode, InitNode, Group
+  tree.go       — UpdateTree / DrawTree / refreshTransforms
+  scene.go      — Scene, SceneManager (Goto / Persistent)
+  transform.go  — Transform (Apply / Unapply / Combine)
+  vector.go     — Vector2
+  collision.go  — Collidable, CollisionShape, CollisionWorld, CollisionState
+  picking.go    — HoverState, PickingSystem, walkTopToBottom
+  sprite.go     — Sprite
+  shape.go      — Shape interface, RectShape, CircleShape
+  network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
+  game.go       — Engine (wraps ebiten.Game)
+examples/
+  basic/main.go — Player, HealthBar, Orbiter, PausableLevel demo
+```
+
+### Key design choices
+
+- **InitNode generic** — every constructor calls `InitNode(&T{...})` to wire
+  the `self` pointer so `BaseNode`'s traversal dispatches to the concrete
+  type's overridden hooks (Ready/Update/Draw/ExitTree). Required for all
+  custom node types.
+
+- **Two-pass update** — `Engine.Update` runs `UpdateTree` (game logic, all
+  local transforms settled), then `refreshTransforms` (one top-down sweep),
+  then collision/picking. Draw reads the refreshed `globalCache`. This
+  eliminates one-frame lag.
+
+- **Poll over callback** — `HoverState` and `CollisionState` are embedded
+  mixins; nodes query `IsHovered()`, `JustPressed()`, `JustEntered()` from
+  their own `Update`. No callback interfaces to implement.
+
+- **Systems walk the tree each frame** — `CollisionWorld.Step` and
+  `PickingSystem.Update` collect collidables on the fly. No
+  Register/Unregister. A node participates as long as it is in the tree.
+
+- **Persistent bucket** — `SceneManager.Persistent` survives scene changes.
+  Attach global managers (audio, input, HUD) there, never to the current
+  scene.
+
+## Adding a new node type
+
+```go
+type MyNode struct {
+    engine.BaseNode
+    // typed fields only, no `any`
+}
+
+func NewMyNode() *MyNode {
+    return engine.InitNode(&MyNode{})
+}
+
+func (n *MyNode) Update(dt float64) { /* game logic */ }
+func (n *MyNode) Draw(screen *ebiten.Image) { /* drawing */ }
+```
+
+Override only the hooks you need; the rest default to no-ops in `BaseNode`.

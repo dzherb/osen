@@ -1,0 +1,350 @@
+package main
+
+import (
+	"image/color"
+	"log"
+	"math"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+
+	"osen/engine"
+)
+
+type LevelManager struct {
+	engine.BaseNode
+	eng *engine.Engine
+}
+
+func NewLevelManager(eng *engine.Engine) *LevelManager {
+	return engine.InitNode(&LevelManager{eng: eng})
+}
+
+type PausableLevel struct {
+	engine.Scene
+	isPaused bool
+}
+
+func NewPausableLevel() *PausableLevel {
+	return engine.InitNode(&PausableLevel{})
+}
+
+func (p *PausableLevel) UpdateTree(dt float64) {
+	if !p.isPaused {
+		p.BaseNode.UpdateTree(dt)
+	}
+}
+
+func (g *LevelManager) Update(dt float64) {
+	if inpututil.IsKeyJustPressed(ebiten.Key1) {
+		g.eng.Scenes.Goto(newFirstLevel())
+	}
+
+	if inpututil.IsKeyJustPressed(ebiten.Key2) {
+		g.eng.Scenes.Goto(newSecondLevel())
+	}
+
+	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
+		if lvl, ok := g.eng.Scenes.Current().(*PausableLevel); ok {
+			lvl.isPaused = !lvl.isPaused
+		}
+	}
+}
+
+type ExampleGame struct {
+	eng *engine.Engine
+}
+
+func NewExampleGame() *ExampleGame {
+	return &ExampleGame{eng: engine.NewEngine(640, 480)}
+}
+
+func (g *ExampleGame) Run() error {
+	g.eng.Scenes.Goto(newFirstLevel())
+	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
+
+	return g.eng.Run("goengine demo")
+}
+
+func newFirstLevel() engine.Node {
+	scene := NewPausableLevel()
+
+	player := NewPlayer()
+	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
+	player.SetZIndex(1)
+	scene.AddChild(player)
+
+	wallImg := ebiten.NewImage(20, 200)
+	wallImg.Fill(color.RGBA{R: 120, G: 120, B: 120, A: 255})
+	wall := engine.NewSprite(wallImg)
+	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
+	scene.AddChild(wall)
+
+	wallHitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
+	wall.AddChild(wallHitbox)
+
+	return scene
+}
+
+func newSecondLevel() engine.Node {
+	scene := NewPausableLevel()
+
+	player := NewPlayer()
+	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
+	player.SetZIndex(-1)
+	scene.AddChild(player)
+
+	wallImg := ebiten.NewImage(30, 100)
+	wallImg.Fill(color.RGBA{R: 20, G: 220, B: 220, A: 255})
+	wall := engine.NewSprite(wallImg)
+	wall.Transform().Position = engine.Vector2{X: 500, Y: 140}
+	scene.AddChild(wall)
+
+	wallHitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
+	wall.AddChild(wallHitbox)
+
+	return scene
+}
+
+// --- Player ---------------------------------------------------------------
+
+// Player is a custom node type defined entirely outside the engine package.
+// HP and Speed are plain typed fields -- no `any`, no type assertions needed
+// anywhere that already holds a *Player. It implements engine.Node purely by
+// embedding engine.BaseNode.
+type Player struct {
+	engine.BaseNode
+	Sprite    *engine.Sprite
+	Hitbox    *engine.CollisionShape
+	HealthBar *HealthBar
+
+	normalImage *ebiten.Image
+	hoverImage  *ebiten.Image
+
+	HP       int
+	MaxHP    int
+	Speed    float64
+	dragging bool
+}
+
+func NewPlayer() *Player {
+	normal := ebiten.NewImage(32, 32)
+	normal.Fill(color.RGBA{R: 80, G: 180, B: 255, A: 255})
+
+	hover := ebiten.NewImage(32, 32)
+	hover.Fill(color.RGBA{R: 255, G: 210, B: 90, A: 255})
+
+	p := &Player{normalImage: normal, hoverImage: hover, HP: 100, MaxHP: 100, Speed: 220}
+	engine.InitNode(p)
+
+	p.Sprite = engine.NewSprite(normal)
+	p.AddChild(p.Sprite)
+
+	p.Hitbox = engine.NewCollisionShape(engine.RectShape{HalfWidth: 16, HalfHeight: 16})
+	p.AddChild(p.Hitbox)
+
+	p.HealthBar = NewHealthBar(p)
+	p.HealthBar.SetZIndex(1) // draw above the sprite (sibling-local z, see picking.go)
+	p.AddChild(p.HealthBar)
+
+	orbiter := NewOrbiter(30, 2.2)
+	orbiter.SetZIndex(2) // draw above the health bar
+	p.AddChild(orbiter)
+
+	return p
+}
+
+// Update overrides BaseNode's no-op default; BaseNode.UpdateTree dispatches
+// here via the self-trick set up in InitNode.
+//
+// Note the deliberate split in how input is read: keyboard and raw cursor
+// position are read straight from ebiten (nothing about "who's on top"
+// needs resolving for those), while hover/click go through Hitbox, which is
+// answering the question only a centralized, z-ordered pass can answer
+// correctly: "is *this* node the topmost thing under the cursor".
+func (p *Player) Update(dt float64) {
+	if p.Hitbox.IsHovered() {
+		p.Sprite.Image = p.hoverImage
+	} else {
+		p.Sprite.Image = p.normalImage
+	}
+
+	if p.Hitbox.JustPressed() {
+		p.dragging = true
+
+		p.HP -= 10
+		if p.HP < 0 {
+			p.HP = 0
+		}
+
+		log.Println("ouch, HP:", p.HP)
+	}
+
+	p.updateMovement(dt)
+
+	for _, other := range p.Hitbox.JustEntered() {
+		log.Println("collision with", other.ID())
+	}
+}
+
+func (p *Player) updateMovement(dt float64) {
+	if p.dragging {
+		cx, cy := ebiten.CursorPosition()
+
+		p.Transform().Position = engine.Vector2{X: float64(cx), Y: float64(cy)}
+
+		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+			p.dragging = false
+		}
+
+		return
+	}
+
+	var dx, dy float64
+
+	if ebiten.IsKeyPressed(ebiten.KeyArrowLeft) {
+		dx -= 1
+	}
+
+	if ebiten.IsKeyPressed(ebiten.KeyArrowRight) {
+		dx += 1
+	}
+
+	if ebiten.IsKeyPressed(ebiten.KeyArrowUp) {
+		dy -= 1
+	}
+
+	if ebiten.IsKeyPressed(ebiten.KeyArrowDown) {
+		dy += 1
+	}
+
+	t := p.Transform()
+	t.Position.X += dx * p.Speed * dt
+	t.Position.Y += dy * p.Speed * dt
+}
+
+// --- HealthBar --------------------------------------------------------------
+
+// HealthBar is a small custom drawable node that doesn't wrap a Sprite at
+// all -- it draws raw rectangles from scratch every frame, reading Owner.HP
+// directly (a plain typed field, no casting). Attached as a child of Player,
+// it inherits the player's transform automatically: it follows the player
+// around, drag included, with zero extra bookkeeping.
+type HealthBar struct {
+	engine.BaseNode
+	Owner  *Player
+	Width  float64
+	Height float64
+	Offset engine.Vector2
+
+	bg, low, high *ebiten.Image
+}
+
+func NewHealthBar(owner *Player) *HealthBar {
+	mk := func(c color.Color) *ebiten.Image {
+		img := ebiten.NewImage(1, 1)
+		img.Fill(c)
+
+		return img
+	}
+	hb := &HealthBar{
+		Owner:  owner,
+		Width:  40,
+		Height: 6,
+		Offset: engine.Vector2{Y: -28},
+		bg:     mk(color.RGBA{R: 40, G: 40, B: 40, A: 255}),
+		low:    mk(color.RGBA{R: 220, G: 70, B: 70, A: 255}),
+		high:   mk(color.RGBA{R: 70, G: 200, B: 100, A: 255}),
+	}
+
+	return engine.InitNode(hb)
+}
+
+func (hb *HealthBar) Draw(screen *ebiten.Image) {
+	gt := hb.GlobalTransform()
+	pos := gt.Position.Add(hb.Offset)
+	left := pos.X - hb.Width/2
+
+	pct := 0.0
+	if hb.Owner.MaxHP > 0 {
+		pct = float64(hb.Owner.HP) / float64(hb.Owner.MaxHP)
+	}
+
+	if pct < 0 {
+		pct = 0
+	}
+
+	if pct > 1 {
+		pct = 1
+	}
+
+	draw := func(img *ebiten.Image, x, y, w, h float64) {
+		if w <= 0 || h <= 0 {
+			return
+		}
+
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(w, h)
+		op.GeoM.Translate(x, y)
+		screen.DrawImage(img, op)
+	}
+
+	draw(hb.bg, left, pos.Y, hb.Width, hb.Height)
+
+	fill := hb.low
+	if pct > 0.5 {
+		fill = hb.high
+	}
+
+	draw(fill, left, pos.Y, hb.Width*pct, hb.Height)
+}
+
+// --- Orbiter ----------------------------------------------------------------
+
+// Orbiter is a small decorative node that spins around its parent. It shows
+// Update overriding the node's own local Transform (driving its own
+// animation, not reacting to input) plus a from-scratch Draw -- both
+// inherited automatically through the parent's global transform, so it
+// follows the player around, drag included, without knowing the player
+// exists.
+type Orbiter struct {
+	engine.BaseNode
+	pixel  *ebiten.Image
+	Radius float64
+	Speed  float64 // radians/sec
+	angle  float64
+}
+
+func NewOrbiter(radius, speed float64) *Orbiter {
+	img := ebiten.NewImage(1, 1)
+	img.Fill(color.RGBA{R: 255, G: 210, B: 60, A: 255})
+
+	return engine.InitNode(&Orbiter{pixel: img, Radius: radius, Speed: speed})
+}
+
+func (o *Orbiter) Update(dt float64) {
+	o.angle += o.Speed * dt
+	o.Transform().Position = engine.Vector2{
+		X: math.Cos(o.angle) * o.Radius,
+		Y: math.Sin(o.angle) * o.Radius,
+	}
+}
+
+func (o *Orbiter) Draw(screen *ebiten.Image) {
+	gt := o.GlobalTransform()
+
+	const size = 8.0
+
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(size, size)
+	op.GeoM.Translate(gt.Position.X-size/2, gt.Position.Y-size/2)
+	screen.DrawImage(o.pixel, op)
+}
+
+func main() {
+	game := NewExampleGame()
+
+	if err := game.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
