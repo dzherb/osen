@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"log"
 	"math"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -59,6 +60,14 @@ func (g *LevelManager) Update(dt float64) {
 		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera, g.res))
 	}
 
+	// Level 3 goes through a loading screen first (see newLoadingScene).
+	if inpututil.IsKeyJustPressed(ebiten.Key3) {
+		eng, r := g.eng, g.res
+		g.eng.Scenes.Goto(newLoadingScene(eng, r, func() engine.Node {
+			return newThirdLevel(eng.Camera, r)
+		}))
+	}
+
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
 		g.eng.Paused = !g.eng.Paused
 	}
@@ -102,7 +111,7 @@ func NewHUD(eng *engine.Engine) *HUD {
 }
 
 func (h *HUD) Draw(screen *ebiten.Image) {
-	engine.DrawText(screen, "1/2: level   P: pause   Q/E: zoom   [ ]: music   ,.: sfx   M: mute",
+	engine.DrawText(screen, "1/2/3: level   P: pause   Q/E: zoom   [ ]: music   ,.: sfx   M: mute",
 		engine.TextOptions{X: 8, Y: 8})
 
 	engine.DrawText(screen, fmt.Sprintf("music %d%%   sfx %d%%   master %d%%",
@@ -361,6 +370,112 @@ func newSecondLevel(cam *engine.Camera, r res) engine.Node {
 
 	wallHitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
 	wall.AddChild(wallHitbox)
+
+	return scene
+}
+
+// --- Level 3 behind a loading screen ---------------------------------------
+
+// LoadingScene runs an AssetLoader on a background goroutine and shows a
+// progress bar, then switches to the scene built by `build`. It is the whole
+// poll API in miniature: Update only checks loader.Done(), Draw reads
+// loader.Progress().
+type LoadingScene struct {
+	engine.BaseNode
+	eng    *engine.Engine
+	loader *engine.AssetLoader
+	build  func() engine.Node
+	px     *ebiten.Image
+}
+
+func newLoadingScene(eng *engine.Engine, r res, build func() engine.Node) *LoadingScene {
+	loader := engine.NewAssetLoader(r.cache).
+		Image("assets/coin.png").
+		Font("assets/font.ttf", 13)
+
+	// The real assets are tiny and load instantly, so the bar would just flash.
+	// These Tasks are a demo-only delay to make loading visible.
+	// ponytail: fake work; real games enqueue actual heavy assets/Tasks here.
+	for range 6 {
+		loader.Task(func() error {
+			time.Sleep(300 * time.Millisecond)
+
+			return nil
+		})
+	}
+
+	loader.Start()
+
+	px := ebiten.NewImage(1, 1)
+	px.Fill(color.White)
+
+	return engine.InitNode(&LoadingScene{eng: eng, loader: loader, build: build, px: px})
+}
+
+func (s *LoadingScene) Update(_ float64) {
+	if s.loader.Done() {
+		s.eng.Scenes.Goto(s.build())
+	}
+}
+
+func (s *LoadingScene) Draw(screen *ebiten.Image) {
+	const (
+		barW = 360.0
+		barH = 22.0
+	)
+
+	x := (float64(s.eng.ScreenWidth) - barW) / 2
+	y := float64(s.eng.ScreenHeight) / 2
+	p := s.loader.Progress()
+
+	s.drawBar(screen, x, y, barW, barH, color.RGBA{R: 40, G: 40, B: 50, A: 255})
+	s.drawBar(screen, x, y, barW*p, barH, color.RGBA{R: 90, G: 200, B: 120, A: 255})
+
+	engine.DrawText(screen, fmt.Sprintf("Loading level 3… %d%%", pct(p)),
+		engine.TextOptions{X: x, Y: y - 22})
+}
+
+func (s *LoadingScene) drawBar(screen *ebiten.Image, x, y, w, h float64, c color.Color) {
+	if w <= 0 {
+		return
+	}
+
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(w, h)
+	op.GeoM.Translate(x, y)
+	op.ColorScale.ScaleWithColor(c)
+	screen.DrawImage(s.px, op)
+}
+
+// newThirdLevel is reached after the loading screen: a grid of coins pulled from
+// the now-warmed AssetCache, plus a Label in the loaded font.
+func newThirdLevel(cam *engine.Camera, r res) engine.Node {
+	scene := engine.NewScene()
+
+	scene.AddChild(newTileGround())
+
+	for row := range 3 {
+		for col := range 6 {
+			coin := engine.NewSprite(r.cache.Image("assets/coin.png"))
+			coin.Transform().Position = engine.Vector2{
+				X: 140 + float64(col)*72,
+				Y: 150 + float64(row)*90,
+			}
+			coin.SetZIndex(1)
+			scene.AddChild(coin)
+		}
+	}
+
+	player := NewPlayer(cam, r.click)
+	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
+	player.SetZIndex(2)
+	scene.AddChild(player)
+	scene.AddChild(NewCameraRig(cam, player))
+
+	label := engine.NewLabel("LEVEL 3 - assets loaded")
+	label.Transform().Position = engine.Vector2{X: 200, Y: 70}
+	label.SetZIndex(5)
+	scene.AddChild(label)
 
 	return scene
 }
