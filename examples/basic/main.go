@@ -96,15 +96,69 @@ func newFirstLevel(cam *engine.Camera) engine.Node {
 
 	// Static body: solid, so the player Body is pushed out of it instead of
 	// passing through (try walking into it). The sprite is a child for visuals.
-	wallImg := ebiten.NewImage(20, 200)
-	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
-
 	wall := engine.NewStaticBody(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
 	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
+	wallImg := ebiten.NewImage(20, 200)
+	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
 	wall.AddChild(engine.NewSprite(wallImg))
 	scene.AddChild(wall)
 
+	beacon := newBeacon()
+	beacon.Transform().Position = engine.Vector2{X: 140, Y: 120}
+	scene.AddChild(beacon)
+
 	return scene
+}
+
+// newBeacon is a frame-by-frame AnimatedSprite demo: a 6-frame sheet built
+// procedurally (color cycling through the spectrum), sliced by TileSet and fed
+// to AnimatedSprite at 8 fps. Same fill-an-image trick as the rest of the demo.
+func newBeacon() *engine.AnimatedSprite {
+	const (
+		size   = 24
+		frames = 6
+	)
+
+	sheet := ebiten.NewImage(size*frames, size)
+	for i := range frames {
+		hue := float64(i) / frames
+		r, g, b := hsv(hue)
+		sheet.SubImage(image.Rect(i*size, 0, (i+1)*size, size)).(*ebiten.Image).
+			Fill(color.RGBA{R: r, G: g, B: b, A: 255})
+	}
+
+	ts := engine.NewTileSet(sheet, size, size)
+
+	imgs := make([]*ebiten.Image, frames)
+	for i := range imgs {
+		imgs[i] = ts.Frame(i)
+	}
+
+	return engine.NewAnimatedSprite(imgs, 8)
+}
+
+// hsv maps hue in [0,1) (full sat/value) to RGB -- just enough to make the
+// beacon cycle visibly, not a general color library.
+func hsv(h float64) (r, g, b uint8) {
+	i := int(h * 6)
+	f := h*6 - float64(i)
+	v, q := 255.0, 255.0*(1-f)
+	t := 255.0 * f
+
+	switch i % 6 {
+	case 0:
+		return uint8(v), uint8(t), 0
+	case 1:
+		return uint8(q), uint8(v), 0
+	case 2:
+		return 0, uint8(v), uint8(t)
+	case 3:
+		return 0, uint8(q), uint8(v)
+	case 4:
+		return uint8(t), 0, uint8(v)
+	default:
+		return uint8(v), 0, uint8(q)
+	}
 }
 
 func newSecondLevel(cam *engine.Camera) engine.Node {

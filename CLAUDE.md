@@ -82,6 +82,7 @@ engine/
                   PhysicsWorld (Integrate gravity+velocity, Resolve AABB push-out)
   picking.go    — HoverState, PickingSystem, walkTopToBottom
   sprite.go     — Sprite
+  animatedsprite.go — AnimatedSprite (embeds Sprite; []frames + fps, auto-cycle)
   label.go      — Label node + DrawText helper + DefaultFace (text/v2)
   shape.go      — Shape interface, RectShape, CircleShape
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator

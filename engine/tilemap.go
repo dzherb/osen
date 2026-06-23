@@ -41,6 +41,16 @@ func NewTileSet(img *ebiten.Image, tileW, tileH int) *TileSet {
 // Count is how many tiles the set holds; valid indices are 0..Count()-1.
 func (ts *TileSet) Count() int { return len(ts.tiles) }
 
+// Frame returns tile i as an image (nil if out of range) -- e.g. to feed a
+// contiguous run of sheet cells into an AnimatedSprite.
+func (ts *TileSet) Frame(i int) *ebiten.Image {
+	if i < 0 || i >= len(ts.tiles) {
+		return nil
+	}
+
+	return ts.tiles[i]
+}
+
 // TileMapLayer paints a Cols x Rows grid of tiles from a TileSet. It is one
 // node holding a flat []int of indices -- not a node per tile -- so a large
 // map costs one node, not thousands.
