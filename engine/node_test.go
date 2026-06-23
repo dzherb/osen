@@ -97,6 +97,38 @@ func TestQueueFreeRemovedAndExitTreeCalled(t *testing.T) {
 	assert.Equal(t, 1, child.exitCalls)
 }
 
+// exitOrderNode appends its tag on ExitTree, to check the cascade order.
+type exitOrderNode struct {
+	BaseNode
+	tag string
+	log *[]string
+}
+
+func (n *exitOrderNode) ExitTree() { *n.log = append(*n.log, n.tag) }
+
+func TestExitTreeCascadesBottomUp(t *testing.T) {
+	t.Parallel()
+
+	var log []string
+
+	mk := func(tag string) *exitOrderNode {
+		return InitNode(&exitOrderNode{tag: tag, log: &log})
+	}
+
+	root := NewGroup()
+	parent, child, grand := mk("parent"), mk("child"), mk("grand")
+	child.AddChild(grand)
+	parent.AddChild(child)
+	root.AddChild(parent)
+
+	parent.QueueFree()
+	root.UpdateTree(0) // sweeps root's freed children
+
+	// Freeing parent tears down its whole subtree, children before parents.
+	assert.Equal(t, []string{"grand", "child", "parent"}, log)
+	assert.Empty(t, root.Children())
+}
+
 func TestZIndexSortedOnUpdate(t *testing.T) {
 	t.Parallel()
 

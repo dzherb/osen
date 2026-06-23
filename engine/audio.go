@@ -251,9 +251,8 @@ func (a *AudioPlayer) Update(_ float64) {
 	}
 }
 
-// ExitTree stops playback when the node is freed, so a removed AudioPlayer does
-// not keep sounding. Note this fires only for the node actually QueueFree'd, not
-// for AudioPlayers nested under some other freed node (see tree.go).
+// ExitTree stops playback when the node is freed (including when an ancestor is
+// freed -- ExitTree cascades, see tree.go), so a removed AudioPlayer goes quiet.
 func (a *AudioPlayer) ExitTree() { a.Stop() }
 
 // gain is the node's own Volume scaled by its Bus and Master, clamped to [0,1].

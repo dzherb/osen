@@ -66,14 +66,14 @@ func (b *BaseNode) ensureSorted() {
 
 // removeFreedChildren sweeps QueueFree'd children once per frame, after the
 // whole subtree has already been updated -- never mutates b.children while
-// it's being ranged over.
+// it's being ranged over. A freed child takes its whole subtree with it, so
+// exitSubtree fires ExitTree across all of it (see there).
 func (b *BaseNode) removeFreedChildren() {
 	write := 0
 
 	for _, c := range b.children {
 		if c.IsQueuedForFree() {
-			c.ExitTree()
-			c.setParent(nil)
+			exitSubtree(c)
 
 			continue
 		}
@@ -83,4 +83,18 @@ func (b *BaseNode) removeFreedChildren() {
 	}
 
 	b.children = b.children[:write]
+}
+
+// exitSubtree fires ExitTree across n's whole subtree -- children before their
+// parent (bottom-up, like Godot's NOTIFICATION_EXIT_TREE) -- and detaches every
+// node. Freeing a node frees its descendants too, so they get the same teardown
+// (e.g. an AudioPlayer nested under a freed scene stops sounding), not just the
+// node that was QueueFree'd.
+func exitSubtree(n Node) {
+	for _, c := range n.base().children {
+		exitSubtree(c)
+	}
+
+	n.ExitTree()
+	n.setParent(nil)
 }

@@ -66,7 +66,8 @@ access to unexported helpers like `refreshTransforms`). Uses
 
 Coverage:
 - `math_test.go` — Vector2, Transform, RectShape, CircleShape, Rect
-- `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager
+- `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager,
+  ExitTree cascade (bottom-up over a freed subtree)
 - `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
 - `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull

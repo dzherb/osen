@@ -47,7 +47,8 @@ type Node interface {
 	// Lifecycle hooks, override in concrete node types. Ready is called
 	// exactly once, the first time a node is updated after entering the
 	// tree (children are guaranteed to exist by then). ExitTree is called
-	// once, right before a freed node is detached.
+	// once, right before a freed node is detached -- and on every descendant
+	// of a freed node too, children before parents.
 	Ready()
 	Update(dt float64)
 	Draw(screen *ebiten.Image)
