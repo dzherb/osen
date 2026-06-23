@@ -55,20 +55,27 @@ func (s *Spawner) Draw(screen *ebiten.Image) {
 		engine.TextOptions{X: 8, Y: 68})
 }
 
-// Spark drifts down and removes itself when its one-shot lifetime Timer fires.
-// It owns no draw code -- a Sprite child handles visuals -- so all it does is
-// move and poll life.IsFinished().
+// Spark drifts down while a Tween fades and grows it, then removes itself when
+// the tween finishes. It owns no draw code -- a Sprite child handles visuals --
+// so all it does is move and poll death.IsFinished().
 type Spark struct {
 	engine.BaseNode
-	life *engine.Timer
+	death *engine.Tween
 }
 
 func NewSpark(img *ebiten.Image) *Spark {
 	s := engine.InitNode(&Spark{})
 
-	s.life = engine.NewTimer(1.5, true) // one-shot lifetime
-	s.AddChild(s.life)
-	s.AddChild(engine.NewSprite(img))
+	sprite := engine.NewSprite(img)
+	s.AddChild(sprite)
+
+	// Death animation: fade the sprite out while growing the spark, both over
+	// the same 1.5s. Added back-to-back with no Then(), so they run in parallel.
+	// When the tween finishes the spark removes itself (poll, like the old Timer).
+	s.death = engine.NewTween()
+	s.death.FadeTo(sprite, 0, 1.5).Ease(engine.EaseInQuad)
+	s.death.ScaleTo(s, engine.Vector2{X: 2.5, Y: 2.5}, 1.5).Ease(engine.EaseOutQuad)
+	s.AddChild(s.death)
 
 	return s
 }
@@ -76,7 +83,7 @@ func NewSpark(img *ebiten.Image) *Spark {
 func (s *Spark) Update(dt float64) {
 	s.Transform().Position.Y += 80 * dt // drift down
 
-	if s.life.IsFinished() {
+	if s.death.IsFinished() {
 		s.QueueFree()
 	}
 }

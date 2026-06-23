@@ -25,6 +25,8 @@ type AnimatedSprite struct {
 
 func NewAnimatedSprite(frames []*ebiten.Image, fps float64) *AnimatedSprite {
 	a := &AnimatedSprite{Frames: frames, FPS: fps, Playing: true}
+	a.Alpha = 1
+
 	if len(frames) > 0 {
 		a.Image = frames[0]
 	}

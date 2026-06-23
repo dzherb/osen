@@ -11,10 +11,11 @@ import (
 type Sprite struct {
 	BaseNode
 	Image *ebiten.Image
+	Alpha float64 // opacity in [0,1]; 1 = opaque. Set by NewSprite, tweenable.
 }
 
 func NewSprite(img *ebiten.Image) *Sprite {
-	return InitNode(&Sprite{Image: img})
+	return InitNode(&Sprite{Image: img, Alpha: 1})
 }
 
 func (s *Sprite) Draw(screen *ebiten.Image) {
@@ -31,5 +32,6 @@ func (s *Sprite) Draw(screen *ebiten.Image) {
 	op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
 	op.GeoM.Rotate(gt.Rotation)
 	op.GeoM.Translate(gt.Position.X, gt.Position.Y)
+	op.ColorScale.ScaleAlpha(float32(s.Alpha))
 	screen.DrawImage(s.Image, op)
 }

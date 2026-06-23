@@ -20,10 +20,7 @@ func newFirstLevel(cam *engine.Camera, r res) engine.Node {
 	// sprites pull the same cache key, so the texture is decoded/uploaded once
 	// and shared -- load-once-share-many.
 	for _, p := range []engine.Vector2{{X: 220, Y: 300}, {X: 300, Y: 320}, {X: 380, Y: 300}} {
-		coin := engine.NewSprite(r.cache.Image("assets/coin.png"))
-		coin.Transform().Position = p
-		coin.SetZIndex(1)
-		scene.AddChild(coin)
+		scene.AddChild(newCoin(r.cache.Image("assets/coin.png"), p))
 	}
 
 	player := NewPlayer(cam, r.click)
@@ -157,13 +154,8 @@ func newThirdLevel(cam *engine.Camera, r res) engine.Node {
 
 	for row := range 3 {
 		for col := range 6 {
-			coin := engine.NewSprite(r.cache.Image("assets/coin.png"))
-			coin.Transform().Position = engine.Vector2{
-				X: 140 + float64(col)*72,
-				Y: 150 + float64(row)*90,
-			}
-			coin.SetZIndex(1)
-			scene.AddChild(coin)
+			pos := engine.Vector2{X: 140 + float64(col)*72, Y: 150 + float64(row)*90}
+			scene.AddChild(newCoin(r.cache.Image("assets/coin.png"), pos))
 		}
 	}
 
@@ -179,6 +171,26 @@ func newThirdLevel(cam *engine.Camera, r res) engine.Node {
 	scene.AddChild(label)
 
 	return scene
+}
+
+// --- Coins ------------------------------------------------------------------
+
+// newCoin is a coin Sprite with an ambient pulse: a looping Tween that scales
+// it up then back down forever. The Then() between the two ScaleTo tracks turns
+// them into a sequence (up, then down) instead of running at once; the Tween
+// lives as a child so it ticks with the tree.
+func newCoin(img *ebiten.Image, pos engine.Vector2) *engine.Sprite {
+	coin := engine.NewSprite(img)
+	coin.Transform().Position = pos
+	coin.SetZIndex(1)
+
+	pulse := engine.NewTween()
+	pulse.Loop = true
+	pulse.ScaleTo(coin, engine.Vector2{X: 1.25, Y: 1.25}, 0.6).Ease(engine.EaseInOutQuad)
+	pulse.Then().ScaleTo(coin, engine.Vector2{X: 1, Y: 1}, 0.6).Ease(engine.EaseInOutQuad)
+	coin.AddChild(pulse)
+
+	return coin
 }
 
 // --- Tile ground ------------------------------------------------------------

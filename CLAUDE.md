@@ -76,6 +76,8 @@ Coverage:
 - `asset_test.go` — LoadImage PNG decode + errors, LoadFont parse + errors,
   AssetCache shares one image instance / one font source across sizes
 - `loader_test.go` — AssetLoader progress/Done/Err, continues past a failed asset
+- `tween_test.go` — Tween Float/Vec2, parallel vs Then sequencing, easing
+  endpoints, Loop (never finishes), AutoFree
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/showcase` integration run (`make run`) for those.
@@ -93,7 +95,7 @@ engine/
   physics.go    — Body (solid moving Collidable: velocity/gravity/static),
                   PhysicsWorld (Integrate gravity+velocity, Resolve AABB push-out)
   picking.go    — HoverState, PickingSystem, walkTopToBottom
-  sprite.go     — Sprite
+  sprite.go     — Sprite (Image + Alpha opacity)
   animatedsprite.go — AnimatedSprite (embeds Sprite; []frames + fps, auto-cycle)
   label.go      — Label node + DrawText helper + DefaultFace (text/v2)
   shape.go      — Shape interface, RectShape, CircleShape
@@ -106,6 +108,9 @@ engine/
                   only during Draw; WorldToScreen/ScreenToWorld
   timer.go      — Timer node (NewTimer(dur, oneShot); poll IsFinished/TimeLeft,
                   Reset): one-shot delay or repeating cadence, no manual elapsed
+  tween.go      — Tween node + EaseFunc curves: fluent builder (Float/Vec2 +
+                  MoveTo/ScaleTo/FadeTo), parallel tracks, Then() to sequence,
+                  Loop/AutoFree, poll IsFinished
   audio.go      — Sound (decoded clip resource; LoadSound from any fs.FS) +
                   AudioPlayer node (autoplay/loop, poll IsPlaying/IsFinished) +
                   Sound.Play fire-and-forget; one lazy shared audio.Context;
@@ -122,10 +127,12 @@ examples/
   showcase/          — comprehensive feature demo, split by domain:
     main.go          — Engine bootstrap, res bundle, input bindings, embed
     hud.go           — LevelManager (hotkeys) + HUD overlay (persistent)
-    levels.go        — the three levels + LoadingScene + tile ground
+    levels.go        — the three levels + LoadingScene + tile ground +
+                       newCoin (looping pulse Tween)
     player.go        — Player (Body: picking + drag + wall block), HealthBar,
                        Orbiter, CameraRig
-    props.go         — Spawner/Spark (Timer demo) + animated beacon
+    props.go         — Spawner (repeating Timer) + Spark (fade/grow death
+                       Tween) + animated beacon
     audio.go         — procedural tone/pulseLoop sounds
   platformer/main.go — side-scroll physics demo: gravity, jump, pushable crate
   network/         — authoritative multiplayer demo (TCP):
