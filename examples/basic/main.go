@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"log"
@@ -35,6 +36,30 @@ func (g *LevelManager) Update(dt float64) {
 	}
 }
 
+// HUD is a screen-space overlay drawn with engine.DrawText. It lives in the
+// Persistent bucket so it survives scene switches, and uses the immediate-mode
+// helper (not a Label node) because it reads no transform -- it pins text to
+// fixed pixels regardless of the camera.
+type HUD struct {
+	engine.BaseNode
+	eng *engine.Engine
+}
+
+func NewHUD(eng *engine.Engine) *HUD {
+	return engine.InitNode(&HUD{eng: eng})
+}
+
+func (h *HUD) Draw(screen *ebiten.Image) {
+	engine.DrawText(screen, "1/2: switch level   P: pause   Q/E: zoom",
+		engine.TextOptions{X: 8, Y: 8})
+
+	if h.eng.Paused {
+		engine.DrawText(screen, "PAUSED", engine.TextOptions{
+			X: 8, Y: 28, Color: color.RGBA{R: 255, G: 210, B: 90, A: 255},
+		})
+	}
+}
+
 type ExampleGame struct {
 	eng *engine.Engine
 }
@@ -46,9 +71,12 @@ func NewExampleGame() *ExampleGame {
 func (g *ExampleGame) Run() error {
 	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
 	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
-	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
 
-	return g.eng.Run("goengine demo")
+	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
+	g.eng.Scenes.Persistent.AddChild(NewHUD(g.eng))
+	g.eng.Scenes.Persistent.SetZIndex(100)
+
+	return g.eng.Run("osen demo")
 }
 
 func newFirstLevel(cam *engine.Camera) engine.Node {
@@ -334,8 +362,15 @@ func NewHealthBar(owner *Player) *HealthBar {
 
 func (hb *HealthBar) Draw(screen *ebiten.Image) {
 	gt := hb.GlobalTransform()
-	pos := gt.Position.Add(hb.Offset)
-	left := pos.X - hb.Width/2
+	sx := gt.Scale.X // camera zoom factor
+
+	w := hb.Width * sx
+	h := hb.Height * sx
+	pos := engine.Vector2{
+		X: gt.Position.X + hb.Offset.X*sx,
+		Y: gt.Position.Y + hb.Offset.Y*sx,
+	}
+	left := pos.X - w/2
 
 	pct := 0.0
 	if hb.Owner.MaxHP > 0 {
@@ -350,25 +385,28 @@ func (hb *HealthBar) Draw(screen *ebiten.Image) {
 		pct = 1
 	}
 
-	draw := func(img *ebiten.Image, x, y, w, h float64) {
-		if w <= 0 || h <= 0 {
+	draw := func(img *ebiten.Image, x, y, dw, dh float64) {
+		if dw <= 0 || dh <= 0 {
 			return
 		}
 
 		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Scale(w, h)
+		op.GeoM.Scale(dw, dh)
 		op.GeoM.Translate(x, y)
 		screen.DrawImage(img, op)
 	}
 
-	draw(hb.bg, left, pos.Y, hb.Width, hb.Height)
+	draw(hb.bg, left, pos.Y, w, h)
 
 	fill := hb.low
 	if pct > 0.5 {
 		fill = hb.high
 	}
 
-	draw(fill, left, pos.Y, hb.Width*pct, hb.Height)
+	draw(fill, left, pos.Y, w*pct, h)
+
+	engine.DrawText(screen, fmt.Sprintf("HP %d", hb.Owner.HP),
+		engine.TextOptions{X: left, Y: pos.Y - 14})
 }
 
 // --- Orbiter ----------------------------------------------------------------
