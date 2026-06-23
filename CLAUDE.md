@@ -22,6 +22,13 @@ make run-client  # go run ./examples/network/ -mode=client
 **Always run `make fmt` then `make lint` before committing.** The CI will
 reject unformatted code and lint errors.
 
+## Assets
+
+Binary assets (e.g. `*.png`, see `.gitattributes`) are stored via **git LFS** —
+run `git lfs install` after cloning. Examples bake assets into the binary with
+`//go:embed`; the engine reads them through `fs.FS` (LoadImage/LoadSound), so
+`embed.FS` (shipping) and `os.DirFS` (dev/hot-reload) both work unchanged.
+
 ## Commit style
 
 Use [Conventional Commits](https://www.conventionalcommits.org/):
@@ -65,6 +72,7 @@ Coverage:
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
 - `camera_test.go` — Camera View/WorldToScreen/ScreenToWorld, round-trip, view seed
 - `audio_test.go` — LoadSound WAV decode/resample, unsupported format, missing file
+- `asset_test.go` — LoadImage PNG decode + errors, AssetCache shares one instance
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -100,6 +108,9 @@ engine/
                   Sound.Play fire-and-forget; one lazy shared audio.Context;
                   global mixer (Master + named buses) via SetMasterVolume/
                   SetBusVolume, routed by Sound.Bus / AudioPlayer.Bus
+  asset.go      — LoadImage/MustLoadImage (png/jpeg from any fs.FS) +
+                  AssetCache (opt-in, non-global; load-once-by-path for
+                  images and sounds)
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go      — top-down Player (a Body: picking + drag + wall block),
