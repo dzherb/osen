@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -14,6 +15,12 @@ import (
 	"osen/engine"
 )
 
+// assets is baked into the binary (Godot's res:// packed into the executable);
+// LoadImage/AssetCache read from it via the fs.FS interface.
+//
+//go:embed assets/coin.png
+var assets embed.FS
+
 // Initial mixer bus levels and the per-keypress step; the demo tweaks the
 // "music" and "sfx" buses live, plus a Master mute (see LevelManager).
 const (
@@ -22,31 +29,32 @@ const (
 	volumeStep   = 0.1
 )
 
-// sounds bundles the demo's procedural SFX so they are passed explicitly down to
-// the nodes that play them, rather than living in package-level globals. (No
-// asset files -- the audio counterpart to this demo's filled-image art.)
-type sounds struct {
+// res bundles the demo's resources -- procedural SFX plus an AssetCache for
+// loaded images -- passed explicitly to the scene builders and nodes that use
+// them, rather than living in package-level globals.
+type res struct {
 	click *engine.Sound
 	spawn *engine.Sound
+	cache *engine.AssetCache
 }
 
 type LevelManager struct {
 	engine.BaseNode
 	eng *engine.Engine
-	snd sounds
+	res res
 }
 
-func NewLevelManager(eng *engine.Engine, snd sounds) *LevelManager {
-	return engine.InitNode(&LevelManager{eng: eng, snd: snd})
+func NewLevelManager(eng *engine.Engine, r res) *LevelManager {
+	return engine.InitNode(&LevelManager{eng: eng, res: r})
 }
 
 func (g *LevelManager) Update(dt float64) {
 	if inpututil.IsKeyJustPressed(ebiten.Key1) {
-		g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, g.snd))
+		g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, g.res))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.Key2) {
-		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera, g.snd))
+		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera, g.res))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
@@ -129,9 +137,13 @@ func (g *ExampleGame) Run() error {
 	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
 	g.eng.Physics = engine.NewPhysicsWorld() // for solid wall collision (level 1)
 
-	snd := sounds{click: tone(880, 0.08), spawn: tone(440, 0.06)}
-	snd.click.Bus = "sfx"
-	snd.spawn.Bus = "sfx"
+	r := res{
+		click: tone(880, 0.08),
+		spawn: tone(440, 0.06),
+		cache: engine.NewAssetCache(assets),
+	}
+	r.click.Bus = "sfx"
+	r.spawn.Bus = "sfx"
 
 	engine.SetBusVolume("music", musicBusInit)
 	engine.SetBusVolume("sfx", sfxBusInit)
@@ -143,7 +155,7 @@ func (g *ExampleGame) Run() error {
 	bindMove("move_right", ebiten.KeyArrowRight, ebiten.KeyD, ebiten.StandardGamepadButtonLeftRight)
 	bindMove("move_up", ebiten.KeyArrowUp, ebiten.KeyW, ebiten.StandardGamepadButtonLeftTop)
 	bindMove("move_down", ebiten.KeyArrowDown, ebiten.KeyS, ebiten.StandardGamepadButtonLeftBottom)
-	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, snd))
+	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, r))
 
 	// A looping AudioPlayer node in the Persistent bucket: autoplays, survives
 	// scene switches, and shows the poll/loop side of the audio API (M mutes it).
@@ -153,19 +165,29 @@ func (g *ExampleGame) Run() error {
 	music.Bus = "music" // its level is the "music" bus, set above and tweakable live
 	g.eng.Scenes.Persistent.AddChild(music)
 
-	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng, snd))
+	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng, r))
 	g.eng.Scenes.Persistent.AddChild(NewHUD(g.eng))
 	g.eng.Scenes.Persistent.SetZIndex(100)
 
 	return g.eng.Run("osen demo")
 }
 
-func newFirstLevel(cam *engine.Camera, snd sounds) engine.Node {
+func newFirstLevel(cam *engine.Camera, r res) engine.Node {
 	scene := engine.NewScene()
 
 	scene.AddChild(newTileGround())
 
-	player := NewPlayer(cam, snd.click)
+	// Coins: a real PNG loaded via LoadImage (through the AssetCache). Several
+	// sprites pull the same cache key, so the texture is decoded/uploaded once
+	// and shared -- load-once-share-many.
+	for _, p := range []engine.Vector2{{X: 220, Y: 300}, {X: 300, Y: 320}, {X: 380, Y: 300}} {
+		coin := engine.NewSprite(r.cache.Image("assets/coin.png"))
+		coin.Transform().Position = p
+		coin.SetZIndex(1)
+		scene.AddChild(coin)
+	}
+
+	player := NewPlayer(cam, r.click)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(1)
 	scene.AddChild(player)
@@ -187,7 +209,7 @@ func newFirstLevel(cam *engine.Camera, snd sounds) engine.Node {
 	beacon.Transform().Position = engine.Vector2{X: 140, Y: 120}
 	scene.AddChild(beacon)
 
-	spawner := NewSpawner(snd.spawn)
+	spawner := NewSpawner(r.spawn)
 	spawner.Transform().Position = engine.Vector2{X: 320, Y: 80}
 	scene.AddChild(spawner)
 
@@ -316,10 +338,10 @@ func hsv(h float64) (r, g, b uint8) {
 	}
 }
 
-func newSecondLevel(cam *engine.Camera, snd sounds) engine.Node {
+func newSecondLevel(cam *engine.Camera, r res) engine.Node {
 	scene := engine.NewScene()
 
-	player := NewPlayer(cam, snd.click)
+	player := NewPlayer(cam, r.click)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(-1)
 	scene.AddChild(player)
