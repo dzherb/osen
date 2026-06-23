@@ -13,7 +13,7 @@ test:
 	go test ./...
 
 run:
-	go run ./examples/basic/
+	go run ./examples/showcase/
 
 run-platformer:
 	go run ./examples/platformer/

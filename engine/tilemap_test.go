@@ -10,7 +10,7 @@ import (
 // newTestLayer builds a layer whose TileSet has only the tile size set (no
 // image): every method under test here -- At/SetTile/CellAt/visibleCells --
 // needs TileW/TileH, not the pixels. Draw and TileSet slicing need ebiten and
-// are covered by the examples/basic run, per the package convention.
+// are covered by the examples/showcase run, per the package convention.
 func newTestLayer(cols, rows int) *TileMapLayer {
 	return NewTileMapLayer(&TileSet{TileW: 16, TileH: 16}, cols, rows)
 }

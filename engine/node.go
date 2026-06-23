@@ -68,7 +68,7 @@ type Node interface {
 // tree links, the local transform, and z-index -- the things every node
 // needs regardless of what gameplay data it carries. Gameplay-specific
 // fields live as ordinary typed fields on the concrete struct (see
-// examples/basic Player.HP), never behind `any`.
+// examples/showcase Player.HP), never behind `any`.
 type BaseNode struct {
 	self Node // see InitNode: enables BaseNode methods to call the *overridden* hooks
 

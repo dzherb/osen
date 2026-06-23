@@ -13,7 +13,7 @@ make fmt         # gofmt + golines + gci (run before committing)
 make lint        # golangci-lint
 make build       # go build ./...
 make test        # go test ./...
-make run         # go run ./examples/basic/
+make run         # go run ./examples/showcase/
 make run-platformer # go run ./examples/platformer/
 make run-server  # go run ./examples/network/ -mode=server
 make run-client  # go run ./examples/network/ -mode=client
@@ -78,7 +78,7 @@ Coverage:
 - `loader_test.go` — AssetLoader progress/Done/Err, continues past a failed asset
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
-the `examples/basic` integration run (`make run`) for those.
+the `examples/showcase` integration run (`make run`) for those.
 
 ## Architecture
 
@@ -119,8 +119,14 @@ engine/
                   for a loading screen
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
-  basic/main.go      — top-down Player (a Body: picking + drag + wall block),
-                       HealthBar, Orbiter demo + scene/pause switcher
+  showcase/          — comprehensive feature demo, split by domain:
+    main.go          — Engine bootstrap, res bundle, input bindings, embed
+    hud.go           — LevelManager (hotkeys) + HUD overlay (persistent)
+    levels.go        — the three levels + LoadingScene + tile ground
+    player.go        — Player (Body: picking + drag + wall block), HealthBar,
+                       Orbiter, CameraRig
+    props.go         — Spawner/Spark (Timer demo) + animated beacon
+    audio.go         — procedural tone/pulseLoop sounds
   platformer/main.go — side-scroll physics demo: gravity, jump, pushable crate
   network/         — authoritative multiplayer demo (TCP):
     main.go        — wire protocol (Msg), shared gameplay constants

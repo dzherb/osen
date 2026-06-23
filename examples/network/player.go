@@ -48,7 +48,7 @@ func (p *LocalPlayer) Update(dt float64) {
 	p.cursor = engine.Vector2{X: float64(cx), Y: float64(cy)}
 
 	// Drag starts only when you press on the player's own hitbox (the topmost
-	// pick) and holds until release — the same poll-style API the basic example
+	// pick) and holds until release — the same poll-style API the showcase example
 	// uses for hover/press.
 	if p.hitbox.JustPressed() {
 		p.dragging = true

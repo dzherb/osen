@@ -1,6 +1,6 @@
 // Command platformer is a minimal side-scrolling demo of the engine's physics:
 // gravity, a player Body driven by velocity, jumping off solid ground, and a
-// crate you can shove around. It is the counterpart to examples/basic (which is
+// crate you can shove around. It is the counterpart to examples/showcase (which is
 // top-down and shows picking/camera/scenes).
 package main
 
