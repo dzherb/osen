@@ -8,8 +8,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func pngFS(t *testing.T, name string, w, h int) fstest.MapFS {
@@ -54,4 +56,43 @@ func TestAssetCacheReusesInstance(t *testing.T) {
 	a := cache.Image("x.png")
 	b := cache.Image("x.png")
 	assert.Same(t, a, b) // decoded/uploaded once, shared
+}
+
+func TestLoadFont(t *testing.T) {
+	t.Parallel()
+
+	fsys := fstest.MapFS{"go.ttf": &fstest.MapFile{Data: goregular.TTF}}
+
+	face, err := LoadFont(fsys, "go.ttf", 16)
+	require.NoError(t, err)
+	require.NotNil(t, face)
+
+	w, h := text.Measure("hi", face, 0)
+	assert.Positive(t, w)
+	assert.Positive(t, h)
+}
+
+func TestLoadFontErrors(t *testing.T) {
+	t.Parallel()
+
+	_, err := LoadFont(fstest.MapFS{}, "missing.ttf", 16)
+	assert.Error(t, err)
+
+	bad := fstest.MapFS{"bad.ttf": &fstest.MapFile{Data: []byte("not a font")}}
+	_, err = LoadFont(bad, "bad.ttf", 16)
+	assert.Error(t, err)
+}
+
+func TestAssetCacheFontReusesSource(t *testing.T) {
+	t.Parallel()
+
+	cache := NewAssetCache(fstest.MapFS{"go.ttf": &fstest.MapFile{Data: goregular.TTF}})
+
+	a, ok := cache.Font("go.ttf", 12).(*text.GoTextFace)
+	require.True(t, ok)
+	b, ok := cache.Font("go.ttf", 24).(*text.GoTextFace)
+	require.True(t, ok)
+
+	assert.Same(t, a.Source, b.Source) // parsed once, shared across sizes
+	assert.NotEqual(t, a.Size, b.Size)
 }

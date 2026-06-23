@@ -72,7 +72,8 @@ Coverage:
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
 - `camera_test.go` — Camera View/WorldToScreen/ScreenToWorld, round-trip, view seed
 - `audio_test.go` — LoadSound WAV decode/resample, unsupported format, missing file
-- `asset_test.go` — LoadImage PNG decode + errors, AssetCache shares one instance
+- `asset_test.go` — LoadImage PNG decode + errors, LoadFont parse + errors,
+  AssetCache shares one image instance / one font source across sizes
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -108,9 +109,9 @@ engine/
                   Sound.Play fire-and-forget; one lazy shared audio.Context;
                   global mixer (Master + named buses) via SetMasterVolume/
                   SetBusVolume, routed by Sound.Bus / AudioPlayer.Bus
-  asset.go      — LoadImage/MustLoadImage (png/jpeg from any fs.FS) +
-                  AssetCache (opt-in, non-global; load-once-by-path for
-                  images and sounds)
+  asset.go      — LoadImage/MustLoadImage (png/jpeg) + LoadFont/MustLoadFont
+                  (ttf/otf -> text.Face) from any fs.FS + AssetCache (opt-in,
+                  non-global; load-once-by-path for images, sounds, fonts)
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go      — top-down Player (a Body: picking + drag + wall block),

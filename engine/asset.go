@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	_ "image/jpeg" // register JPEG decoder for image.Decode
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
 )
 
 // LoadImage decodes a PNG or JPEG from any fs.FS (an embed.FS baked into the
@@ -43,6 +45,44 @@ func MustLoadImage(fsys fs.FS, name string) *ebiten.Image {
 	return img
 }
 
+// LoadFont parses a TrueType/OpenType font from any fs.FS and returns a text.Face
+// at the given pixel size, usable as Label.Face, a TextOptions.Face, or assigned
+// to DefaultFace to theme all text. Parsing re-reads the file each call; use an
+// AssetCache (Font) to parse once and get cheap faces at several sizes.
+func LoadFont(fsys fs.FS, name string, size float64) (text.Face, error) {
+	src, err := loadFontSource(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+
+	return &text.GoTextFace{Source: src, Size: size}, nil
+}
+
+// MustLoadFont is LoadFont that panics on error, for embedded fonts loaded at
+// init (a missing embed is a build-time mistake).
+func MustLoadFont(fsys fs.FS, name string, size float64) text.Face {
+	face, err := LoadFont(fsys, name, size)
+	if err != nil {
+		panic(err)
+	}
+
+	return face
+}
+
+func loadFontSource(fsys fs.FS, name string) (*text.GoTextFaceSource, error) {
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+
+	src, err := text.NewGoTextFaceSource(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("osen: parse font %q: %w", name, err)
+	}
+
+	return src, nil
+}
+
 // AssetCache loads assets from an fs.FS and caches them by name, so a given path
 // decodes/uploads once and is shared across every use -- Godot's ResourceLoader
 // cache, but an explicit object you own rather than a global. Not safe for
@@ -51,6 +91,7 @@ type AssetCache struct {
 	fsys   fs.FS
 	images map[string]*ebiten.Image
 	sounds map[string]*Sound
+	fonts  map[string]*text.GoTextFaceSource
 }
 
 func NewAssetCache(fsys fs.FS) *AssetCache {
@@ -58,6 +99,7 @@ func NewAssetCache(fsys fs.FS) *AssetCache {
 		fsys:   fsys,
 		images: map[string]*ebiten.Image{},
 		sounds: map[string]*Sound{},
+		fonts:  map[string]*text.GoTextFaceSource{},
 	}
 }
 
@@ -114,4 +156,33 @@ func (c *AssetCache) TrySound(name string) (*Sound, error) {
 	c.sounds[name] = s
 
 	return s, nil
+}
+
+// Font returns a text.Face for name at the given size. The parsed font source is
+// cached, so different sizes of the same font reparse nothing (see Image for the
+// panic-on-error rationale; use TryFont for the error form).
+func (c *AssetCache) Font(name string, size float64) text.Face {
+	face, err := c.TryFont(name, size)
+	if err != nil {
+		panic(err)
+	}
+
+	return face
+}
+
+// TryFont is Font with an error instead of a panic.
+func (c *AssetCache) TryFont(name string, size float64) (text.Face, error) {
+	src, ok := c.fonts[name]
+	if !ok {
+		var err error
+
+		src, err = loadFontSource(c.fsys, name)
+		if err != nil {
+			return nil, err
+		}
+
+		c.fonts[name] = src
+	}
+
+	return &text.GoTextFace{Source: src, Size: size}, nil
 }
