@@ -9,7 +9,6 @@ import (
 	"log"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
 )
@@ -23,6 +22,22 @@ const (
 func main() {
 	eng := engine.NewEngine(screenW, screenH)
 	eng.Physics = engine.NewPhysicsWorld()
+
+	// Actions instead of hard-wired keys: gameplay below asks for "move_left"/
+	// "jump", so the bindings (keyboard + gamepad) live here and nowhere else.
+	engine.Bind("move_left", engine.Binding{
+		Keys:    []ebiten.Key{ebiten.KeyArrowLeft, ebiten.KeyA},
+		Buttons: []ebiten.StandardGamepadButton{ebiten.StandardGamepadButtonLeftLeft},
+	})
+	engine.Bind("move_right", engine.Binding{
+		Keys:    []ebiten.Key{ebiten.KeyArrowRight, ebiten.KeyD},
+		Buttons: []ebiten.StandardGamepadButton{ebiten.StandardGamepadButtonLeftRight},
+	})
+	engine.Bind("jump", engine.Binding{
+		Keys:    []ebiten.Key{ebiten.KeySpace},
+		Buttons: []ebiten.StandardGamepadButton{ebiten.StandardGamepadButtonRightBottom}, // "A"
+	})
+
 	eng.Scenes.Goto(newLevel())
 
 	if err := eng.Run("osen platformer"); err != nil {
@@ -106,11 +121,11 @@ func (p *Player) Mask() uint32        { return 0xFFFFFFFF }
 
 func (p *Player) Update(dt float64) {
 	vx := 0.0
-	if ebiten.IsKeyPressed(ebiten.KeyArrowLeft) || ebiten.IsKeyPressed(ebiten.KeyA) {
+	if engine.IsActionPressed("move_left") {
 		vx -= playerSpeed
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowRight) || ebiten.IsKeyPressed(ebiten.KeyD) {
+	if engine.IsActionPressed("move_right") {
 		vx += playerSpeed
 	}
 
@@ -120,7 +135,7 @@ func (p *Player) Update(dt float64) {
 	// enough for a demo -- it also reads true when pressed against a wall while
 	// falling. ponytail: probe a body directly below if wall-jumping shows up.
 	grounded := p.IsColliding() && p.Velocity.Y >= 0
-	if grounded && inpututil.IsKeyJustPressed(ebiten.KeySpace) {
+	if grounded && engine.IsActionJustPressed("jump") {
 		p.Velocity.Y = -jumpSpeed
 	}
 }
@@ -133,5 +148,9 @@ type HUD struct {
 func NewHUD() *HUD { return engine.InitNode(&HUD{}) }
 
 func (h *HUD) Draw(screen *ebiten.Image) {
-	engine.DrawText(screen, "A/D or ←/→: move   Space: jump", engine.TextOptions{X: 8, Y: 8})
+	engine.DrawText(
+		screen,
+		"A/D or arrows or gamepad: move   Space/A: jump",
+		engine.TextOptions{X: 8, Y: 8},
+	)
 }

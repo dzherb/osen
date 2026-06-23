@@ -68,9 +68,25 @@ func NewExampleGame() *ExampleGame {
 	return &ExampleGame{eng: engine.NewEngine(640, 480)}
 }
 
+// bindMove binds one directional action to two keys plus a gamepad button.
+func bindMove(action string, k1, k2 ebiten.Key, btn ebiten.StandardGamepadButton) {
+	engine.Bind(action, engine.Binding{
+		Keys:    []ebiten.Key{k1, k2},
+		Buttons: []ebiten.StandardGamepadButton{btn},
+	})
+}
+
 func (g *ExampleGame) Run() error {
 	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
 	g.eng.Physics = engine.NewPhysicsWorld() // for solid wall collision (level 1)
+
+	// Movement via actions: gameplay reads "move_left" etc., so arrow keys,
+	// WASD, and a gamepad d-pad all drive the player without the Player node
+	// knowing which device is in use.
+	bindMove("move_left", ebiten.KeyArrowLeft, ebiten.KeyA, ebiten.StandardGamepadButtonLeftLeft)
+	bindMove("move_right", ebiten.KeyArrowRight, ebiten.KeyD, ebiten.StandardGamepadButtonLeftRight)
+	bindMove("move_up", ebiten.KeyArrowUp, ebiten.KeyW, ebiten.StandardGamepadButtonLeftTop)
+	bindMove("move_down", ebiten.KeyArrowDown, ebiten.KeyS, ebiten.StandardGamepadButtonLeftBottom)
 	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
 
 	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
@@ -371,19 +387,19 @@ func (p *Player) updateMovement() {
 
 	var dir engine.Vector2
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowLeft) {
+	if engine.IsActionPressed("move_left") {
 		dir.X -= 1
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowRight) {
+	if engine.IsActionPressed("move_right") {
 		dir.X += 1
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowUp) {
+	if engine.IsActionPressed("move_up") {
 		dir.Y -= 1
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowDown) {
+	if engine.IsActionPressed("move_down") {
 		dir.Y += 1
 	}
 
