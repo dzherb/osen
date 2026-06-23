@@ -195,11 +195,9 @@ func aabbMTV(a, b Rect) Vector2 {
 }
 
 func forEachBody(n Node, fn func(physicsBody)) {
-	if b, ok := n.(physicsBody); ok {
-		fn(b)
-	}
-
-	for _, child := range n.Children() {
-		forEachBody(child, fn)
-	}
+	walk(n, func(n Node) {
+		if b, ok := n.(physicsBody); ok {
+			fn(b)
+		}
+	})
 }

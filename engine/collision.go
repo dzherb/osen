@@ -189,13 +189,11 @@ func collectExited(
 // A node can be both a container and a Collidable -- both roles are handled:
 // it is added to the list AND its children are visited.
 func collectCollidables(n Node, out map[NodeID]Collidable) {
-	if c, ok := n.(Collidable); ok {
-		out[c.ID()] = c
-	}
-
-	for _, child := range n.Children() {
-		collectCollidables(child, out)
-	}
+	walk(n, func(n Node) {
+		if c, ok := n.(Collidable); ok {
+			out[c.ID()] = c
+		}
+	})
 }
 
 type collisionPair struct{ a, b NodeID }

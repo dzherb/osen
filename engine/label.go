@@ -70,11 +70,8 @@ func (l *Label) Draw(screen *ebiten.Image) {
 		face = DefaultFace
 	}
 
-	gt := l.GlobalTransform()
 	op := &text.DrawOptions{}
-	op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
-	op.GeoM.Rotate(gt.Rotation)
-	op.GeoM.Translate(gt.Position.X, gt.Position.Y)
+	op.GeoM = worldGeoM(l.GlobalTransform())
 	op.ColorScale.ScaleWithColor(clr)
 
 	text.Draw(screen, l.Text, face, op)

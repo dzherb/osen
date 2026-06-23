@@ -127,9 +127,10 @@ func (l *TileMapLayer) Draw(screen *ebiten.Image) {
 	minCol, minRow, maxCol, maxRow := l.visibleCells(screen.Bounds(), gt, tw, th)
 
 	// One op reused across every tile (GeoM reset per cell) so a big layer
-	// doesn't allocate per tile each frame. A tile's top-left sits at local
-	// (col*tw,row*th); applying the layer transform lands it at
-	// gt.Apply(localTopLeft), consistent with collision/picking on this node.
+	// doesn't allocate per tile each frame. The layer's world matrix is built
+	// once; each cell only prepends its local top-left (col*tw,row*th), landing
+	// it at gt.Apply(localTopLeft), consistent with collision/picking on this node.
+	world := worldGeoM(gt)
 	op := &ebiten.DrawImageOptions{}
 
 	for row := minRow; row <= maxRow; row++ {
@@ -141,9 +142,7 @@ func (l *TileMapLayer) Draw(screen *ebiten.Image) {
 
 			op.GeoM.Reset()
 			op.GeoM.Translate(float64(col)*tw, float64(row)*th)
-			op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
-			op.GeoM.Rotate(gt.Rotation)
-			op.GeoM.Translate(gt.Position.X, gt.Position.Y)
+			op.GeoM.Concat(world)
 			screen.DrawImage(l.Set.tiles[idx], op)
 		}
 	}

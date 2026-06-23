@@ -41,6 +41,18 @@ func refreshTransforms(n Node, parentGlobal Transform) {
 	}
 }
 
+// walk visits n and every descendant top-down (parent before children) -- the
+// shared primitive behind the system tree-scans (collidables, physics bodies).
+// refreshTransforms and exitSubtree don't use it (one threads parent state down,
+// the other runs bottom-up); walkTopToBottom is the abortable reverse-z variant.
+func walk(n Node, fn func(Node)) {
+	fn(n)
+
+	for _, c := range n.Children() {
+		walk(c, fn)
+	}
+}
+
 // DrawTree relies on globalCaches having been refreshed by refreshTransforms
 // earlier in the same frame (guaranteed by Engine's Update/Draw ordering).
 // It does not recompute transforms itself.
