@@ -34,7 +34,7 @@ func NewAssetLoader(cache *AssetCache) *AssetLoader {
 
 // Image enqueues an image to load; chains, call before Start.
 func (l *AssetLoader) Image(name string) *AssetLoader {
-	return l.add(func() error {
+	return l.Task(func() error {
 		_, err := l.cache.TryImage(name)
 
 		return err
@@ -43,7 +43,7 @@ func (l *AssetLoader) Image(name string) *AssetLoader {
 
 // Sound enqueues a sound to load; chains, call before Start.
 func (l *AssetLoader) Sound(name string) *AssetLoader {
-	return l.add(func() error {
+	return l.Task(func() error {
 		_, err := l.cache.TrySound(name)
 
 		return err
@@ -52,7 +52,7 @@ func (l *AssetLoader) Sound(name string) *AssetLoader {
 
 // Font enqueues a font (at size) to load; chains, call before Start.
 func (l *AssetLoader) Font(name string, size float64) *AssetLoader {
-	return l.add(func() error {
+	return l.Task(func() error {
 		_, err := l.cache.TryFont(name, size)
 
 		return err
@@ -100,8 +100,11 @@ func (l *AssetLoader) Err() error {
 	return errors.Join(l.errs...)
 }
 
-func (l *AssetLoader) add(job func() error) *AssetLoader {
-	l.jobs = append(l.jobs, job)
+// Task enqueues arbitrary load-time work as one progress step -- building an
+// atlas, warming a cache, parsing level data -- alongside asset loads. Chains,
+// call before Start.
+func (l *AssetLoader) Task(fn func() error) *AssetLoader {
+	l.jobs = append(l.jobs, fn)
 
 	return l
 }

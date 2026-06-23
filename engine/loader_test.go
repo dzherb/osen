@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -26,6 +28,22 @@ func TestAssetLoader(t *testing.T) {
 	assert.InDelta(t, 1.0, loader.Progress(), 1e-9)
 	require.NoError(t, loader.Err())
 	assert.NotNil(t, cache.Image("a.png")) // available after Done
+}
+
+func TestAssetLoaderTask(t *testing.T) {
+	t.Parallel()
+
+	var ran atomic.Int32
+
+	loader := NewAssetLoader(NewAssetCache(fstest.MapFS{})).
+		Task(func() error { ran.Add(1); return nil }).
+		Task(func() error { ran.Add(1); return errors.New("boom") })
+	loader.Start()
+
+	require.Eventually(t, loader.Done, time.Second, time.Millisecond)
+	assert.Equal(t, int32(2), ran.Load()) // both tasks ran
+	assert.InDelta(t, 1.0, loader.Progress(), 1e-9)
+	assert.Error(t, loader.Err())
 }
 
 func TestAssetLoaderContinuesPastError(t *testing.T) {
