@@ -22,7 +22,11 @@ type SceneManager struct {
 
 func NewSceneManager() *SceneManager {
 	root := NewGroup()
+	root.SetName("Root")
+
 	persistent := NewGroup()
+	persistent.SetName("Persistent")
+
 	root.AddChild(persistent)
 
 	return &SceneManager{Root: root, Persistent: persistent}

@@ -20,7 +20,10 @@ type LevelManager struct {
 }
 
 func NewLevelManager(eng *engine.Engine, r res) *LevelManager {
-	return engine.InitNode(&LevelManager{eng: eng, res: r})
+	m := engine.InitNode(&LevelManager{eng: eng, res: r})
+	m.SetName("LevelManager")
+
+	return m
 }
 
 func (g *LevelManager) Update(dt float64) {
@@ -42,6 +45,12 @@ func (g *LevelManager) Update(dt float64) {
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
 		g.eng.Paused = !g.eng.Paused
+	}
+
+	// F3 toggles the engine debug overlay (FPS/TPS + per-node labels; Player
+	// shows a custom one via DebugInfo()).
+	if inpututil.IsKeyJustPressed(ebiten.KeyF3) {
+		g.eng.Debug = !g.eng.Debug
 	}
 
 	// Global volume, all through the engine mixer -- no reference to any audio
@@ -79,12 +88,18 @@ type HUD struct {
 }
 
 func NewHUD(eng *engine.Engine) *HUD {
-	return engine.InitNode(&HUD{eng: eng})
+	h := engine.InitNode(&HUD{eng: eng})
+	h.SetName("HUD")
+
+	return h
 }
 
 func (h *HUD) Draw(screen *ebiten.Image) {
-	engine.DrawText(screen, "1/2/3: level   P: pause   Q/E: zoom   [ ]: music   ,.: sfx   M: mute",
-		engine.TextOptions{X: 8, Y: 8})
+	engine.DrawText(
+		screen,
+		"1/2/3: level   P: pause   F3: debug   Q/E: zoom   [ ]: music   ,.: sfx   M: mute",
+		engine.TextOptions{X: 8, Y: 8},
+	)
 
 	engine.DrawText(screen, fmt.Sprintf("music %d%%   sfx %d%%   master %d%%",
 		pct(engine.BusVolume("music")), pct(engine.BusVolume("sfx")), pct(engine.MasterVolume())),

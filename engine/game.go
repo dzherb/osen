@@ -35,6 +35,13 @@ type Engine struct {
 	// a global freeze belongs in a dedicated scene (Goto). Add if a real case appears.
 	Paused bool
 
+	// Debug draws an overlay each frame: an FPS/TPS readout plus a label over
+	// every node (its DebugInfo() if it implements DebugInfoer, else Name+ID).
+	// Off by default; flip it from your own Update, e.g. on an InputMap action:
+	//
+	//	if engine.IsActionJustPressed("debug") { e.Debug = !e.Debug }
+	Debug bool
+
 	ScreenWidth, ScreenHeight int
 
 	startTime time.Time
@@ -118,6 +125,10 @@ func (e *Engine) Draw(screen *ebiten.Image) {
 	if e.Camera == nil {
 		e.Scenes.Root.DrawTree(screen)
 
+		if e.Debug {
+			e.drawDebug(screen)
+		}
+
 		return
 	}
 
@@ -131,6 +142,13 @@ func (e *Engine) Draw(screen *ebiten.Image) {
 	// dirty flag / separate draw-cache if a huge tree ever shows up in a profile.
 	refreshTransforms(e.Scenes.Root, e.Camera.View())
 	e.Scenes.Root.DrawTree(screen)
+
+	// Overlay draws here, while globalCache is still screen space (node labels
+	// land where the nodes drew), then the world cache is restored for logic.
+	if e.Debug {
+		e.drawDebug(screen)
+	}
+
 	refreshTransforms(e.Scenes.Root, NewTransform())
 }
 

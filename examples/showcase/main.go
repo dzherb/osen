@@ -88,6 +88,7 @@ func (g *ExampleGame) Run() error {
 	// A looping AudioPlayer node in the Persistent bucket: autoplays, survives
 	// scene switches, and shows the poll/loop side of the audio API (M mutes it).
 	music := engine.NewAudioPlayer(pulseLoop())
+	music.SetName("Music")
 	music.Loop = true
 	music.Autoplay = true
 	music.Bus = "music" // its level is the "music" bus, set above and tweakable live

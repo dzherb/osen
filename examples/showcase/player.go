@@ -51,8 +51,10 @@ func NewPlayer(cam *engine.Camera, clickSnd *engine.Sound) *Player {
 		HP: 100, MaxHP: 100, Speed: 220,
 	}
 	engine.InitNode(p)
+	p.SetName("Player")
 
 	p.Sprite = engine.NewSprite(normal)
+	p.Sprite.SetName("PlayerSprite")
 	p.AddChild(p.Sprite)
 
 	p.HealthBar = NewHealthBar(p)
@@ -71,6 +73,10 @@ func NewPlayer(cam *engine.Camera, clickSnd *engine.Sound) *Player {
 func (p *Player) Shape() engine.Shape { return engine.RectShape{HalfWidth: 16, HalfHeight: 16} }
 func (p *Player) Layer() uint32       { return 1 }
 func (p *Player) Mask() uint32        { return 0xFFFFFFFF }
+
+// DebugInfo makes the debug overlay (F3) label the player with live HP instead
+// of the default Name+ID -- the optional engine.DebugInfoer capability.
+func (p *Player) DebugInfo() string { return fmt.Sprintf("Player HP:%d/%d", p.HP, p.MaxHP) }
 
 // Update overrides BaseNode's no-op default; BaseNode.UpdateTree dispatches
 // here via the self-trick set up in InitNode.
@@ -177,7 +183,10 @@ func NewHealthBar(owner *Player) *HealthBar {
 		high:   mk(color.RGBA{R: 70, G: 200, B: 100, A: 255}),
 	}
 
-	return engine.InitNode(hb)
+	engine.InitNode(hb)
+	hb.SetName("HealthBar")
+
+	return hb
 }
 
 func (hb *HealthBar) Draw(screen *ebiten.Image) {
@@ -249,7 +258,10 @@ func NewOrbiter(radius, speed float64) *Orbiter {
 	img := ebiten.NewImage(1, 1)
 	img.Fill(color.RGBA{R: 255, G: 210, B: 60, A: 255})
 
-	return engine.InitNode(&Orbiter{pixel: img, Radius: radius, Speed: speed})
+	o := engine.InitNode(&Orbiter{pixel: img, Radius: radius, Speed: speed})
+	o.SetName("Orbiter")
+
+	return o
 }
 
 func (o *Orbiter) Update(dt float64) {
@@ -284,7 +296,10 @@ type CameraRig struct {
 }
 
 func NewCameraRig(cam *engine.Camera, target engine.Node) *CameraRig {
-	return engine.InitNode(&CameraRig{cam: cam, target: target})
+	rig := engine.InitNode(&CameraRig{cam: cam, target: target})
+	rig.SetName("CameraRig")
+
+	return rig
 }
 
 func (r *CameraRig) Update(dt float64) {

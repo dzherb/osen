@@ -12,7 +12,10 @@ import (
 )
 
 func newFirstLevel(cam *engine.Camera, r res) engine.Node {
+	cam.Zoom = 1 // reset any Q/E zoom carried over from the previous level
+
 	scene := engine.NewScene()
+	scene.SetName("Level1")
 
 	scene.AddChild(newTileGround())
 
@@ -35,10 +38,13 @@ func newFirstLevel(cam *engine.Camera, r res) engine.Node {
 	// Static body: solid, so the player Body is pushed out of it instead of
 	// passing through (try walking into it). The sprite is a child for visuals.
 	wall := engine.NewStaticBody(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
+	wall.SetName("Wall")
 	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
 	wallImg := ebiten.NewImage(20, 200)
 	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
-	wall.AddChild(engine.NewSprite(wallImg))
+	wallSprite := engine.NewSprite(wallImg)
+	wallSprite.SetName("WallSprite")
+	wall.AddChild(wallSprite)
 	scene.AddChild(wall)
 
 	beacon := newBeacon()
@@ -53,7 +59,10 @@ func newFirstLevel(cam *engine.Camera, r res) engine.Node {
 }
 
 func newSecondLevel(cam *engine.Camera, r res) engine.Node {
+	cam.Zoom = 1
+
 	scene := engine.NewScene()
+	scene.SetName("Level2")
 
 	player := NewPlayer(cam, r.click)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
@@ -63,10 +72,12 @@ func newSecondLevel(cam *engine.Camera, r res) engine.Node {
 	wallImg := ebiten.NewImage(30, 100)
 	wallImg.Fill(color.RGBA{R: 20, G: 220, B: 220, A: 255})
 	wall := engine.NewSprite(wallImg)
+	wall.SetName("Wall")
 	wall.Transform().Position = engine.Vector2{X: 500, Y: 140}
 	scene.AddChild(wall)
 
 	wallHitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
+	wallHitbox.SetName("WallHitbox")
 	wall.AddChild(wallHitbox)
 
 	return scene
@@ -107,7 +118,10 @@ func newLoadingScene(eng *engine.Engine, r res, build func() engine.Node) *Loadi
 	px := ebiten.NewImage(1, 1)
 	px.Fill(color.White)
 
-	return engine.InitNode(&LoadingScene{eng: eng, loader: loader, build: build, px: px})
+	scene := engine.InitNode(&LoadingScene{eng: eng, loader: loader, build: build, px: px})
+	scene.SetName("LoadingScene")
+
+	return scene
 }
 
 func (s *LoadingScene) Update(_ float64) {
@@ -148,7 +162,10 @@ func (s *LoadingScene) drawBar(screen *ebiten.Image, x, y, w, h float64, c color
 // newThirdLevel is reached after the loading screen: a grid of coins pulled from
 // the now-warmed AssetCache, plus a Label in the loaded font.
 func newThirdLevel(cam *engine.Camera, r res) engine.Node {
+	cam.Zoom = 1
+
 	scene := engine.NewScene()
+	scene.SetName("Level3")
 
 	scene.AddChild(newTileGround())
 
@@ -166,6 +183,7 @@ func newThirdLevel(cam *engine.Camera, r res) engine.Node {
 	scene.AddChild(NewCameraRig(cam, player))
 
 	label := engine.NewLabel("LEVEL 3 - assets loaded")
+	label.SetName("Level3Label")
 	label.Transform().Position = engine.Vector2{X: 200, Y: 70}
 	label.SetZIndex(5)
 	scene.AddChild(label)
@@ -181,10 +199,12 @@ func newThirdLevel(cam *engine.Camera, r res) engine.Node {
 // lives as a child so it ticks with the tree.
 func newCoin(img *ebiten.Image, pos engine.Vector2) *engine.Sprite {
 	coin := engine.NewSprite(img)
+	coin.SetName("Coin")
 	coin.Transform().Position = pos
 	coin.SetZIndex(1)
 
 	pulse := engine.NewTween()
+	pulse.SetName("CoinPulse")
 	pulse.Loop = true
 	pulse.ScaleTo(coin, engine.Vector2{X: 1.25, Y: 1.25}, 0.6).Ease(engine.EaseInOutQuad)
 	pulse.Then().ScaleTo(coin, engine.Vector2{X: 1, Y: 1}, 0.6).Ease(engine.EaseInOutQuad)
@@ -222,6 +242,7 @@ func newTileGround() *engine.TileMapLayer {
 	const cols, rows = 20, 15
 
 	layer := engine.NewTileMapLayer(makeTileSet(), cols, rows)
+	layer.SetName("TileGround")
 	layer.SetZIndex(-10)
 
 	for row := range rows {

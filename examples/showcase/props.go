@@ -26,8 +26,10 @@ type Spawner struct {
 
 func NewSpawner(spawnSnd *engine.Sound) *Spawner {
 	s := engine.InitNode(&Spawner{spawnSnd: spawnSnd})
+	s.SetName("Spawner")
 
 	s.timer = engine.NewTimer(0.8, false) // repeating
+	s.timer.SetName("SpawnTimer")
 	s.AddChild(s.timer)
 
 	s.sparkImg = ebiten.NewImage(10, 10) // one shared image for every spark
@@ -65,14 +67,17 @@ type Spark struct {
 
 func NewSpark(img *ebiten.Image) *Spark {
 	s := engine.InitNode(&Spark{})
+	s.SetName("Spark")
 
 	sprite := engine.NewSprite(img)
+	sprite.SetName("SparkSprite")
 	s.AddChild(sprite)
 
 	// Death animation: fade the sprite out while growing the spark, both over
 	// the same 1.5s. Added back-to-back with no Then(), so they run in parallel.
 	// When the tween finishes the spark removes itself (poll, like the old Timer).
 	s.death = engine.NewTween()
+	s.death.SetName("SparkDeath")
 	s.death.FadeTo(sprite, 0, 1.5).Ease(engine.EaseInQuad)
 	s.death.ScaleTo(s, engine.Vector2{X: 2.5, Y: 2.5}, 1.5).Ease(engine.EaseOutQuad)
 	s.AddChild(s.death)
@@ -114,7 +119,10 @@ func newBeacon() *engine.AnimatedSprite {
 		imgs[i] = ts.Frame(i)
 	}
 
-	return engine.NewAnimatedSprite(imgs, 8)
+	beacon := engine.NewAnimatedSprite(imgs, 8)
+	beacon.SetName("Beacon")
+
+	return beacon
 }
 
 // hsv maps hue in [0,1) (full sat/value) to RGB -- just enough to make the

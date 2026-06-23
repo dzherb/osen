@@ -81,6 +81,7 @@ Coverage:
 - `loader_test.go` — AssetLoader progress/Done/Err, continues past a failed asset
 - `tween_test.go` — Tween Float/Vec2, parallel vs Then sequencing, easing
   endpoints, Loop (never finishes), AutoFree, Call (on-finish, immediate, loops)
+- `debug_test.go` — debugLabel: DebugInfoer override wins over Name+ID fallback
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/showcase` integration run (`make run`) for those.
@@ -132,6 +133,9 @@ engine/
   loader.go     — AssetLoader: background batch loading (Image/Sound/Font +
                   arbitrary Task) into an AssetCache; poll Progress/Done/Err
                   for a loading screen
+  debug.go      — Engine.Debug overlay: FPS/TPS readout + per-node label
+                  (DebugInfoer if implemented, else Name+ID), drawn in screen
+                  space from Engine.Draw
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   showcase/          — comprehensive feature demo, split by domain:
