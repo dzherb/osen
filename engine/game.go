@@ -18,6 +18,11 @@ type Engine struct {
 	// for Synchronizable nodes with AuthorityRemote.
 	Network *NetworkInterpolator
 
+	// Camera is nil by default (world == screen). Assign a *Camera to render
+	// the tree through a view transform (follow/zoom/rotate); see camera.go.
+	// Mutate it from your own Update to move the view.
+	Camera *Camera
+
 	// Paused freezes the current scene's update loop while leaving Persistent
 	// untouched. Attach pause menus, audio managers, or any overlay to
 	// Persistent — they stay live; gameplay nodes in the current scene stop.
@@ -75,8 +80,15 @@ func (e *Engine) Update() error {
 	e.Simulate(1.0 / float64(ebiten.TPS()))
 
 	cx, cy := ebiten.CursorPosition()
+	cursor := Vector2{X: float64(cx), Y: float64(cy)}
+	// Picking tests against the world-space globalCache, so a camera's view
+	// must be undone on the cursor first (screen -> world).
+	if e.Camera != nil {
+		cursor = e.Camera.ScreenToWorld(cursor)
+	}
+
 	mouseDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
-	e.Picking.Update(e.Scenes.Root, Vector2{X: float64(cx), Y: float64(cy)}, mouseDown)
+	e.Picking.Update(e.Scenes.Root, cursor, mouseDown)
 
 	if e.Network != nil {
 		e.Network.Step(e.now())
@@ -86,7 +98,23 @@ func (e *Engine) Update() error {
 }
 
 func (e *Engine) Draw(screen *ebiten.Image) {
+	if e.Camera == nil {
+		e.Scenes.Root.DrawTree(screen)
+
+		return
+	}
+
+	// Re-seed the transform sweep with the camera's view so the whole tree
+	// draws in screen space (every node already reads GlobalTransform), then
+	// restore the world-space cache so the next frame's logic, collision, and
+	// picking keep seeing world coordinates. Recomputed from local transforms,
+	// so it stays correct even if ebiten calls Draw more than once per Update.
+	//
+	// ponytail: two extra O(n) sweeps, and only when a camera is set; add a
+	// dirty flag / separate draw-cache if a huge tree ever shows up in a profile.
+	refreshTransforms(e.Scenes.Root, e.Camera.View())
 	e.Scenes.Root.DrawTree(screen)
+	refreshTransforms(e.Scenes.Root, NewTransform())
 }
 
 func (e *Engine) Layout(outsideWidth, outsideHeight int) (int, int) {

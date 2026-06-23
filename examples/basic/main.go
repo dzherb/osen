@@ -23,11 +23,11 @@ func NewLevelManager(eng *engine.Engine) *LevelManager {
 
 func (g *LevelManager) Update(dt float64) {
 	if inpututil.IsKeyJustPressed(ebiten.Key1) {
-		g.eng.Scenes.Goto(newFirstLevel())
+		g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.Key2) {
-		g.eng.Scenes.Goto(newSecondLevel())
+		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
@@ -44,21 +44,26 @@ func NewExampleGame() *ExampleGame {
 }
 
 func (g *ExampleGame) Run() error {
-	g.eng.Scenes.Goto(newFirstLevel())
+	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
+	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
 	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
 
 	return g.eng.Run("goengine demo")
 }
 
-func newFirstLevel() engine.Node {
+func newFirstLevel(cam *engine.Camera) engine.Node {
 	scene := engine.NewScene()
 
 	scene.AddChild(newTileGround())
 
-	player := NewPlayer()
+	player := NewPlayer(cam)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(1)
 	scene.AddChild(player)
+
+	// Camera follows the player; Q/E zoom out/in. Picking still works under
+	// the camera because the engine converts the cursor screen->world.
+	scene.AddChild(NewCameraRig(cam, player))
 
 	wallImg := ebiten.NewImage(20, 200)
 	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
@@ -72,10 +77,10 @@ func newFirstLevel() engine.Node {
 	return scene
 }
 
-func newSecondLevel() engine.Node {
+func newSecondLevel(cam *engine.Camera) engine.Node {
 	scene := engine.NewScene()
 
-	player := NewPlayer()
+	player := NewPlayer(cam)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(-1)
 	scene.AddChild(player)
@@ -90,6 +95,39 @@ func newSecondLevel() engine.Node {
 	wall.AddChild(wallHitbox)
 
 	return scene
+}
+
+// --- Camera rig -------------------------------------------------------------
+
+// CameraRig is a node that drives engine.Camera: it eases the camera toward a
+// target each frame (smooth follow) and zooms on Q/E. It holds the camera and
+// target as plain typed fields -- the camera is a field on Engine, not a node,
+// so a small rig node like this is the idiomatic place to move it from.
+type CameraRig struct {
+	engine.BaseNode
+	cam    *engine.Camera
+	target engine.Node
+}
+
+func NewCameraRig(cam *engine.Camera, target engine.Node) *CameraRig {
+	return engine.InitNode(&CameraRig{cam: cam, target: target})
+}
+
+func (r *CameraRig) Update(dt float64) {
+	// Frame-rate independent ease toward the target's world position. Reading
+	// GlobalTransform here is safe: outside DrawTree it is world space.
+	const follow = 0.0008 // smaller = snappier
+
+	t := 1 - math.Pow(follow, dt)
+	want := r.target.GlobalTransform().Position
+	r.cam.Position = r.cam.Position.Lerp(want, t)
+
+	switch {
+	case ebiten.IsKeyPressed(ebiten.KeyE):
+		r.cam.Zoom = math.Min(r.cam.Zoom*(1+dt), 4)
+	case ebiten.IsKeyPressed(ebiten.KeyQ):
+		r.cam.Zoom = math.Max(r.cam.Zoom*(1-dt), 0.25)
+	}
 }
 
 // --- Tile ground ------------------------------------------------------------
@@ -156,20 +194,21 @@ type Player struct {
 	normalImage *ebiten.Image
 	hoverImage  *ebiten.Image
 
+	cam      *engine.Camera
 	HP       int
 	MaxHP    int
 	Speed    float64
 	dragging bool
 }
 
-func NewPlayer() *Player {
+func NewPlayer(cam *engine.Camera) *Player {
 	normal := ebiten.NewImage(32, 32)
 	normal.Fill(color.RGBA{R: 80, G: 180, B: 255, A: 255})
 
 	hover := ebiten.NewImage(32, 32)
 	hover.Fill(color.RGBA{R: 255, G: 210, B: 90, A: 255})
 
-	p := &Player{normalImage: normal, hoverImage: hover, HP: 100, MaxHP: 100, Speed: 220}
+	p := &Player{cam: cam, normalImage: normal, hoverImage: hover, HP: 100, MaxHP: 100, Speed: 220}
 	engine.InitNode(p)
 
 	p.Sprite = engine.NewSprite(normal)
@@ -224,9 +263,7 @@ func (p *Player) Update(dt float64) {
 
 func (p *Player) updateMovement(dt float64) {
 	if p.dragging {
-		cx, cy := ebiten.CursorPosition()
-
-		p.Transform().Position = engine.Vector2{X: float64(cx), Y: float64(cy)}
+		p.Transform().Position = engine.CursorWorld(p.cam)
 
 		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
 			p.dragging = false

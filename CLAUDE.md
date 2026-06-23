@@ -62,6 +62,7 @@ Coverage:
 - `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
 - `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
+- `camera_test.go` — Camera View/WorldToScreen/ScreenToWorld, round-trip, view seed
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -82,6 +83,8 @@ engine/
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
   tilemap.go    — TileSet (sheet slicing) + TileMapLayer (one node, []int grid,
                   culled draw; CellAt/At for game-side tile collision)
+  camera.go     — Camera (Engine field, not a node): world->screen View applied
+                  only during Draw; WorldToScreen/ScreenToWorld
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go    — Player, HealthBar, Orbiter demo + scene/pause switcher
@@ -108,6 +111,14 @@ examples/
   one-frame lag. `Simulate` has no ebiten dependency, so a headless server can
   run the same node tree; `Engine.Update` is the ebiten wrapper that adds
   cursor picking and network interpolation on top.
+
+- **Camera applied at draw only** — the tree stays in world space so logic,
+  collision, and picking are camera-independent (and follow code can't form a
+  feedback loop reading its own view-space position). `Engine.Draw` re-seeds
+  `refreshTransforms` with `Camera.View()`, draws, then restores the world
+  cache; picking converts the cursor back with `ScreenToWorld`. Existing
+  `Draw` methods need no changes — they read `GlobalTransform`, which is
+  screen space for the duration of `DrawTree`.
 
 - **Poll over callback** — `HoverState` and `CollisionState` are embedded
   mixins; nodes query `IsHovered()`, `JustPressed()`, `JustEntered()` from

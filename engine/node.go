@@ -44,7 +44,9 @@ type Node interface {
 	Transform() *Transform
 	// GlobalTransform returns the transform composed all the way to the
 	// root. It is refreshed once per frame during UpdateTree, in a single
-	// top-down pass, not recomputed on every call.
+	// top-down pass, not recomputed on every call. It holds world-space
+	// coordinates for logic/collision/picking; while a Camera's DrawTree runs
+	// it momentarily holds screen space, then is restored (see Engine.Draw).
 	GlobalTransform() Transform
 
 	// Lifecycle hooks, override in concrete node types. Ready is called
