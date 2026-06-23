@@ -70,6 +70,7 @@ func NewExampleGame() *ExampleGame {
 
 func (g *ExampleGame) Run() error {
 	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
+	g.eng.Physics = engine.NewPhysicsWorld() // for solid wall collision (level 1)
 	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
 
 	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
@@ -93,14 +94,15 @@ func newFirstLevel(cam *engine.Camera) engine.Node {
 	// the camera because the engine converts the cursor screen->world.
 	scene.AddChild(NewCameraRig(cam, player))
 
+	// Static body: solid, so the player Body is pushed out of it instead of
+	// passing through (try walking into it). The sprite is a child for visuals.
 	wallImg := ebiten.NewImage(20, 200)
 	wallImg.Fill(color.RGBA{R: 220, G: 60, B: 120, A: 255})
-	wall := engine.NewSprite(wallImg)
-	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
-	scene.AddChild(wall)
 
-	wallHitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
-	wall.AddChild(wallHitbox)
+	wall := engine.NewStaticBody(engine.RectShape{HalfWidth: 10, HalfHeight: 100})
+	wall.Transform().Position = engine.Vector2{X: 500, Y: 240}
+	wall.AddChild(engine.NewSprite(wallImg))
+	scene.AddChild(wall)
 
 	return scene
 }
@@ -209,14 +211,19 @@ func newTileGround() *engine.TileMapLayer {
 
 // --- Player ---------------------------------------------------------------
 
-// Player is a custom node type defined entirely outside the engine package.
-// HP and Speed are plain typed fields -- no `any`, no type assertions needed
-// anywhere that already holds a *Player. It implements engine.Node purely by
-// embedding engine.BaseNode.
+// Player is a custom node that doubles as a physics body. It embeds the same
+// mixins the engine's own nodes do -- HoverState (so it's pickable directly,
+// no separate hitbox child), CollisionState, and RigidBody (so PhysicsWorld
+// moves it and the static wall blocks it). GravityScale stays 0: this demo is
+// top-down, the body just gives us solid wall collision. HP/Speed are plain
+// typed fields, no `any` anywhere.
 type Player struct {
 	engine.BaseNode
+	engine.HoverState
+	engine.CollisionState
+	engine.RigidBody
+
 	Sprite    *engine.Sprite
-	Hitbox    *engine.CollisionShape
 	HealthBar *HealthBar
 
 	normalImage *ebiten.Image
@@ -242,9 +249,6 @@ func NewPlayer(cam *engine.Camera) *Player {
 	p.Sprite = engine.NewSprite(normal)
 	p.AddChild(p.Sprite)
 
-	p.Hitbox = engine.NewCollisionShape(engine.RectShape{HalfWidth: 16, HalfHeight: 16})
-	p.AddChild(p.Hitbox)
-
 	p.HealthBar = NewHealthBar(p)
 	p.HealthBar.SetZIndex(1) // draw above the sprite (sibling-local z, see picking.go)
 	p.AddChild(p.HealthBar)
@@ -256,22 +260,28 @@ func NewPlayer(cam *engine.Camera) *Player {
 	return p
 }
 
+// Shape/Layer/Mask make Player a Collidable, so picking, collision, and physics
+// all see it. The box matches the 32×32 sprite.
+func (p *Player) Shape() engine.Shape { return engine.RectShape{HalfWidth: 16, HalfHeight: 16} }
+func (p *Player) Layer() uint32       { return 1 }
+func (p *Player) Mask() uint32        { return 0xFFFFFFFF }
+
 // Update overrides BaseNode's no-op default; BaseNode.UpdateTree dispatches
 // here via the self-trick set up in InitNode.
 //
 // Note the deliberate split in how input is read: keyboard and raw cursor
 // position are read straight from ebiten (nothing about "who's on top"
-// needs resolving for those), while hover/click go through Hitbox, which is
-// answering the question only a centralized, z-ordered pass can answer
-// correctly: "is *this* node the topmost thing under the cursor".
+// needs resolving for those), while hover/click read the player's own
+// HoverState, which a centralized z-ordered pass fills in with the answer to
+// "is *this* node the topmost thing under the cursor".
 func (p *Player) Update(dt float64) {
-	if p.Hitbox.IsHovered() {
+	if p.IsHovered() {
 		p.Sprite.Image = p.hoverImage
 	} else {
 		p.Sprite.Image = p.normalImage
 	}
 
-	if p.Hitbox.JustPressed() {
+	if p.JustPressed() {
 		p.dragging = true
 
 		p.HP -= 10
@@ -282,16 +292,21 @@ func (p *Player) Update(dt float64) {
 		log.Println("ouch, HP:", p.HP)
 	}
 
-	p.updateMovement(dt)
+	p.updateMovement()
 
-	for _, other := range p.Hitbox.JustEntered() {
+	for _, other := range p.JustEntered() {
 		log.Println("collision with", other.ID())
 	}
 }
 
-func (p *Player) updateMovement(dt float64) {
+// updateMovement drives the body by velocity, not by writing position: that
+// lets PhysicsWorld push the player out of the wall (try walking into it on
+// level 1). Dragging still sets position directly -- physics resolves it the
+// same way, so you can't drag through the wall either.
+func (p *Player) updateMovement() {
 	if p.dragging {
 		p.Transform().Position = engine.CursorWorld(p.cam)
+		p.Velocity = engine.Vector2{}
 
 		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
 			p.dragging = false
@@ -300,27 +315,25 @@ func (p *Player) updateMovement(dt float64) {
 		return
 	}
 
-	var dx, dy float64
+	var dir engine.Vector2
 
 	if ebiten.IsKeyPressed(ebiten.KeyArrowLeft) {
-		dx -= 1
+		dir.X -= 1
 	}
 
 	if ebiten.IsKeyPressed(ebiten.KeyArrowRight) {
-		dx += 1
+		dir.X += 1
 	}
 
 	if ebiten.IsKeyPressed(ebiten.KeyArrowUp) {
-		dy -= 1
+		dir.Y -= 1
 	}
 
 	if ebiten.IsKeyPressed(ebiten.KeyArrowDown) {
-		dy += 1
+		dir.Y += 1
 	}
 
-	t := p.Transform()
-	t.Position.X += dx * p.Speed * dt
-	t.Position.Y += dy * p.Speed * dt
+	p.Velocity = dir.Scale(p.Speed)
 }
 
 // --- HealthBar --------------------------------------------------------------

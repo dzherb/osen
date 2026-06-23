@@ -14,6 +14,7 @@ make lint        # golangci-lint
 make build       # go build ./...
 make test        # go test ./...
 make run         # go run ./examples/basic/
+make run-platformer # go run ./examples/platformer/
 make run-server  # go run ./examples/network/ -mode=server
 make run-client  # go run ./examples/network/ -mode=client
 ```
@@ -77,8 +78,11 @@ engine/
   transform.go  — Transform (Apply / Unapply / Combine)
   vector.go     — Vector2
   collision.go  — Collidable, CollisionShape, CollisionWorld, CollisionState
+  physics.go    — Body (solid moving Collidable: velocity/gravity/static),
+                  PhysicsWorld (Integrate gravity+velocity, Resolve AABB push-out)
   picking.go    — HoverState, PickingSystem, walkTopToBottom
   sprite.go     — Sprite
+  label.go      — Label node + DrawText helper + DefaultFace (text/v2)
   shape.go      — Shape interface, RectShape, CircleShape
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
   tilemap.go    — TileSet (sheet slicing) + TileMapLayer (one node, []int grid,
@@ -87,7 +91,9 @@ engine/
                   only during Draw; WorldToScreen/ScreenToWorld
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
-  basic/main.go    — Player, HealthBar, Orbiter demo + scene/pause switcher
+  basic/main.go      — top-down Player (a Body: picking + drag + wall block),
+                       HealthBar, Orbiter demo + scene/pause switcher
+  platformer/main.go — side-scroll physics demo: gravity, jump, pushable crate
   network/         — authoritative multiplayer demo (TCP):
     main.go        — wire protocol (Msg), shared gameplay constants
     server.go      — runs the engine headless via Engine.Simulate, generic
@@ -106,11 +112,21 @@ examples/
   custom node types.
 
 - **Two-pass update** — `Engine.Simulate` runs `UpdateTree` (game logic, all
-  local transforms settled), then `refreshTransforms` (one top-down sweep),
-  then collision. Draw reads the refreshed `globalCache`. This eliminates
-  one-frame lag. `Simulate` has no ebiten dependency, so a headless server can
-  run the same node tree; `Engine.Update` is the ebiten wrapper that adds
-  cursor picking and network interpolation on top.
+  local transforms settled), `Physics.Integrate` (gravity/velocity), then
+  `refreshTransforms` (one top-down sweep), then collision detect, then
+  `Physics.Resolve` (push-out, re-sweep if it moved anything). Draw reads the
+  refreshed `globalCache`. This eliminates one-frame lag. `Simulate` has no
+  ebiten dependency, so a headless server can run the same node tree;
+  `Engine.Update` is the ebiten wrapper that adds cursor picking and network
+  interpolation on top.
+
+- **Physics is opt-in** — `Engine.Physics` is nil by default (like
+  `Engine.Network`); `Simulate` skips Integrate/Resolve unless the game assigns
+  a `PhysicsWorld`. Collision detection (overlap/enter/exit) is always on; only
+  gravity + push-out are gated. A `Body` is a Collidable with a `RigidBody`
+  mixin (velocity/gravity/static); custom node types become bodies by embedding
+  `RigidBody` + implementing `Collidable`, mirroring how `CollisionState`/
+  `HoverState` are embedded.
 
 - **Camera applied at draw only** — the tree stays in world space so logic,
   collision, and picking are camera-independent (and follow code can't form a
