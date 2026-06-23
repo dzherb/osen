@@ -77,6 +77,12 @@ func (g *ExampleGame) Run() error {
 	bindMove("move_right", ebiten.KeyArrowRight, ebiten.KeyD, ebiten.StandardGamepadButtonLeftRight)
 	bindMove("move_up", ebiten.KeyArrowUp, ebiten.KeyW, ebiten.StandardGamepadButtonLeftTop)
 	bindMove("move_down", ebiten.KeyArrowDown, ebiten.KeyS, ebiten.StandardGamepadButtonLeftBottom)
+
+	// "grab" is the drag button: an action bound to the left mouse button, so the
+	// Player polls IsActionPressed("grab") instead of reading ebiten's mouse
+	// directly -- the same indirection movement uses, now for a mouse button.
+	engine.Bind("grab", engine.Binding{MouseButtons: []ebiten.MouseButton{ebiten.MouseButtonLeft}})
+
 	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, r))
 
 	// A looping AudioPlayer node in the Persistent bucket: autoplays, survives

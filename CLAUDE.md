@@ -107,8 +107,9 @@ engine/
   animatedsprite.go — AnimatedSprite (embeds Sprite; []frames + fps, auto-cycle)
   label.go      — Label node + DrawText helper + DefaultFace (text/v2)
   shape.go      — Shape interface, RectShape, CircleShape
-  input.go      — InputMap (action->keys/gamepad), DefaultInput + Bind/
-                  IsActionPressed/IsActionJustPressed package helpers
+  input.go      — InputMap (action->keys/mouse buttons/gamepad), DefaultInput +
+                  Bind/IsActionPressed/IsActionJustPressed/IsActionJustReleased
+                  package helpers
   network.go    — Synchronizable, SnapshotBuffer, NetworkInterpolator
   tilemap.go    — TileSet (sheet slicing) + TileMapLayer (one node, []int grid,
                   culled draw; CellAt/At for game-side tile collision)

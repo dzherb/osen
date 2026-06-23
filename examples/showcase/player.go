@@ -115,7 +115,7 @@ func (p *Player) updateMovement() {
 		p.Transform().Position = engine.CursorWorld(p.cam)
 		p.Velocity = engine.Vector2{}
 
-		if !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+		if !engine.IsActionPressed("grab") {
 			p.dragging = false
 		}
 

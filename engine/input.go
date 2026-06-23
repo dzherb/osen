@@ -6,12 +6,13 @@ import (
 )
 
 // Binding is the set of physical inputs that trigger one action. Any of them
-// firing counts (logical OR), so "jump = Space | W | gamepad A" is one Binding
-// with two Keys and one Button. Gamepad buttons use the standard layout, so
-// "A" means the same face button on any standard controller.
+// firing counts (logical OR), so "jump = Space | W | LMB | gamepad A" is one
+// Binding with its Keys, MouseButtons, and Buttons. Gamepad buttons use the
+// standard layout, so "A" means the same face button on any standard controller.
 type Binding struct {
-	Keys    []ebiten.Key
-	Buttons []ebiten.StandardGamepadButton
+	Keys         []ebiten.Key
+	MouseButtons []ebiten.MouseButton
+	Buttons      []ebiten.StandardGamepadButton
 }
 
 // InputMap maps action names to physical inputs, so game code asks for an
@@ -31,33 +32,56 @@ func NewInputMap() *InputMap {
 func (m *InputMap) Bind(action string, b Binding) {
 	cur := m.actions[action]
 	cur.Keys = append(cur.Keys, b.Keys...)
+	cur.MouseButtons = append(cur.MouseButtons, b.MouseButtons...)
 	cur.Buttons = append(cur.Buttons, b.Buttons...)
 	m.actions[action] = cur
 }
 
 // IsActionPressed reports whether any input bound to action is held this frame.
 func (m *InputMap) IsActionPressed(action string) bool {
-	b := m.actions[action]
-	for _, k := range b.Keys {
-		if ebiten.IsKeyPressed(k) {
-			return true
-		}
-	}
-
-	return anyGamepad(b.Buttons, ebiten.IsStandardGamepadButtonPressed)
+	return m.match(action,
+		ebiten.IsKeyPressed, ebiten.IsMouseButtonPressed, ebiten.IsStandardGamepadButtonPressed)
 }
 
 // IsActionJustPressed reports whether any input bound to action went down this
 // frame (edge), the equivalent of inpututil.IsKeyJustPressed for an action.
 func (m *InputMap) IsActionJustPressed(action string) bool {
+	return m.match(action,
+		inpututil.IsKeyJustPressed, inpututil.IsMouseButtonJustPressed,
+		inpututil.IsStandardGamepadButtonJustPressed)
+}
+
+// IsActionJustReleased reports whether any input bound to action came up this
+// frame (edge) -- the release counterpart to IsActionJustPressed.
+func (m *InputMap) IsActionJustReleased(action string) bool {
+	return m.match(action,
+		inpututil.IsKeyJustReleased, inpututil.IsMouseButtonJustReleased,
+		inpututil.IsStandardGamepadButtonJustReleased)
+}
+
+// match reports whether any input bound to action satisfies the per-device
+// predicates -- one place for the key/mouse/gamepad fan-out so the three edge
+// variants above only differ by which ebiten/inpututil funcs they pass.
+func (m *InputMap) match(
+	action string,
+	key func(ebiten.Key) bool,
+	mouse func(ebiten.MouseButton) bool,
+	gamepad func(ebiten.GamepadID, ebiten.StandardGamepadButton) bool,
+) bool {
 	b := m.actions[action]
 	for _, k := range b.Keys {
-		if inpututil.IsKeyJustPressed(k) {
+		if key(k) {
 			return true
 		}
 	}
 
-	return anyGamepad(b.Buttons, inpututil.IsStandardGamepadButtonJustPressed)
+	for _, mb := range b.MouseButtons {
+		if mouse(mb) {
+			return true
+		}
+	}
+
+	return anyGamepad(b.Buttons, gamepad)
 }
 
 // anyGamepad reports whether pressed() is true for any bound button on any
@@ -91,6 +115,8 @@ func anyGamepad(
 // with NewInputMap.
 var DefaultInput = NewInputMap() //nolint:gochecknoglobals
 
-func Bind(action string, b Binding)          { DefaultInput.Bind(action, b) }
-func IsActionPressed(action string) bool     { return DefaultInput.IsActionPressed(action) }
-func IsActionJustPressed(action string) bool { return DefaultInput.IsActionJustPressed(action) }
+func Bind(action string, b Binding)      { DefaultInput.Bind(action, b) }
+func IsActionPressed(action string) bool { return DefaultInput.IsActionPressed(action) }
+
+func IsActionJustPressed(action string) bool  { return DefaultInput.IsActionJustPressed(action) }
+func IsActionJustReleased(action string) bool { return DefaultInput.IsActionJustReleased(action) }
