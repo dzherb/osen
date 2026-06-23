@@ -106,3 +106,59 @@ func TestTweenAutoFree(t *testing.T) {
 	assert.True(t, tw.IsFinished())
 	assert.True(t, tw.IsQueuedForFree())
 }
+
+func TestTweenCallAfterThen(t *testing.T) {
+	t.Parallel()
+
+	tw := NewTween()
+
+	var a float64
+
+	calls := 0
+
+	tw.Float(&a, 10, 1).Then().Call(func() { calls++ })
+
+	tw.Update(0.5)
+	assert.Equal(t, 0, calls) // the float is still running
+	assert.False(t, tw.IsFinished())
+
+	tw.Update(0.5) // float lands and the call fires on the same frame
+	assert.InDelta(t, 10, a, 1e-9)
+	assert.Equal(t, 1, calls)
+	assert.True(t, tw.IsFinished())
+
+	tw.Update(1) // finished: no more firing
+	assert.Equal(t, 1, calls)
+}
+
+func TestTweenCallImmediate(t *testing.T) {
+	t.Parallel()
+
+	tw := NewTween()
+	fired := false
+
+	tw.Call(func() { fired = true })
+
+	tw.Update(0.016)
+	assert.True(t, fired)
+	assert.True(t, tw.IsFinished())
+}
+
+func TestTweenCallFiresEachLoop(t *testing.T) {
+	t.Parallel()
+
+	tw := NewTween()
+	tw.Loop = true
+
+	var v float64
+
+	calls := 0
+
+	tw.Float(&v, 1, 1).Then().Call(func() { calls++ })
+
+	tw.Update(1) // cycle 1 ends: call fires, tween wraps
+	assert.Equal(t, 1, calls)
+
+	tw.Update(1) // cycle 2 ends
+	assert.Equal(t, 2, calls)
+}

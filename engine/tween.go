@@ -109,6 +109,17 @@ func (tw *Tween) FadeTo(s *Sprite, to, dur float64) *Tween {
 	return tw.Float(&s.Alpha, to, dur)
 }
 
+// Call fires fn once when the track activates -- a zero-duration step. Chained
+// after Then() it runs when the preceding tracks finish, the on-finish hook a
+// poll-only Tween otherwise lacks: fade a value out, then stop the thing.
+//
+//	tw.Float(&p.Volume, 0, 0.5).Then().Call(func() { p.Pause() })
+//
+// Under Loop it fires once per cycle.
+func (tw *Tween) Call(fn func()) *Tween {
+	return tw.add(0, func() {}, func(float64) { fn() })
+}
+
 // Ease sets the easing curve for the most recently added track (default linear).
 func (tw *Tween) Ease(fn EaseFunc) *Tween {
 	if n := len(tw.tracks); n > 0 {

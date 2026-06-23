@@ -80,7 +80,7 @@ Coverage:
   AssetCache shares one image instance / one font source across sizes
 - `loader_test.go` — AssetLoader progress/Done/Err, continues past a failed asset
 - `tween_test.go` — Tween Float/Vec2, parallel vs Then sequencing, easing
-  endpoints, Loop (never finishes), AutoFree
+  endpoints, Loop (never finishes), AutoFree, Call (on-finish, immediate, loops)
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/showcase` integration run (`make run`) for those.
@@ -118,8 +118,8 @@ engine/
   timer.go      — Timer node (NewTimer(dur, oneShot); poll IsFinished/TimeLeft,
                   Reset): one-shot delay or repeating cadence, no manual elapsed
   tween.go      — Tween node + EaseFunc curves: fluent builder (Float/Vec2 +
-                  MoveTo/ScaleTo/FadeTo), parallel tracks, Then() to sequence,
-                  Loop/AutoFree, poll IsFinished
+                  MoveTo/ScaleTo/FadeTo + Call on-finish hook), parallel tracks,
+                  Then() to sequence, Loop/AutoFree, poll IsFinished
   audio.go      — Sound (decoded clip resource; LoadSound from any fs.FS) +
                   AudioPlayer node (autoplay/loop, Play/Stop + Pause/Resume for
                   music switching, poll IsPlaying/IsFinished/IsPaused) +
