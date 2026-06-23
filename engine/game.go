@@ -13,6 +13,10 @@ type Engine struct {
 	Scenes    *SceneManager
 	Collision *CollisionWorld
 	Picking   *PickingSystem
+	// Physics is nil by default (no gravity, no push-out — plenty of games
+	// only need overlap detection from Collision). Assign a *PhysicsWorld
+	// before Run to integrate and resolve Bodies; see physics.go.
+	Physics *PhysicsWorld
 	// Network is nil by default (single-player / no networking). Assign a
 	// *NetworkInterpolator before Run to enable client-side interpolation
 	// for Synchronizable nodes with AuthorityRemote.
@@ -67,6 +71,13 @@ func (e *Engine) Simulate(dt float64) {
 	// even while paused, so scene transitions work regardless of pause state.
 	e.Scenes.Root.base().removeFreedChildren()
 
+	// Integrate gravity/velocity before the transform sweep so moved Bodies
+	// propagate this frame (same reason game logic settles before pass 2).
+	// Physics is opt-in: nil unless the game assigned a PhysicsWorld.
+	if e.Physics != nil && !e.Paused {
+		e.Physics.Integrate(e.Scenes.Root, dt)
+	}
+
 	// Pass 2: propagate transforms top-down now that all positions are set.
 	// Collision, Picking, and Draw all read globalCache, so they must come
 	// after this, never before.
@@ -74,6 +85,12 @@ func (e *Engine) Simulate(dt float64) {
 
 	// Pass 3: systems that need this-frame world positions.
 	e.Collision.Step(e.Scenes.Root)
+
+	// Push solid Bodies apart, then re-settle transforms so Draw and the next
+	// frame's logic read resolved positions.
+	if e.Physics != nil && !e.Paused && e.Physics.Resolve(e.Scenes.Root) {
+		refreshTransforms(e.Scenes.Root, NewTransform())
+	}
 }
 
 func (e *Engine) Update() error {
