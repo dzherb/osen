@@ -1,25 +1,15 @@
 package engine
 
-// HoverState is an embeddable mixin that gives a Collidable poll-style hover
-// and press queries -- symmetric with checking ebiten.IsKeyPressed(...)
-// from inside Update, instead of requiring a callback interface to be
-// implemented. Embed it in any node that wants this:
-//
-//	type Button struct {
-//	    BaseNode
-//	    HoverState
-//	    hitbox *CollisionShape
-//	}
-//
-// CollisionShape already embeds it, so the common case -- attach a
-// CollisionShape as a hitbox child -- gets hover queries for free, read
-// directly off the hitbox from wherever you already have a reference to it:
+// HoverState is an embeddable mixin giving poll-style hover/press queries --
+// like checking ebiten.IsKeyPressed from Update, not a callback interface.
+// CollisionShape already embeds it, so the common case (attach a CollisionShape
+// hitbox child) gets these for free, read off the hitbox:
 //
 //	if hitbox.IsHovered() { ... }
 //	if hitbox.JustPressed() { ... }
 //
-// HoverEntered/HoverExited/JustPressed/JustReleased give the same "exactly
-// once" semantics a callback would, just expressed as a query.
+// HoverEntered/HoverExited/JustPressed/JustReleased give callback-style
+// "exactly once" semantics as a query.
 type HoverState struct {
 	hovered, wasHovered bool
 	pressed, wasPressed bool
@@ -32,9 +22,8 @@ func (h *HoverState) HoverExited() bool  { return !h.hovered && h.wasHovered }
 func (h *HoverState) JustPressed() bool  { return h.pressed && !h.wasPressed }
 func (h *HoverState) JustReleased() bool { return !h.pressed && h.wasPressed }
 
-// setHovered/setPressed are unexported: only PickingSystem calls these
-// (it owns the z-ordered hit-testing that decides who's actually on top).
-// Nodes never call these themselves, only the Is.../Just... queries above.
+// setHovered/setPressed are called only by PickingSystem, which owns the
+// z-ordered hit-test. Nodes only read the Is.../Just... queries above.
 func (h *HoverState) setHovered(v bool) { h.wasHovered = h.hovered; h.hovered = v }
 func (h *HoverState) setPressed(v bool) { h.wasPressed = h.pressed; h.pressed = v }
 
@@ -45,11 +34,9 @@ type hoverSetter interface {
 	setPressed(bool)
 }
 
-// PickingSystem runs once per frame from Engine.Update, not from inside any
-// individual node's Update -- this is what lets the topmost node win and
-// stops nodes underneath it from also reporting themselves as hovered. It
-// never calls back into a node; it only updates the HoverState a node opted
-// into by embedding, which the node then polls from its own Update.
+// PickingSystem runs once per frame from Engine.Update (not per node), so only
+// the topmost node under the cursor wins. It never calls back into a node; it
+// writes the HoverState a node embedded, which the node polls from its Update.
 type PickingSystem struct {
 	hovered Collidable
 }
@@ -97,14 +84,12 @@ func (p *PickingSystem) Update(root Node, cursorWorld Vector2, mouseDown bool) {
 
 func (p *PickingSystem) Hovered() Collidable { return p.hovered }
 
-// walkTopToBottom visits a node's children before the node itself, and
-// within a node's children, highest z-index first -- the same order things
-// are visually layered in (a node draws itself, then its children on top of
-// it; children are kept sorted ascending by z-index, see tree.go). The
-// visit func returns false to abort the entire walk once a hit is found.
-// This is sibling-local z-ordering -- it does not establish a single global
-// order across unrelated branches of the tree (see CHANGES.md/README for
-// when that distinction matters).
+// walkTopToBottom visits children before their parent, and highest z-index
+// first within a parent -- the reverse of draw order, so the topmost thing
+// under the cursor is hit first (children sort ascending by z-index, see
+// tree.go). visit returns false to abort the whole walk on the first hit.
+// Ordering is sibling-local: it does not impose one global order across
+// unrelated branches.
 func walkTopToBottom(n Node, visit func(Node) bool) bool {
 	children := n.Children()
 	for i := len(children) - 1; i >= 0; i-- {

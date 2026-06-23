@@ -2,14 +2,13 @@ package engine
 
 import "math"
 
-// RigidBody is an embeddable mixin carrying physics state, mirroring how
-// CollisionState and HoverState are embedded. Embed it in any node that also
-// implements Collidable and PhysicsWorld will move it -- no separate Body
-// wrapper required, so a custom Player can be a physics body directly. All
-// fields are exported so a node in any package can set them.
+// RigidBody is an embeddable mixin carrying physics state, like CollisionState
+// and HoverState. Embed it in any Collidable node and PhysicsWorld will move it
+// -- a custom Player can be a physics body directly, no Body wrapper. Fields are
+// exported so any package can set them.
 //
-// GravityScale defaults to 0 (no gravity, e.g. top-down). Set it to 1 for a
-// falling body. See Body for a ready-made standalone type.
+// GravityScale defaults to 0 (top-down); set it to 1 for a falling body. See
+// Body for a ready-made standalone type.
 type RigidBody struct {
 	Velocity     Vector2
 	GravityScale float64
@@ -26,10 +25,9 @@ type physicsBody interface {
 	rigidBody() *RigidBody
 }
 
-// Body is a ready-made solid, moving Collidable: a RigidBody with a shape and
-// layer bits, so the common case ("a box that falls and collides") needs no
-// custom type. Give it the shape and add the visual as a child, so resolution
-// moves the visual with it.
+// Body is a ready-made solid, moving Collidable -- a RigidBody with a shape, so
+// "a box that falls and collides" needs no custom type. Add the visual as a
+// child so resolution moves it along.
 //
 // Because resolution writes a world-space push straight into the local
 // Transform, keep Bodies as direct children of the scene (un-rotated,
@@ -38,18 +36,16 @@ type Body struct {
 	BaseNode
 	CollisionState
 	RigidBody
+	collisionLayers
 
-	Sh        Shape
-	layerBits uint32
-	maskBits  uint32
+	Sh Shape
 }
 
 func NewBody(shape Shape) *Body {
 	return InitNode(&Body{
-		RigidBody: RigidBody{GravityScale: 1},
-		Sh:        shape,
-		layerBits: 1,
-		maskBits:  maskAll,
+		RigidBody:       RigidBody{GravityScale: 1},
+		collisionLayers: collisionLayers{layer: 1, mask: maskAll},
+		Sh:              shape,
 	})
 }
 
@@ -60,12 +56,7 @@ func NewStaticBody(shape Shape) *Body {
 	return b
 }
 
-func (b *Body) Shape() Shape  { return b.Sh }
-func (b *Body) Layer() uint32 { return b.layerBits }
-func (b *Body) Mask() uint32  { return b.maskBits }
-
-func (b *Body) SetLayer(l uint32) { b.layerBits = l }
-func (b *Body) SetMask(m uint32)  { b.maskBits = m }
+func (b *Body) Shape() Shape { return b.Sh }
 
 // PhysicsWorld integrates and resolves physics bodies. Like CollisionWorld it
 // walks the tree each step -- no registration. Gravity is a plain field
@@ -107,6 +98,14 @@ func (p *PhysicsWorld) Resolve(root Node) bool {
 
 	forEachBody(root, func(b physicsBody) { bodies = append(bodies, b) })
 
+	// One transform per body up front: separate() only writes local Transforms,
+	// it never touches globalCache, so every worldAABB in this pass would return
+	// the same box anyway (it is re-settled by the caller after Resolve).
+	boxes := make([]Rect, len(bodies))
+	for i, b := range bodies {
+		boxes[i] = worldAABB(b)
+	}
+
 	moved := false
 
 	for i := range bodies {
@@ -120,7 +119,7 @@ func (p *PhysicsWorld) Resolve(root Node) bool {
 				continue
 			}
 
-			mtv := aabbMTV(worldAABB(a), worldAABB(b))
+			mtv := aabbMTV(boxes[i], boxes[j])
 			if mtv == (Vector2{}) {
 				continue
 			}

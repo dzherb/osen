@@ -14,15 +14,11 @@ func newNodeID() NodeID {
 	return NodeID(atomic.AddUint64(&nodeIDCounter, 1))
 }
 
-// Node is the one abstraction everything in the tree shares -- every game
-// object is a Node. Concrete types (Sprite, a user-defined Player, ...) never
-// implement this by hand: they embed BaseNode, which provides every method
-// here, and override only the lifecycle hooks they care about
-// (Ready/Update/Draw/ExitTree).
-//
-// setParent and base are unexported on purpose: the only way to satisfy this
-// interface from outside this package is to embed BaseNode, which is exactly
-// the intended extension point (see InitNode and examples/basic).
+// Node is the one abstraction everything in the tree shares. Concrete types
+// (Sprite, a user-defined Player, ...) never implement it by hand: they embed
+// BaseNode and override only the lifecycle hooks they need. setParent/base are
+// unexported so embedding BaseNode is the only way to satisfy Node from another
+// package -- which is exactly the intended extension point (see InitNode).
 type Node interface {
 	ID() NodeID
 	Name() string
@@ -42,11 +38,10 @@ type Node interface {
 	// to its parent) so callers can read/mutate position/rotation/scale
 	// directly -- e.g. `node.Transform().Position.X += 1`.
 	Transform() *Transform
-	// GlobalTransform returns the transform composed all the way to the
-	// root. It is refreshed once per frame during UpdateTree, in a single
-	// top-down pass, not recomputed on every call. It holds world-space
-	// coordinates for logic/collision/picking; while a Camera's DrawTree runs
-	// it momentarily holds screen space, then is restored (see Engine.Draw).
+	// GlobalTransform returns the transform composed to the root, refreshed
+	// once per frame (not recomputed per call). It holds world space for
+	// logic/collision/picking; during a Camera's DrawTree it briefly holds
+	// screen space, then is restored (see Engine.Draw).
 	GlobalTransform() Transform
 
 	// Lifecycle hooks, override in concrete node types. Ready is called
@@ -91,12 +86,11 @@ type BaseNode struct {
 	readyCalled bool
 }
 
-// InitNode wires up a freshly constructed node: assigns it an ID, sets an
-// identity transform, and -- critically -- records the node's own interface
-// value so BaseNode's traversal code can dispatch to the *concrete* type's
-// overridden Ready/Update/Draw/ExitTree (plain embedding alone can't do
-// this in Go: a method called from within BaseNode always resolves to
-// BaseNode's own version, never a subtype's override).
+// InitNode wires up a freshly constructed node: assigns an ID, an identity
+// transform, and -- critically -- records the node's own interface value in
+// self, so BaseNode's traversal can dispatch to the concrete type's overridden
+// Ready/Update/Draw/ExitTree. Embedding alone can't do this in Go: a method
+// called from within BaseNode resolves to BaseNode's version, never an override.
 //
 // Every constructor must call this exactly once, e.g.:
 //
@@ -133,11 +127,9 @@ func (b *BaseNode) SetZIndex(z int) {
 func (b *BaseNode) IsQueuedForFree() bool { return b.queuedFree }
 func (b *BaseNode) QueueFree()            { b.queuedFree = true }
 
-// AddChild attaches child under this node. Avoid calling this while this
-// node's own UpdateTree is iterating its children list (i.e. don't add
-// children from inside a sibling's Update) -- prefer QueueFree/defer for
-// any tree mutation that happens mid-traversal; AddChild itself is safe to
-// call from a node's own Ready/Update on *its own* children.
+// AddChild attaches child under this node. Safe from a node's own Ready/Update
+// (adding to its own children); don't add to a node whose children are
+// currently being iterated -- e.g. from a sibling's Update mid-traversal.
 func (b *BaseNode) AddChild(child Node) {
 	child.setParent(b.self)
 	b.children = append(b.children, child)

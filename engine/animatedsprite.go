@@ -38,7 +38,8 @@ func (a *AnimatedSprite) Update(dt float64) {
 	}
 
 	a.acc += dt * a.FPS
-	a.frame = (a.frame + int(a.acc)) % len(a.Frames)
-	a.acc -= float64(int(a.acc))
+	steps := int(a.acc)
+	a.acc -= float64(steps)
+	a.frame = (a.frame + steps) % len(a.Frames)
 	a.Image = a.Frames[a.frame]
 }

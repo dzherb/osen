@@ -126,6 +126,12 @@ func (l *TileMapLayer) Draw(screen *ebiten.Image) {
 
 	minCol, minRow, maxCol, maxRow := l.visibleCells(screen.Bounds(), gt, tw, th)
 
+	// One op reused across every tile (GeoM reset per cell) so a big layer
+	// doesn't allocate per tile each frame. A tile's top-left sits at local
+	// (col*tw,row*th); applying the layer transform lands it at
+	// gt.Apply(localTopLeft), consistent with collision/picking on this node.
+	op := &ebiten.DrawImageOptions{}
+
 	for row := minRow; row <= maxRow; row++ {
 		for col := minCol; col <= maxCol; col++ {
 			idx := l.tiles[row*l.Cols+col]
@@ -133,11 +139,7 @@ func (l *TileMapLayer) Draw(screen *ebiten.Image) {
 				continue
 			}
 
-			// Place the tile's top-left at local (col*tw,row*th), then apply
-			// the layer's transform -- so the tile pixel at that local point
-			// lands exactly at gt.Apply(localTopLeft), consistent with how
-			// Transform/collision/picking interpret this node's space.
-			op := &ebiten.DrawImageOptions{}
+			op.GeoM.Reset()
 			op.GeoM.Translate(float64(col)*tw, float64(row)*th)
 			op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
 			op.GeoM.Rotate(gt.Rotation)

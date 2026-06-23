@@ -108,7 +108,7 @@ func (e *Engine) Update() error {
 	e.Picking.Update(e.Scenes.Root, cursor, mouseDown)
 
 	if e.Network != nil {
-		e.Network.Step(e.now())
+		e.Network.Step(e.Now())
 	}
 
 	return nil
@@ -146,11 +146,7 @@ func (e *Engine) Run(title string) error {
 	return ebiten.RunGame(e)
 }
 
-// Now returns elapsed seconds since the engine was created.
-// Use this as the timestamp when feeding snapshots into NetworkInterpolator.Receive
-// so that Receive and the internal Network.Step share the same time origin.
-func (e *Engine) Now() float64 { return e.now() }
-
-func (e *Engine) now() float64 {
-	return time.Since(e.startTime).Seconds()
-}
+// Now returns elapsed seconds since the engine was created. Use it as the
+// timestamp when feeding snapshots into NetworkInterpolator.Receive, so Receive
+// and the internal Network.Step share one time origin.
+func (e *Engine) Now() float64 { return time.Since(e.startTime).Seconds() }

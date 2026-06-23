@@ -6,24 +6,11 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// UpdateTree runs the game-logic pass: Ready once, then Update, then recurse
-// into children, then sweep QueueFree'd nodes.
-//
-// Deliberately does NOT touch globalCache -- that is a separate concern
-// handled by refreshTransforms, which Engine calls after UpdateTree finishes
-// the whole tree. This two-pass split is what eliminates the one-frame lag
-// during drag (and anywhere else a node mutates its own Transform in Update):
-//
-//	Engine.Update:
-//	  1. UpdateTree    -- all Updates run, local transforms are final
-//	  2. refreshTransforms -- one top-down sweep, globalCaches become fresh
-//	  3. Collision / Picking -- operate on this-frame world positions
-//
-//	Engine.Draw:
-//	  4. DrawTree      -- draws using the fresh globalCaches from step 2
-//
-// This is implemented once here and never overridden -- concrete node types
-// only ever touch Update/Draw/Ready/ExitTree.
+// UpdateTree runs the game-logic pass: Ready once, then Update, then recurse,
+// then sweep QueueFree'd children. It deliberately does NOT touch globalCache;
+// that is refreshTransforms' job, run by Engine after the whole tree updates.
+// The split is what removes one-frame lag when a node moves itself in Update --
+// see Engine.Simulate for the full pass order. Implemented once, never overridden.
 func (b *BaseNode) UpdateTree(dt float64) {
 	if !b.readyCalled {
 		b.readyCalled = true
@@ -41,14 +28,10 @@ func (b *BaseNode) UpdateTree(dt float64) {
 	b.removeFreedChildren()
 }
 
-// refreshTransforms is called by Engine after UpdateTree finishes the whole
-// tree. It walks top-down and recomputes every globalCache from the now-final
-// local transforms, so collision, picking, and draw all see positions from
-// this frame rather than last frame.
-//
-// It is a free function (not a method on Node) because transform propagation
-// has no overridable hook: every node propagates the same way, and concrete
-// types never need to intercept it.
+// refreshTransforms walks top-down and recomputes every globalCache from the
+// now-final local transforms, so collision, picking, and draw see this frame's
+// positions. It is a free function, not a Node method: propagation is identical
+// for every node and has no overridable hook.
 func refreshTransforms(n Node, parentGlobal Transform) {
 	b := n.base()
 	b.globalCache = parentGlobal.Combine(b.transform)

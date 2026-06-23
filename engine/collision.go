@@ -15,6 +15,19 @@ type Collidable interface {
 	Mask() uint32
 }
 
+// collisionLayers is the shared layer/mask filtering for Collidables: Layer is
+// which layers a node sits on, Mask is which it reacts to. Embedded (unexported)
+// by Body and CollisionShape so the four accessors live in one place; both
+// constructors seed it with layer 1, mask maskAll.
+type collisionLayers struct {
+	layer, mask uint32
+}
+
+func (c *collisionLayers) Layer() uint32     { return c.layer }
+func (c *collisionLayers) Mask() uint32      { return c.mask }
+func (c *collisionLayers) SetLayer(l uint32) { c.layer = l }
+func (c *collisionLayers) SetMask(m uint32)  { c.mask = m }
+
 // CollisionState is an embeddable mixin giving poll-style queries about what
 // a Collidable currently overlaps -- symmetric with HoverState and with
 // checking ebiten.IsKeyPressed(...): read it from inside your own Update,
@@ -47,10 +60,9 @@ func mapToSlice(m map[NodeID]Collidable) []Collidable {
 	return out
 }
 
-// applyCollisionFrame is unexported: only CollisionWorld calls it, once per
-// Step, replacing the whole snapshot wholesale -- which is what makes
-// JustEntered/JustExited naturally apply for exactly the one frame the
-// transition happened on, with no separate "clear" step to remember.
+// applyCollisionFrame is called only by CollisionWorld, once per Step. It
+// replaces the whole snapshot wholesale, so JustEntered/JustExited fire for
+// exactly the one frame the transition happened on -- no separate clear step.
 func (c *CollisionState) applyCollisionFrame(current, entered, exited map[NodeID]Collidable) {
 	c.current = current
 	c.entered = entered
@@ -70,22 +82,18 @@ type CollisionShape struct {
 	BaseNode
 	HoverState
 	CollisionState
+	collisionLayers
 
-	Sh        Shape
-	layerBits uint32
-	maskBits  uint32
+	Sh Shape
 }
 
 func NewCollisionShape(shape Shape) *CollisionShape {
-	return InitNode(&CollisionShape{Sh: shape, layerBits: 1, maskBits: maskAll})
+	return InitNode(
+		&CollisionShape{Sh: shape, collisionLayers: collisionLayers{layer: 1, mask: maskAll}},
+	)
 }
 
-func (c *CollisionShape) Shape() Shape  { return c.Sh }
-func (c *CollisionShape) Layer() uint32 { return c.layerBits }
-func (c *CollisionShape) Mask() uint32  { return c.maskBits }
-
-func (c *CollisionShape) SetLayer(l uint32) { c.layerBits = l }
-func (c *CollisionShape) SetMask(m uint32)  { c.maskBits = m }
+func (c *CollisionShape) Shape() Shape { return c.Sh }
 
 // worldAABB transforms a shape's local AABB corners by the node's global
 // transform and returns the bounding box of the result, so rotation doesn't
@@ -152,8 +160,10 @@ func sortedIDs(bodies map[NodeID]Collidable) []NodeID {
 	return ids
 }
 
-// collectExited finds pairs that were active last frame but not this frame
-// and notifies only the surviving body if one was removed from the tree.
+// collectExited finds pairs that overlapped last frame but not this one and
+// records the end-of-overlap for both nodes. A pair where one node left the
+// tree is skipped: it is gone from bodies, so there is nothing to hand back --
+// JustExited only reports overlaps that ended while both nodes were present.
 func collectExited(
 	bodies map[NodeID]Collidable,
 	active, seen map[collisionPair]bool,
@@ -165,22 +175,9 @@ func collectExited(
 			continue
 		}
 
-		a, okA := bodies[pair.a]
-		b, okB := bodies[pair.b]
-
-		switch {
-		case okA && okB:
-			// Both still in the tree -- they simply moved apart.
-			recordBoth(exited, a, b)
-		case okA:
-			// b was removed; notify a.
-			if exited[a.ID()] == nil {
-				exited[a.ID()] = make(map[NodeID]Collidable)
-			}
-		case okB:
-			// a was removed; notify b.
-			if exited[b.ID()] == nil {
-				exited[b.ID()] = make(map[NodeID]Collidable)
+		if a, okA := bodies[pair.a]; okA {
+			if b, okB := bodies[pair.b]; okB {
+				recordBoth(exited, a, b)
 			}
 		}
 	}
@@ -203,16 +200,11 @@ func collectCollidables(n Node, out map[NodeID]Collidable) {
 
 type collisionPair struct{ a, b NodeID }
 
-// CollisionWorld detects overlaps between Collidable nodes in the tree.
-//
-// Like PickingSystem, it receives the scene root each Step and walks the tree
-// itself -- no Register/Unregister needed. A CollisionShape participates in
-// collision as long as it is attached to the tree, and stops the moment it
-// is removed. Nothing to remember, nothing to leak.
-//
-// Step never calls back into a node -- it only writes a fresh per-node
-// CollisionState snapshot (current/entered/exited), which nodes poll from
-// their own Update, the same way HoverState and ebiten.IsKeyPressed work.
+// CollisionWorld detects overlaps between Collidable nodes in the tree. Like
+// PickingSystem it walks the tree fresh each Step -- no Register/Unregister, a
+// node participates exactly as long as it is attached. Step never calls back
+// into a node; it writes a per-node CollisionState snapshot the node polls from
+// its own Update, the same way HoverState and ebiten.IsKeyPressed work.
 type CollisionWorld struct {
 	active map[collisionPair]bool
 }
@@ -222,9 +214,6 @@ func NewCollisionWorld() *CollisionWorld {
 }
 
 func (w *CollisionWorld) Step(root Node) {
-	// Collect all Collidables from the live tree in a single walk.
-	// Rebuilt every frame -- symmetrical with PickingSystem, no persistent
-	// registry to keep in sync with the tree.
 	bodies := make(map[NodeID]Collidable)
 	collectCollidables(root, bodies)
 
@@ -251,17 +240,25 @@ func (w *CollisionWorld) findOverlaps(
 	current = make(map[NodeID]map[NodeID]Collidable)
 	entered = make(map[NodeID]map[NodeID]Collidable)
 
+	// Transform each AABB once (globalCache is frozen for the whole Step), not
+	// per pair -- O(n) trig instead of O(n^2).
+	boxes := make([]Rect, len(ids))
+	for i, id := range ids {
+		boxes[i] = worldAABB(bodies[id])
+	}
+
 	for i, aID := range ids {
 		a := bodies[aID]
-		aBox := worldAABB(a)
 
-		for _, bID := range ids[i+1:] {
+		for j := i + 1; j < len(ids); j++ {
+			bID := ids[j]
 			b := bodies[bID]
+
 			if a.Layer()&b.Mask() == 0 && b.Layer()&a.Mask() == 0 {
 				continue
 			}
 
-			if !aBox.Intersects(worldAABB(b)) {
+			if !boxes[i].Intersects(boxes[j]) {
 				continue
 			}
 

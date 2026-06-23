@@ -2,24 +2,21 @@ package engine
 
 import "github.com/hajimehoshi/ebiten/v2"
 
-// Camera maps world space to screen space at draw time. The scene tree always
-// lives in world coordinates -- game logic, collision, and picking are
-// untouched -- and only rendering is translated/zoomed/rotated to follow the
-// camera. (Picking is kept correct by converting the cursor back to world
-// space with ScreenToWorld; see Engine.Update.)
+// Camera maps world space to screen space at draw time. The scene tree stays in
+// world coordinates -- logic, collision, and picking are untouched -- and only
+// rendering is translated/zoomed/rotated. (Picking stays correct because the
+// cursor is converted back with ScreenToWorld; see Engine.Update.)
 //
-// It is a plain field on Engine, like Network, not a node: assign
-// engine.Camera and mutate Position/Zoom/Rotation from your own Update, e.g.
-// to follow the player:
+// It is a plain field on Engine, like Network, not a node: assign engine.Camera
+// and mutate Position/Zoom/Rotation from your own Update, e.g. to follow:
 //
 //	cam.Position = player.GlobalTransform().Position
 //
 // Leave Engine.Camera nil for no camera (world == screen) -- the zero-overhead
-// default that skips the extra draw-time transform pass entirely.
+// default that skips the draw-time transform pass entirely.
 //
-// For a parent-scroll camera instead (no zoom/rotation, no multiple
-// viewports) you don't need this at all: parent your world under a Group and
-// move the Group's Transform -- the normal tree machinery scrolls everything.
+// For plain scroll (no zoom/rotation/viewports) you don't need this: parent the
+// world under a Group and move the Group's Transform instead.
 type Camera struct {
 	// Position is the world point the camera centers on (it maps to Offset).
 	Position Vector2
