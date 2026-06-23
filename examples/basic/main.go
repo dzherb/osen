@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,26 +14,67 @@ import (
 	"osen/engine"
 )
 
+// Initial mixer bus levels and the per-keypress step; the demo tweaks the
+// "music" and "sfx" buses live, plus a Master mute (see LevelManager).
+const (
+	musicBusInit = 0.4
+	sfxBusInit   = 1.0
+	volumeStep   = 0.1
+)
+
+// sounds bundles the demo's procedural SFX so they are passed explicitly down to
+// the nodes that play them, rather than living in package-level globals. (No
+// asset files -- the audio counterpart to this demo's filled-image art.)
+type sounds struct {
+	click *engine.Sound
+	spawn *engine.Sound
+}
+
 type LevelManager struct {
 	engine.BaseNode
 	eng *engine.Engine
+	snd sounds
 }
 
-func NewLevelManager(eng *engine.Engine) *LevelManager {
-	return engine.InitNode(&LevelManager{eng: eng})
+func NewLevelManager(eng *engine.Engine, snd sounds) *LevelManager {
+	return engine.InitNode(&LevelManager{eng: eng, snd: snd})
 }
 
 func (g *LevelManager) Update(dt float64) {
 	if inpututil.IsKeyJustPressed(ebiten.Key1) {
-		g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
+		g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, g.snd))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.Key2) {
-		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera))
+		g.eng.Scenes.Goto(newSecondLevel(g.eng.Camera, g.snd))
 	}
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
 		g.eng.Paused = !g.eng.Paused
+	}
+
+	// Global volume, all through the engine mixer -- no reference to any audio
+	// node: [ ] music, , . sfx, M toggles Master.
+	adjustBus("music", ebiten.KeyBracketLeft, ebiten.KeyBracketRight)
+	adjustBus("sfx", ebiten.KeyComma, ebiten.KeyPeriod)
+
+	if inpututil.IsKeyJustPressed(ebiten.KeyM) {
+		if engine.MasterVolume() > 0 {
+			engine.SetMasterVolume(0)
+		} else {
+			engine.SetMasterVolume(1)
+		}
+	}
+}
+
+// adjustBus nudges a mixer bus down/up by one step on key edges (SetBusVolume
+// clamps to [0,1]).
+func adjustBus(bus string, down, up ebiten.Key) {
+	switch {
+	case inpututil.IsKeyJustPressed(down):
+		engine.SetBusVolume(bus, engine.BusVolume(bus)-volumeStep)
+	case inpututil.IsKeyJustPressed(up):
+		engine.SetBusVolume(bus, engine.BusVolume(bus)+volumeStep)
 	}
 }
 
@@ -50,15 +92,22 @@ func NewHUD(eng *engine.Engine) *HUD {
 }
 
 func (h *HUD) Draw(screen *ebiten.Image) {
-	engine.DrawText(screen, "1/2: switch level   P: pause   Q/E: zoom",
+	engine.DrawText(screen, "1/2: level   P: pause   Q/E: zoom   [ ]: music   ,.: sfx   M: mute",
 		engine.TextOptions{X: 8, Y: 8})
+
+	engine.DrawText(screen, fmt.Sprintf("music %d%%   sfx %d%%   master %d%%",
+		pct(engine.BusVolume("music")), pct(engine.BusVolume("sfx")), pct(engine.MasterVolume())),
+		engine.TextOptions{X: 8, Y: 28})
 
 	if h.eng.Paused {
 		engine.DrawText(screen, "PAUSED", engine.TextOptions{
-			X: 8, Y: 28, Color: color.RGBA{R: 255, G: 210, B: 90, A: 255},
+			X: 8, Y: 48, Color: color.RGBA{R: 255, G: 210, B: 90, A: 255},
 		})
 	}
 }
+
+// pct renders a 0..1 gain as a rounded percentage.
+func pct(v float64) int { return int(v*100 + 0.5) }
 
 type ExampleGame struct {
 	eng *engine.Engine
@@ -80,6 +129,13 @@ func (g *ExampleGame) Run() error {
 	g.eng.Camera = engine.NewCamera(g.eng.ScreenWidth, g.eng.ScreenHeight)
 	g.eng.Physics = engine.NewPhysicsWorld() // for solid wall collision (level 1)
 
+	snd := sounds{click: tone(880, 0.08), spawn: tone(440, 0.06)}
+	snd.click.Bus = "sfx"
+	snd.spawn.Bus = "sfx"
+
+	engine.SetBusVolume("music", musicBusInit)
+	engine.SetBusVolume("sfx", sfxBusInit)
+
 	// Movement via actions: gameplay reads "move_left" etc., so arrow keys,
 	// WASD, and a gamepad d-pad all drive the player without the Player node
 	// knowing which device is in use.
@@ -87,21 +143,29 @@ func (g *ExampleGame) Run() error {
 	bindMove("move_right", ebiten.KeyArrowRight, ebiten.KeyD, ebiten.StandardGamepadButtonLeftRight)
 	bindMove("move_up", ebiten.KeyArrowUp, ebiten.KeyW, ebiten.StandardGamepadButtonLeftTop)
 	bindMove("move_down", ebiten.KeyArrowDown, ebiten.KeyS, ebiten.StandardGamepadButtonLeftBottom)
-	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera))
+	g.eng.Scenes.Goto(newFirstLevel(g.eng.Camera, snd))
 
-	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng))
+	// A looping AudioPlayer node in the Persistent bucket: autoplays, survives
+	// scene switches, and shows the poll/loop side of the audio API (M mutes it).
+	music := engine.NewAudioPlayer(pulseLoop())
+	music.Loop = true
+	music.Autoplay = true
+	music.Bus = "music" // its level is the "music" bus, set above and tweakable live
+	g.eng.Scenes.Persistent.AddChild(music)
+
+	g.eng.Scenes.Persistent.AddChild(NewLevelManager(g.eng, snd))
 	g.eng.Scenes.Persistent.AddChild(NewHUD(g.eng))
 	g.eng.Scenes.Persistent.SetZIndex(100)
 
 	return g.eng.Run("osen demo")
 }
 
-func newFirstLevel(cam *engine.Camera) engine.Node {
+func newFirstLevel(cam *engine.Camera, snd sounds) engine.Node {
 	scene := engine.NewScene()
 
 	scene.AddChild(newTileGround())
 
-	player := NewPlayer(cam)
+	player := NewPlayer(cam, snd.click)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(1)
 	scene.AddChild(player)
@@ -123,7 +187,7 @@ func newFirstLevel(cam *engine.Camera) engine.Node {
 	beacon.Transform().Position = engine.Vector2{X: 140, Y: 120}
 	scene.AddChild(beacon)
 
-	spawner := NewSpawner()
+	spawner := NewSpawner(snd.spawn)
 	spawner.Transform().Position = engine.Vector2{X: 320, Y: 80}
 	scene.AddChild(spawner)
 
@@ -140,11 +204,12 @@ type Spawner struct {
 	engine.BaseNode
 	timer    *engine.Timer
 	sparkImg *ebiten.Image
+	spawnSnd *engine.Sound
 	n        int
 }
 
-func NewSpawner() *Spawner {
-	s := engine.InitNode(&Spawner{})
+func NewSpawner(spawnSnd *engine.Sound) *Spawner {
+	s := engine.InitNode(&Spawner{spawnSnd: spawnSnd})
 
 	s.timer = engine.NewTimer(0.8, false) // repeating
 	s.AddChild(s.timer)
@@ -165,12 +230,13 @@ func (s *Spawner) Update(_ float64) {
 	spark.Transform().Position = engine.Vector2{X: float64((s.n*53)%200 - 100)}
 	s.n++
 
-	s.AddChild(spark) // safe: adding to our own children from our own Update
+	s.spawnSnd.PlayVolume(0.4) // softer than the click
+	s.AddChild(spark)          // safe: adding to our own children from our own Update
 }
 
 func (s *Spawner) Draw(screen *ebiten.Image) {
 	engine.DrawText(screen, fmt.Sprintf("next spark: %.1fs", s.timer.TimeLeft()),
-		engine.TextOptions{X: 8, Y: 48})
+		engine.TextOptions{X: 8, Y: 68})
 }
 
 // Spark drifts down and removes itself when its one-shot lifetime Timer fires.
@@ -250,10 +316,10 @@ func hsv(h float64) (r, g, b uint8) {
 	}
 }
 
-func newSecondLevel(cam *engine.Camera) engine.Node {
+func newSecondLevel(cam *engine.Camera, snd sounds) engine.Node {
 	scene := engine.NewScene()
 
-	player := NewPlayer(cam)
+	player := NewPlayer(cam, snd.click)
 	player.Transform().Position = engine.Vector2{X: 320, Y: 240}
 	player.SetZIndex(-1)
 	scene.AddChild(player)
@@ -371,6 +437,7 @@ type Player struct {
 
 	normalImage *ebiten.Image
 	hoverImage  *ebiten.Image
+	clickSnd    *engine.Sound
 
 	cam      *engine.Camera
 	HP       int
@@ -379,14 +446,17 @@ type Player struct {
 	dragging bool
 }
 
-func NewPlayer(cam *engine.Camera) *Player {
+func NewPlayer(cam *engine.Camera, clickSnd *engine.Sound) *Player {
 	normal := ebiten.NewImage(32, 32)
 	normal.Fill(color.RGBA{R: 80, G: 180, B: 255, A: 255})
 
 	hover := ebiten.NewImage(32, 32)
 	hover.Fill(color.RGBA{R: 255, G: 210, B: 90, A: 255})
 
-	p := &Player{cam: cam, normalImage: normal, hoverImage: hover, HP: 100, MaxHP: 100, Speed: 220}
+	p := &Player{
+		cam: cam, normalImage: normal, hoverImage: hover, clickSnd: clickSnd,
+		HP: 100, MaxHP: 100, Speed: 220,
+	}
 	engine.InitNode(p)
 
 	p.Sprite = engine.NewSprite(normal)
@@ -432,6 +502,7 @@ func (p *Player) Update(dt float64) {
 			p.HP = 0
 		}
 
+		p.clickSnd.Play() // fire-and-forget SFX
 		log.Println("ouch, HP:", p.HP)
 	}
 
@@ -605,6 +676,52 @@ func (o *Orbiter) Draw(screen *ebiten.Image) {
 	op.GeoM.Scale(size, size)
 	op.GeoM.Translate(gt.Position.X-size/2, gt.Position.Y-size/2)
 	screen.DrawImage(o.pixel, op)
+}
+
+// --- Procedural audio -------------------------------------------------------
+
+// tone builds a fading sine beep as a Sound -- the audio counterpart to the
+// filled images this demo uses instead of shipping asset files. Samples are
+// 16-bit LE stereo at engine.AudioSampleRate, the format NewSoundFromPCM wants.
+func tone(freq, dur float64) *engine.Sound {
+	n := int(dur * engine.AudioSampleRate)
+	buf := make([]byte, 0, n*4)
+
+	for i := range n {
+		env := 1 - float64(i)/float64(n) // fade out, kills the click at the end
+		s := int16(env * 6000 * math.Sin(2*math.Pi*freq*float64(i)/engine.AudioSampleRate))
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(s)) // left
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(s)) // right
+	}
+
+	return engine.NewSoundFromPCM(buf)
+}
+
+// pulseLoop builds a 1-second clip -- a short blip then silence -- so an
+// AudioPlayer looping it gives a gentle background tick rather than a drone.
+func pulseLoop() *engine.Sound {
+	const (
+		freq  = 330.0
+		blipS = 0.06
+	)
+
+	total := engine.AudioSampleRate
+	blip := int(blipS * engine.AudioSampleRate)
+	buf := make([]byte, 0, total*4)
+
+	for i := range total {
+		var s int16
+
+		if i < blip {
+			env := 1 - float64(i)/float64(blip)
+			s = int16(env * 4000 * math.Sin(2*math.Pi*freq*float64(i)/engine.AudioSampleRate))
+		}
+
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(s))
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(s))
+	}
+
+	return engine.NewSoundFromPCM(buf)
 }
 
 func main() {
