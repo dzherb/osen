@@ -67,7 +67,10 @@ func (b *BaseNode) ensureSorted() {
 // removeFreedChildren sweeps QueueFree'd children once per frame, after the
 // whole subtree has already been updated -- never mutates b.children while
 // it's being ranged over. A freed child takes its whole subtree with it, so
-// exitSubtree fires ExitTree across all of it (see there).
+// exitSubtree fires ExitTree across all of it (see there). It then flushes any
+// QueueAddChild'd children: attaching after the free sweep keeps a fresh child
+// from being mistaken for a freed one, and after the update loop so it enters
+// the tree cleanly (Ready next frame).
 func (b *BaseNode) removeFreedChildren() {
 	write := 0
 
@@ -83,6 +86,12 @@ func (b *BaseNode) removeFreedChildren() {
 	}
 
 	b.children = b.children[:write]
+
+	for _, c := range b.pendingChildren {
+		b.AddChild(c)
+	}
+
+	b.pendingChildren = b.pendingChildren[:0]
 }
 
 // exitSubtree fires ExitTree across n's whole subtree -- children before their

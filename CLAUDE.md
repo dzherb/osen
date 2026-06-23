@@ -67,7 +67,8 @@ access to unexported helpers like `refreshTransforms`). Uses
 Coverage:
 - `math_test.go` — Vector2, Transform, RectShape, CircleShape, Rect
 - `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager,
-  ExitTree cascade (bottom-up over a freed subtree)
+  ExitTree cascade (bottom-up over a freed subtree), QueueAddChild (deferred
+  attach, Ready next frame)
 - `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
 - `narrow_test.go` — SAT narrow-phase: circles/rotated boxes miss in AABB
   slack, overlap when bodies truly touch (circle-circle, circle-rect, OBB)
@@ -88,7 +89,9 @@ the `examples/showcase` integration run (`make run`) for those.
 
 ```
 engine/
-  node.go       — Node interface, BaseNode, InitNode, Group
+  node.go       — Node interface, BaseNode, InitNode, Group; AddChild
+                  (immediate) + QueueAddChild (deferred to post-update sweep,
+                  the add-side mirror of QueueFree)
   tree.go       — UpdateTree / DrawTree / refreshTransforms
   scene.go      — Scene, SceneManager (Goto / Persistent)
   transform.go  — Transform (Apply / Unapply / Combine)

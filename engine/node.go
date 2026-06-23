@@ -27,6 +27,7 @@ type Node interface {
 	Parent() Node
 	Children() []Node
 	AddChild(child Node)
+	QueueAddChild(child Node)
 	RemoveChild(child Node)
 	QueueFree()
 	IsQueuedForFree() bool
@@ -76,9 +77,10 @@ type BaseNode struct {
 	name   string
 	parent Node
 
-	children []Node
-	zIndex   int
-	zDirty   bool
+	children        []Node
+	pendingChildren []Node // QueueAddChild defers attach until the post-update sweep
+	zIndex          int
+	zDirty          bool
 
 	transform   Transform
 	globalCache Transform
@@ -135,6 +137,17 @@ func (b *BaseNode) AddChild(child Node) {
 	child.setParent(b.self)
 	b.children = append(b.children, child)
 	b.zDirty = true
+}
+
+// QueueAddChild defers attaching child until the end of the current update pass
+// (flushed right after the QueueFree sweep, before the next frame) -- the
+// add-side mirror of QueueFree. Use it when adding from inside the update
+// traversal, e.g. one node spawning another under a parent whose children are
+// mid-iteration, where mutating the live slice is fragile. The child enters the
+// tree after the pass, so its Ready runs next frame. Outside the update loop
+// (scene construction), AddChild is simpler and immediate.
+func (b *BaseNode) QueueAddChild(child Node) {
+	b.pendingChildren = append(b.pendingChildren, child)
 }
 
 func (b *BaseNode) RemoveChild(child Node) {

@@ -70,6 +70,52 @@ func TestQueueFree(t *testing.T) {
 	assert.True(t, g.IsQueuedForFree())
 }
 
+func TestQueueAddChildDeferredUntilSweep(t *testing.T) {
+	t.Parallel()
+
+	root := NewGroup()
+	child := NewGroup()
+	root.QueueAddChild(child)
+	assert.Empty(t, root.Children()) // not attached yet
+
+	root.UpdateTree(0) // the pass runs, then the sweep flushes pending adds
+	require.Len(t, root.Children(), 1)
+	assert.Equal(t, child, root.Children()[0])
+	assert.Equal(t, root, child.Parent())
+}
+
+// deferSpawner queues a child from its own Update, the case QueueAddChild exists
+// for (mutating a live children slice mid-traversal is fragile).
+type deferSpawner struct {
+	BaseNode
+	child *trackNode
+}
+
+func (d *deferSpawner) Update(float64) {
+	if d.child == nil {
+		d.child = newTrackNode()
+		d.QueueAddChild(d.child)
+	}
+}
+
+func TestQueueAddChildFromUpdateReadyNextFrame(t *testing.T) {
+	t.Parallel()
+
+	root := NewGroup()
+	s := InitNode(&deferSpawner{})
+	root.AddChild(s)
+
+	root.UpdateTree(0) // Update queues the child; the sweep attaches it
+	require.Len(t, s.Children(), 1)
+	// Deferred: the child does not run during the pass it was added in.
+	assert.Equal(t, 0, s.child.readyCalls)
+	assert.Equal(t, 0, s.child.updateCalls)
+
+	root.UpdateTree(0) // now it participates
+	assert.Equal(t, 1, s.child.readyCalls)
+	assert.Equal(t, 1, s.child.updateCalls)
+}
+
 // --- Tree traversal ---
 
 func TestReadyCalledExactlyOnce(t *testing.T) {
