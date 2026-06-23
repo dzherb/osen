@@ -64,6 +64,7 @@ Coverage:
 - `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
 - `camera_test.go` — Camera View/WorldToScreen/ScreenToWorld, round-trip, view seed
+- `audio_test.go` — LoadSound WAV decode/resample, unsupported format, missing file
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -94,6 +95,11 @@ engine/
                   only during Draw; WorldToScreen/ScreenToWorld
   timer.go      — Timer node (NewTimer(dur, oneShot); poll IsFinished/TimeLeft,
                   Reset): one-shot delay or repeating cadence, no manual elapsed
+  audio.go      — Sound (decoded clip resource; LoadSound from any fs.FS) +
+                  AudioPlayer node (autoplay/loop, poll IsPlaying/IsFinished) +
+                  Sound.Play fire-and-forget; one lazy shared audio.Context;
+                  global mixer (Master + named buses) via SetMasterVolume/
+                  SetBusVolume, routed by Sound.Bus / AudioPlayer.Bus
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go      — top-down Player (a Body: picking + drag + wall block),
