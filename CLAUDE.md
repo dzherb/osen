@@ -74,6 +74,7 @@ Coverage:
 - `audio_test.go` — LoadSound WAV decode/resample, unsupported format, missing file
 - `asset_test.go` — LoadImage PNG decode + errors, LoadFont parse + errors,
   AssetCache shares one image instance / one font source across sizes
+- `loader_test.go` — AssetLoader progress/Done/Err, continues past a failed asset
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/basic` integration run (`make run`) for those.
@@ -112,6 +113,8 @@ engine/
   asset.go      — LoadImage/MustLoadImage (png/jpeg) + LoadFont/MustLoadFont
                   (ttf/otf -> text.Face) from any fs.FS + AssetCache (opt-in,
                   non-global; load-once-by-path for images, sounds, fonts)
+  loader.go     — AssetLoader: background batch loading into an AssetCache,
+                  poll Progress/Done/Err for a loading screen
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go      — top-down Player (a Body: picking + drag + wall block),

@@ -14,7 +14,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-func pngFS(t *testing.T, name string, w, h int) fstest.MapFS {
+func pngBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 
 	src := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -24,7 +24,13 @@ func pngFS(t *testing.T, name string, w, h int) fstest.MapFS {
 
 	require.NoError(t, png.Encode(&buf, src))
 
-	return fstest.MapFS{name: &fstest.MapFile{Data: buf.Bytes()}}
+	return buf.Bytes()
+}
+
+func pngFS(t *testing.T, name string, w, h int) fstest.MapFS {
+	t.Helper()
+
+	return fstest.MapFS{name: &fstest.MapFile{Data: pngBytes(t, w, h)}}
 }
 
 func TestLoadImage(t *testing.T) {
