@@ -16,9 +16,11 @@ import (
 )
 
 // assets is baked into the binary (Godot's res:// packed into the executable);
-// LoadImage/AssetCache read from it via the fs.FS interface.
+// LoadImage/LoadFont/AssetCache read from it via the fs.FS interface. The TTF
+// alone adds ~145 KB to the binary -- the embed cost is the asset's on-disk
+// size; swap embed.FS for os.DirFS to load from disk instead.
 //
-//go:embed assets/coin.png
+//go:embed assets
 var assets embed.FS
 
 // Initial mixer bus levels and the per-keypress step; the demo tweaks the
@@ -144,6 +146,11 @@ func (g *ExampleGame) Run() error {
 	}
 	r.click.Bus = "sfx"
 	r.spawn.Bus = "sfx"
+
+	// Theme all text with a loaded TTF (LoadFont via the cache). DefaultFace is
+	// the documented one-shot hook -- every DrawText/Label now uses the Go font
+	// instead of the built-in bitmap face.
+	engine.DefaultFace = r.cache.Font("assets/font.ttf", 13)
 
 	engine.SetBusVolume("music", musicBusInit)
 	engine.SetBusVolume("sfx", sfxBusInit)
