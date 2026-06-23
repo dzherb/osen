@@ -230,8 +230,9 @@ func (w *CollisionWorld) Step(root Node) {
 	}
 }
 
-// findOverlaps runs the broad-phase pair sweep, returning which pairs are
-// currently overlapping (seen) and which newly entered vs. last frame.
+// findOverlaps runs the pair sweep -- AABB broad phase then SAT narrow phase --
+// returning which pairs are currently overlapping (seen) and which newly
+// entered vs. last frame.
 func (w *CollisionWorld) findOverlaps(
 	bodies map[NodeID]Collidable,
 	ids []NodeID,
@@ -240,11 +241,14 @@ func (w *CollisionWorld) findOverlaps(
 	current = make(map[NodeID]map[NodeID]Collidable)
 	entered = make(map[NodeID]map[NodeID]Collidable)
 
-	// Transform each AABB once (globalCache is frozen for the whole Step), not
-	// per pair -- O(n) trig instead of O(n^2).
+	// Transform each AABB and SAT proxy once (globalCache is frozen for the
+	// whole Step), not per pair -- O(n) trig instead of O(n^2).
 	boxes := make([]Rect, len(ids))
+	sats := make([]satShape, len(ids))
+
 	for i, id := range ids {
 		boxes[i] = worldAABB(bodies[id])
+		sats[i] = toSAT(bodies[id])
 	}
 
 	for i, aID := range ids {
@@ -259,7 +263,11 @@ func (w *CollisionWorld) findOverlaps(
 			}
 
 			if !boxes[i].Intersects(boxes[j]) {
-				continue
+				continue // broad phase: AABBs miss, can't touch
+			}
+
+			if !satOverlap(sats[i], sats[j]) {
+				continue // narrow phase: AABBs overlap but the shapes don't
 			}
 
 			pair := collisionPair{aID, bID}

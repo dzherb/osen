@@ -69,6 +69,8 @@ Coverage:
 - `node_test.go` — BaseNode, UpdateTree, refreshTransforms, SceneManager,
   ExitTree cascade (bottom-up over a freed subtree)
 - `collision_test.go` — CollisionWorld (overlap/enter/exit/layer mask), PickingSystem
+- `narrow_test.go` — SAT narrow-phase: circles/rotated boxes miss in AABB
+  slack, overlap when bodies truly touch (circle-circle, circle-rect, OBB)
 - `network_test.go` — SnapshotBuffer, SpawnRegistry, NetworkInterpolator
 - `tilemap_test.go` — TileMapLayer At/SetTile/Fill, CellAt, visibleCells cull
 - `camera_test.go` — Camera View/WorldToScreen/ScreenToWorld, round-trip, view seed
@@ -92,6 +94,9 @@ engine/
   transform.go  — Transform (Apply / Unapply / Combine)
   vector.go     — Vector2
   collision.go  — Collidable, CollisionShape, CollisionWorld, CollisionState
+  narrow.go     — SAT narrow-phase (satOverlap): exact circle/OBB test gating
+                  the AABB broad phase, so circles/rotated boxes stop colliding
+                  as bounding boxes. Detection only; physics Resolve still AABB
   physics.go    — Body (solid moving Collidable: velocity/gravity/static),
                   PhysicsWorld (Integrate gravity+velocity, Resolve AABB push-out)
   picking.go    — HoverState, PickingSystem, walkTopToBottom
