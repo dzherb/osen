@@ -92,6 +92,8 @@ engine/
                   culled draw; CellAt/At for game-side tile collision)
   camera.go     — Camera (Engine field, not a node): world->screen View applied
                   only during Draw; WorldToScreen/ScreenToWorld
+  timer.go      — Timer node (NewTimer(dur, oneShot); poll IsFinished/TimeLeft,
+                  Reset): one-shot delay or repeating cadence, no manual elapsed
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
   basic/main.go      — top-down Player (a Body: picking + drag + wall block),

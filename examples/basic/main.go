@@ -123,7 +123,80 @@ func newFirstLevel(cam *engine.Camera) engine.Node {
 	beacon.Transform().Position = engine.Vector2{X: 140, Y: 120}
 	scene.AddChild(beacon)
 
+	spawner := NewSpawner()
+	spawner.Transform().Position = engine.Vector2{X: 320, Y: 80}
+	scene.AddChild(spawner)
+
 	return scene
+}
+
+// --- Timer demo: Spawner + Spark -------------------------------------------
+
+// Spawner drops a short-lived Spark on a repeating cadence. It shows the Timer
+// node: a repeating Timer child ticks with the tree, and Spawner just polls
+// IsFinished() each frame (and TimeLeft() for the readout) -- no hand-rolled
+// elapsed counter anywhere.
+type Spawner struct {
+	engine.BaseNode
+	timer    *engine.Timer
+	sparkImg *ebiten.Image
+	n        int
+}
+
+func NewSpawner() *Spawner {
+	s := engine.InitNode(&Spawner{})
+
+	s.timer = engine.NewTimer(0.8, false) // repeating
+	s.AddChild(s.timer)
+
+	s.sparkImg = ebiten.NewImage(10, 10) // one shared image for every spark
+	s.sparkImg.Fill(color.RGBA{R: 255, G: 230, B: 120, A: 255})
+
+	return s
+}
+
+func (s *Spawner) Update(_ float64) {
+	if !s.timer.IsFinished() {
+		return
+	}
+
+	spark := NewSpark(s.sparkImg)
+	// Deterministic spread, so the demo needs no rng import.
+	spark.Transform().Position = engine.Vector2{X: float64((s.n*53)%200 - 100)}
+	s.n++
+
+	s.AddChild(spark) // safe: adding to our own children from our own Update
+}
+
+func (s *Spawner) Draw(screen *ebiten.Image) {
+	engine.DrawText(screen, fmt.Sprintf("next spark: %.1fs", s.timer.TimeLeft()),
+		engine.TextOptions{X: 8, Y: 48})
+}
+
+// Spark drifts down and removes itself when its one-shot lifetime Timer fires.
+// It owns no draw code -- a Sprite child handles visuals -- so all it does is
+// move and poll life.IsFinished().
+type Spark struct {
+	engine.BaseNode
+	life *engine.Timer
+}
+
+func NewSpark(img *ebiten.Image) *Spark {
+	s := engine.InitNode(&Spark{})
+
+	s.life = engine.NewTimer(1.5, true) // one-shot lifetime
+	s.AddChild(s.life)
+	s.AddChild(engine.NewSprite(img))
+
+	return s
+}
+
+func (s *Spark) Update(dt float64) {
+	s.Transform().Position.Y += 80 * dt // drift down
+
+	if s.life.IsFinished() {
+		s.QueueFree()
+	}
 }
 
 // newBeacon is a frame-by-frame AnimatedSprite demo: a 6-frame sheet built
