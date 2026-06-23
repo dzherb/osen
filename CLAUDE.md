@@ -121,7 +121,8 @@ engine/
                   MoveTo/ScaleTo/FadeTo), parallel tracks, Then() to sequence,
                   Loop/AutoFree, poll IsFinished
   audio.go      — Sound (decoded clip resource; LoadSound from any fs.FS) +
-                  AudioPlayer node (autoplay/loop, poll IsPlaying/IsFinished) +
+                  AudioPlayer node (autoplay/loop, Play/Stop + Pause/Resume for
+                  music switching, poll IsPlaying/IsFinished/IsPaused) +
                   Sound.Play fire-and-forget; one lazy shared audio.Context;
                   global mixer (Master + named buses) via SetMasterVolume/
                   SetBusVolume, routed by Sound.Bus / AudioPlayer.Bus

@@ -78,6 +78,21 @@ func TestLoadSoundMissingFile(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// Pause/Resume before anything plays are safe no-ops and leave the poll state
+// clean. Real pause-while-playing needs an audio device, so it's covered by the
+// showcase run, not here (like the rest of AudioPlayer playback).
+func TestAudioPlayerPauseResumeBeforePlay(t *testing.T) {
+	t.Parallel()
+
+	a := NewAudioPlayer(NewSoundFromPCM(nil))
+	a.Pause()
+	a.Resume()
+
+	assert.False(t, a.IsPaused())
+	assert.False(t, a.IsPlaying())
+	assert.False(t, a.IsFinished())
+}
+
 // Not parallel: it mutates the global mixer.
 //
 //nolint:paralleltest // mutates the global audio mixer; must run alone

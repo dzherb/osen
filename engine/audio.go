@@ -172,6 +172,12 @@ func (s *Sound) PlayVolume(volume float64) {
 // completion by polling -- IsPlaying/IsFinished, the same poll-not-callback
 // style as Timer (Godot exposes the end as a `finished` signal instead).
 //
+// Play restarts from the beginning; Pause/Resume halt and continue from the
+// current position. Switching music ("game theme while playing, menu theme in
+// the menu") is just two AudioPlayers: Pause one and Play/Resume the other --
+// there is no "one sound per bus" rule, because a bus is a volume group, not a
+// playback slot (put both on the "music" bus and one slider rides both).
+//
 // Mutate Volume any frame to fade; it is applied on the next Update.
 type AudioPlayer struct {
 	BaseNode
@@ -184,6 +190,7 @@ type AudioPlayer struct {
 
 	player  *audio.Player
 	started bool
+	paused  bool
 }
 
 func NewAudioPlayer(s *Sound) *AudioPlayer {
@@ -221,6 +228,7 @@ func (a *AudioPlayer) Play() {
 	a.player.SetVolume(a.gain())
 	a.player.Play()
 	a.started = true
+	a.paused = false
 }
 
 // Stop halts playback and releases the player. IsFinished stays false until the
@@ -232,7 +240,30 @@ func (a *AudioPlayer) Stop() {
 	}
 
 	a.started = false
+	a.paused = false
 }
+
+// Pause halts playback but keeps the position, so Resume continues from the same
+// spot -- unlike Stop, which releases the player so the next Play restarts from
+// the beginning. The pair lets you duck one track for another (pause the game
+// theme, play the menu theme) and pick it back up. No-op if nothing is playing.
+func (a *AudioPlayer) Pause() {
+	if a.player != nil && !a.paused {
+		a.player.Pause()
+		a.paused = true
+	}
+}
+
+// Resume continues a Pause'd clip from where it stopped. No-op unless paused.
+func (a *AudioPlayer) Resume() {
+	if a.player != nil && a.paused {
+		a.player.Play()
+		a.paused = false
+	}
+}
+
+// IsPaused reports whether playback is currently held by Pause.
+func (a *AudioPlayer) IsPaused() bool { return a.paused }
 
 func (a *AudioPlayer) IsPlaying() bool {
 	return a.player != nil && a.player.IsPlaying()
@@ -240,9 +271,10 @@ func (a *AudioPlayer) IsPlaying() bool {
 
 // IsFinished reports a one-shot clip that has played and reached its end --
 // sticky until the next Play, the poll analog of Godot's `finished` signal.
-// A looping clip never finishes.
+// A looping clip never finishes; a paused one isn't finished (it stopped on
+// purpose, not by reaching the end).
 func (a *AudioPlayer) IsFinished() bool {
-	return a.started && !a.Loop && !a.IsPlaying()
+	return a.started && !a.Loop && !a.paused && !a.IsPlaying()
 }
 
 func (a *AudioPlayer) Update(_ float64) {
