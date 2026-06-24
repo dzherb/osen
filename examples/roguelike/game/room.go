@@ -2,6 +2,7 @@ package game
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -20,12 +21,16 @@ const (
 	ViewH = 480
 
 	wallThick = 16
+
+	zoomMax = 3.0 // closest zoom-in; zoom-out is clamped to "view fits the room"
 )
 
 // NewArena builds the phase-1 test room: a floor, four solid border walls, one
 // player in the center, and a handful of chasers. Everything is a plain node
 // under one Scene, the unit a level swap (and later a server tick) operates on.
 func NewArena(cam *engine.Camera) engine.Node {
+	cam.Zoom = 1 // reset any zoom carried over from before a restart
+
 	scene := engine.NewScene()
 
 	scene.AddChild(floor())
@@ -70,14 +75,28 @@ func NewCameraRig(cam *engine.Camera, player *Player) *CameraRig {
 	return r
 }
 
-func (r *CameraRig) Update(float64) {
-	zoom := r.cam.Zoom
-	if zoom == 0 {
-		zoom = 1
+func (r *CameraRig) Update(dt float64) {
+	// zoomMin is derived from the current viewport (Offset == screen center, so
+	// the resolution is Offset*2) -- not from constants -- so a resolution change
+	// retunes the limit automatically. It's the zoom at which the view exactly
+	// fits the room, so zooming out never shows past the walls.
+	zoomMin := minZoom(r.cam.Offset.X*2, r.cam.Offset.Y*2)
+
+	switch {
+	case engine.IsActionPressed("zoom_in"):
+		r.cam.Zoom = math.Min(r.cam.Zoom*(1+dt), zoomMax)
+	case engine.IsActionPressed("zoom_out"):
+		r.cam.Zoom = math.Max(r.cam.Zoom*(1-dt), zoomMin)
+	}
+
+	// Enforce the minimum every frame, so a resolution change (which can raise
+	// zoomMin) can't leave the view peeking past the walls.
+	if r.cam.Zoom < zoomMin {
+		r.cam.Zoom = zoomMin
 	}
 
 	// Half the visible area in world units (Offset is the screen center).
-	half := r.cam.Offset.Scale(1 / zoom)
+	half := r.cam.Offset.Scale(1 / r.cam.Zoom)
 
 	// Local (not Global) position: the player is a direct child of the scene
 	// root, so local == world, and Transform is set the instant the player
@@ -89,6 +108,12 @@ func (r *CameraRig) Update(float64) {
 		X: clampF(pos.X, half.X, RoomW-half.X),
 		Y: clampF(pos.Y, half.Y, RoomH-half.Y),
 	}
+}
+
+// minZoom is the zoom at which a viewW x viewH viewport exactly fits the room,
+// i.e. the most you can zoom out before the view would show past the walls.
+func minZoom(viewW, viewH float64) float64 {
+	return math.Max(viewW/float64(RoomW), viewH/float64(RoomH))
 }
 
 // clampF clamps v to [lo, hi]; if the room is smaller than the view (lo > hi)

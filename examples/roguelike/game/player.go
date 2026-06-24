@@ -222,7 +222,7 @@ func NewHUD(p *Player) *HUD {
 func (h *HUD) Draw(screen *ebiten.Image) {
 	drawHearts(screen, h.player.HP, h.player.Max)
 
-	controls := "WASD/arrows: move   J / LMB: attack"
+	controls := "WASD/arrows: move   J / LMB: attack   Q/E: zoom"
 	if h.player.IsDead() {
 		controls = "DEAD\n" + controls
 	}

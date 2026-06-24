@@ -1,6 +1,7 @@
 package game
 
 import (
+	"fmt"
 	"image/color"
 	"os"
 
@@ -27,12 +28,36 @@ var rebindable = []struct {
 	{"attack", "Attack"},
 }
 
+// Selectable render resolutions. Changing one sets the engine's logical
+// resolution (Layout), so it takes effect in fullscreen too -- not just the
+// window size. 4:3 fills the room top-to-bottom; 16:9 shows the full room width
+// with a shorter vertical band (the camera scrolls vertically).
+var resolutions = []struct {
+	w, h int
+}{
+	{640, 480},   // 4:3 (startup)
+	{960, 720},   // 4:3
+	{1280, 960},  // 4:3
+	{1280, 720},  // 16:9
+	{1600, 900},  // 16:9
+	{1920, 1080}, // 16:9
+}
+
 type menuMode int
 
 const (
 	menuClosed menuMode = iota
 	menuMain
 	menuSettings
+	menuControls
+)
+
+// Settings-page row indices.
+const (
+	settingControls = iota
+	settingFullscreen
+	settingResolution
+	settingBack
 )
 
 // PauseMenu is a persistent overlay that handles pause, settings (key
@@ -53,6 +78,7 @@ type PauseMenu struct {
 	mode      menuMode
 	selected  int
 	rebinding string // action currently capturing a key, "" if none
+	resIndex  int    // index into resolutions; 0 == the 640x480 startup size
 }
 
 func NewPauseMenu(eng *engine.Engine, pausable bool, restart func()) *PauseMenu {
@@ -100,10 +126,22 @@ func (m *PauseMenu) Update(float64) {
 			return
 		}
 
-		m.navigate(len(rebindable) + 1) // +1 for "Back"
+		m.navigate(settingBack + 1)
 
 		if engine.IsActionJustPressed("ui_accept") {
 			m.activateSettings()
+		}
+	case menuControls:
+		if engine.IsActionJustPressed("pause") {
+			m.setMode(menuSettings)
+
+			return
+		}
+
+		m.navigate(len(rebindable) + 1) // +1 for "Back"
+
+		if engine.IsActionJustPressed("ui_accept") {
+			m.activateControls()
 		}
 	}
 }
@@ -131,6 +169,15 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 		}
 	case menuSettings:
 		engine.DrawText(screen, "SETTINGS", engine.TextOptions{X: x, Y: y - menuLineH})
+
+		res := resolutions[m.resIndex]
+
+		m.drawRow(screen, x, y, settingControls, "Controls")
+		m.drawRow(screen, x, y, settingFullscreen, "Fullscreen:  "+onOff(ebiten.IsFullscreen()))
+		m.drawRow(screen, x, y, settingResolution, fmt.Sprintf("Resolution:  %dx%d", res.w, res.h))
+		m.drawRow(screen, x, y, settingBack, "Back")
+	case menuControls:
+		engine.DrawText(screen, "CONTROLS", engine.TextOptions{X: x, Y: y - menuLineH})
 
 		for i, rb := range rebindable {
 			value := keyName(rb.action)
@@ -180,13 +227,58 @@ func (m *PauseMenu) activateMain() {
 }
 
 func (m *PauseMenu) activateSettings() {
+	switch m.selected {
+	case settingControls:
+		m.setMode(menuControls)
+	case settingFullscreen:
+		ebiten.SetFullscreen(!ebiten.IsFullscreen())
+	case settingResolution:
+		m.resIndex = (m.resIndex + 1) % len(resolutions)
+		m.applyResolution()
+	case settingBack:
+		m.setMode(menuMain)
+	}
+}
+
+// activateControls handles the controls page: pick an action to rebind, or Back.
+func (m *PauseMenu) activateControls() {
 	if m.selected < len(rebindable) {
 		m.rebinding = rebindable[m.selected].action // start capturing a key
 
 		return
 	}
 
-	m.setMode(menuMain) // "Back"
+	m.setMode(menuSettings) // "Back"
+}
+
+// applyResolution sets the logical render resolution (so it takes effect in
+// fullscreen, not just the window size) and re-centers the camera Offset. The
+// CameraRig re-derives its zoom limits from Offset next frame.
+func (m *PauseMenu) applyResolution() {
+	r := resolutions[m.resIndex]
+
+	m.eng.ScreenWidth, m.eng.ScreenHeight = r.w, r.h
+
+	if m.eng.Camera != nil {
+		m.eng.Camera.Offset = engine.Vector2{X: float64(r.w) / 2, Y: float64(r.h) / 2}
+
+		// Bump zoom to the new minimum right away: while the menu is open the
+		// (paused) CameraRig isn't running to do it, so a wider view could
+		// otherwise peek past the walls behind the overlay.
+		if minZ := minZoom(float64(r.w), float64(r.h)); m.eng.Camera.Zoom < minZ {
+			m.eng.Camera.Zoom = minZ
+		}
+	}
+
+	ebiten.SetWindowSize(r.w, r.h)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "On"
+	}
+
+	return "Off"
 }
 
 // captureKey waits for the next key press and binds it to the action being
