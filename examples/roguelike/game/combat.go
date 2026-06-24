@@ -123,8 +123,16 @@ func (h *Hitbox) Update(dt float64) {
 func (h *Hitbox) Draw(screen *ebiten.Image) {
 	img := hitboxImage()
 	gt := h.GlobalTransform()
+
+	// Match Sprite.Draw: center pivot, then the node's full world transform.
+	// During a camera DrawTree that transform carries the zoom (scale) and
+	// rotation, so the swing scales with the view instead of being a fixed
+	// pixel size. (The old code only translated, hence the fixed-size bug.)
 	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Translate(gt.Position.X-attackW/2, gt.Position.Y-attackH/2)
+	op.GeoM.Translate(-attackW/2, -attackH/2)
+	op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
+	op.GeoM.Rotate(gt.Rotation)
+	op.GeoM.Translate(gt.Position.X, gt.Position.Y)
 	screen.DrawImage(img, op)
 }
 
