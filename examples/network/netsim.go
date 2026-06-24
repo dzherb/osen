@@ -35,13 +35,14 @@ var presetKeys = []ebiten.Key{
 }
 
 // Conditioner sits between the socket reader and the game's inbound channel.
-// Control messages bypass it (always reliable); position snapshots run the
-// gauntlet of the active Condition: dropped on loss, otherwise delivered after
-// Latency +/- Jitter. Jitter also reorders snapshots, just like a real link.
+// Control messages bypass it (always reliable); a snapshot frame (one tick's
+// batch) runs the gauntlet of the active Condition: dropped on loss, otherwise
+// delivered after Latency +/- Jitter. The whole frame shares one fate -- it's
+// one packet -- and Jitter reorders frames, just like a real link.
 //
-// ponytail: one time.AfterFunc timer per delayed snapshot. Fine at 20Hz times
-// a few entities; swap for a single delay queue if it ever feeds thousands of
-// messages per second.
+// ponytail: one time.AfterFunc timer per delayed frame (one per tick, not per
+// entity). Fine at 20Hz; swap for a single delay queue if it ever feeds
+// thousands of frames per second.
 type Conditioner struct {
 	idx atomic.Int32 // index into presets; read by reader goroutine, set by HUD
 	out chan<- Msg
@@ -59,11 +60,12 @@ func (c *Conditioner) set(i int) {
 	}
 }
 
-// deliver applies loss + latency/jitter to a snapshot before forwarding it.
-func (c *Conditioner) deliver(msg Msg) {
+// deliver applies loss + latency/jitter to a snapshot frame before forwarding
+// its messages.
+func (c *Conditioner) deliver(frame []Msg) {
 	cond := c.current()
 	if cond.Loss > 0 && rand.Float64() < cond.Loss {
-		return // dropped on the simulated link
+		return // whole frame dropped on the simulated link
 	}
 
 	delay := cond.Latency
@@ -72,15 +74,22 @@ func (c *Conditioner) deliver(msg Msg) {
 	}
 
 	if delay <= 0 {
-		c.send(msg)
+		c.flush(frame)
 
 		return
 	}
 
-	time.AfterFunc(delay, func() { c.send(msg) })
+	time.AfterFunc(delay, func() { c.flush(frame) })
 }
 
-// send forwards a message reliably (control messages and post-delay snapshots).
+// flush forwards every message in a frame, in order.
+func (c *Conditioner) flush(frame []Msg) {
+	for _, m := range frame {
+		c.send(m)
+	}
+}
+
+// send forwards one message reliably (control messages and post-delay snapshots).
 func (c *Conditioner) send(msg Msg) {
 	select {
 	case c.out <- msg:

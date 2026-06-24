@@ -1,70 +1,82 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"osen/engine"
 )
 
-type clientConn struct {
-	id   engine.NodeID
-	send chan Msg // buffered; drop on overflow so a slow client can't stall others
+// clientTimeout drops a peer whose datagrams stop arriving. Inputs double as
+// keepalives (the client sends one every frame), so this only fires on a real
+// disconnect/crash, not on an idle-but-connected player.
+const clientTimeout = 5 * time.Second
+
+// spawnX/spawnY is where a new player (and its welcome) starts.
+const (
+	spawnX = 320
+	spawnY = 240
+)
+
+// udpClient is one peer, keyed by its UDP address. UDP is connectionless, so
+// "connected" just means "we've heard a join from this addr and haven't timed
+// it out".
+type udpClient struct {
+	addr     *net.UDPAddr
+	player   *ServerPlayer
+	lastSeen atomic.Int64 // unix nanos; written by the read loop, read by the gameLoop
 }
 
-// Server runs the engine headless: the same node types as the client, driven
-// by Engine.Simulate on a fixed ticker with no window. It owns no per-object
-// logic — crates and players simulate themselves in their own Update — so it
-// only routes input, runs the tick, and broadcasts whatever Synchronizable
-// nodes report. Adding a new object type touches none of this.
+// Server runs the engine headless over a single UDP socket. There is no
+// per-connection goroutine: one read loop demultiplexes datagrams by source
+// address, the gameLoop ticks the sim and broadcasts. It owns no per-object
+// logic — crates and players simulate themselves — so it only routes input,
+// ticks, and broadcasts whatever Synchronizable nodes report.
 //
-// Concurrency model: the scene graph is touched only by the gameLoop
-// goroutine. Connection goroutines hand off joins/leaves through channels and
-// write input straight onto their own ServerPlayer (guarded by the player's
-// own mutex). The conns map is the one piece shared with broadcast, under mu.
+// Concurrency: the scene graph is mutated only by the gameLoop (joins arrive via
+// addCh). The clients map is shared between the read loop (join, lastSeen) and
+// the gameLoop (broadcast, timeout) under mu. A *net.UDPConn is safe for
+// concurrent writes, so welcome (read loop) and snapshots (gameLoop) can race.
 type Server struct {
-	eng     *engine.Engine
-	addCh   chan *ServerPlayer
-	leaveCh chan engine.NodeID
+	eng   *engine.Engine
+	conn  *net.UDPConn
+	addCh chan *ServerPlayer
 
 	mu      sync.Mutex
-	conns   map[engine.NodeID]*clientConn
-	players map[engine.NodeID]*ServerPlayer // gameLoop-only; for QueueFree on leave
+	clients map[string]*udpClient
 }
 
 func runServer(addr string) error {
-	ln, err := net.Listen("tcp", addr)
+	uaddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return err
 	}
 
-	log.Println("server listening on", addr)
+	conn, err := net.ListenUDP("udp", uaddr)
+	if err != nil {
+		return err
+	}
+
+	log.Println("server listening on", conn.LocalAddr())
 
 	eng := engine.NewEngine(screenW, screenH)
 	eng.Scenes.Goto(newServerScene())
 
 	s := &Server{
 		eng:     eng,
+		conn:    conn,
 		addCh:   make(chan *ServerPlayer, 16),
-		leaveCh: make(chan engine.NodeID, 16),
-		conns:   make(map[engine.NodeID]*clientConn),
-		players: make(map[engine.NodeID]*ServerPlayer),
+		clients: make(map[string]*udpClient),
 	}
 
-	go s.gameLoop()
+	go s.readLoop()
 
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			return err
-		}
+	s.gameLoop() // blocks forever
 
-		go s.handleConn(c)
-	}
+	return nil
 }
 
 // newServerScene builds the authoritative world. Spawning the shared crates is
@@ -92,42 +104,63 @@ func (s *Server) gameLoop() {
 		dt := now.Sub(last).Seconds()
 		last = now
 
-		s.applyJoinsLeaves()
+		s.drainJoins()
 		s.eng.Simulate(dt)
+		s.timeoutClients(now)
 		s.broadcast()
 	}
 }
 
-// applyJoinsLeaves is the only place the scene graph is mutated, keeping it off
-// the connection goroutines and out of a data race with Simulate.
-func (s *Server) applyJoinsLeaves() {
+// drainJoins attaches newly joined players to the scene -- the only scene
+// mutation, kept in the gameLoop so it can't race Simulate.
+func (s *Server) drainJoins() {
 	for {
 		select {
 		case p := <-s.addCh:
 			s.eng.Scenes.Current().AddChild(p)
-			s.players[p.ID()] = p
-		case id := <-s.leaveCh:
-			if p, ok := s.players[id]; ok {
-				p.QueueFree()
-				delete(s.players, id)
-			}
-
-			s.sendToAll(Msg{T: msgTypeDespawn, ID: uint64(id)})
 		default:
 			return
 		}
 	}
 }
 
+// timeoutClients drops peers gone silent past clientTimeout, freeing the node
+// and telling everyone else it left.
+func (s *Server) timeoutClients(now time.Time) {
+	s.mu.Lock()
+
+	gone := make([]*udpClient, 0, len(s.clients))
+
+	for key, c := range s.clients {
+		if now.UnixNano()-c.lastSeen.Load() <= int64(clientTimeout) {
+			continue
+		}
+
+		gone = append(gone, c)
+
+		delete(s.clients, key)
+	}
+
+	s.mu.Unlock()
+
+	for _, c := range gone {
+		c.player.QueueFree()
+		log.Printf("player %d timed out", c.player.ID())
+		s.sendToAll([]Msg{{T: msgTypeDespawn, ID: uint64(c.player.ID())}})
+	}
+}
+
 // broadcast walks the live tree and sends a snapshot for every server-owned
-// Synchronizable node. It neither knows nor cares which concrete types exist.
+// Synchronizable node. The whole tick's snapshots go out as one frame (one
+// datagram), not one message each. It neither knows nor cares which concrete
+// types exist.
 func (s *Server) broadcast() {
 	var snaps []Msg
 
 	collectSnapshots(s.eng.Scenes.Root, &snaps)
 
-	for _, m := range snaps {
-		s.sendToAll(m)
+	if len(snaps) > 0 {
+		s.sendToAll(snaps)
 	}
 }
 
@@ -154,68 +187,85 @@ func collectSnapshots(n engine.Node, out *[]Msg) {
 	}
 }
 
-func (s *Server) sendToAll(m Msg) {
+// sendToAll encodes one frame and fires it (best-effort, like real UDP) to every
+// client's address.
+func (s *Server) sendToAll(frame []Msg) {
+	data := encodeFrame(frame)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, c := range s.conns {
-		select {
-		case c.send <- m:
-		default: // slow client: drop rather than block the broadcast
-		}
+	for _, c := range s.clients {
+		_, _ = s.conn.WriteToUDP(data, c.addr)
 	}
 }
 
-func (s *Server) handleConn(nc net.Conn) {
-	player := newServerPlayer(engine.Vector2{X: 320, Y: 240})
-	id := player.ID()
-	log.Printf("player %d connected (%s)", id, nc.RemoteAddr())
+// readLoop demultiplexes datagrams by source address. A malformed datagram is
+// dropped, never fatal.
+func (s *Server) readLoop() {
+	buf := make([]byte, 2048)
 
-	cc := &clientConn{id: id, send: make(chan Msg, 128)}
-
-	s.mu.Lock()
-	s.conns[id] = cc
-	s.mu.Unlock()
-
-	s.addCh <- player
-
-	// Welcome is written directly so it reliably arrives before any snapshot,
-	// telling the client which node id is its own.
-	enc := json.NewEncoder(nc)
-	_ = enc.Encode(Msg{T: msgTypeWelcome, YourID: uint64(id), X: 320, Y: 240})
-
-	go func() {
-		for m := range cc.send {
-			if enc.Encode(m) != nil {
-				return
-			}
+	for {
+		n, addr, err := s.conn.ReadFromUDP(buf)
+		if err != nil {
+			return
 		}
-	}()
 
-	sc := bufio.NewScanner(nc)
-	for sc.Scan() {
-		var m Msg
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
+		msgs, err := decodeFrame(buf[:n])
+		if err != nil {
 			continue
 		}
 
-		if m.T == msgTypeInput {
-			player.setInput(m)
+		s.handlePacket(addr, msgs)
+	}
+}
+
+func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
+	key := addr.String()
+
+	s.mu.Lock()
+	c := s.clients[key]
+	s.mu.Unlock()
+
+	for _, m := range msgs {
+		switch m.T {
+		case msgTypeJoin:
+			c = s.join(key, addr, c)
+		case msgTypeInput:
+			if c != nil {
+				c.player.setInput(m)
+			}
 		}
 	}
 
-	// Disconnect: drop the conn (under mu, so broadcast can't be mid-send to
-	// it), close its queue to end the writer goroutine, then let the gameLoop
-	// free the node and notify the others.
-	s.mu.Lock()
-	delete(s.conns, id)
-	s.mu.Unlock()
+	if c != nil { // any packet refreshes the keepalive
+		c.lastSeen.Store(time.Now().UnixNano())
+	}
+}
 
-	close(cc.send)
+// join creates a player for a new addr (handed to the gameLoop via addCh) and
+// (re)sends the welcome. Resending is idempotent: a lost welcome is fixed by the
+// client's next join retry, which is how the client learns its own node id over
+// an unreliable link.
+func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
+	if c == nil {
+		player := newServerPlayer(engine.Vector2{X: spawnX, Y: spawnY})
+		c = &udpClient{addr: addr, player: player}
+		c.lastSeen.Store(time.Now().UnixNano())
 
-	s.leaveCh <- id
+		s.mu.Lock()
+		s.clients[key] = c
+		s.mu.Unlock()
 
-	_ = nc.Close()
+		s.addCh <- player
 
-	log.Printf("player %d disconnected", id)
+		log.Printf("player %d joined (%s)", player.ID(), addr)
+	}
+
+	welcome := encodeFrame([]Msg{{
+		T: msgTypeWelcome, YourID: uint64(c.player.ID()), X: spawnX, Y: spawnY,
+	}})
+	_, _ = s.conn.WriteToUDP(welcome, addr)
+
+	return c
 }

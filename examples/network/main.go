@@ -26,6 +26,7 @@ const (
 	layerPlayer uint32 = 1 << 0
 	layerCrate  uint32 = 1 << 1
 
+	msgTypeJoin    = "join"    // client→server: ask to join (until a welcome arrives)
 	msgTypeWelcome = "welcome" // server→client: your node id + spawn position
 	msgTypeSnap    = "snap"    // server→client: authoritative snapshot (any entity)
 	msgTypeDespawn = "despawn" // server→client: an entity left
@@ -35,8 +36,15 @@ const (
 	kindCrate  = "crate"
 )
 
-// Msg is the flat wire format for all messages (server ↔ client).
-// One JSON object per line (json.Encoder writes \n; bufio.Scanner splits on \n).
+// Msg is the in-memory message used by the game code; the wire format is a
+// compact binary encoding (see codec.go), because the transport is UDP. A stream
+// codec like gob can't ride UDP -- it numbers values in order, so the first lost
+// or reordered datagram desyncs it forever -- so each datagram is self-contained:
+// a 1-byte type tag plus only that type's fields.
+//
+// A datagram is a frame (a batch of messages). Server→client batches a whole
+// tick's snapshots into one frame, so it's one packet, not one per entity.
+// Client→server is one message per datagram (a join, or one input per frame).
 //
 // t field discriminates:
 //

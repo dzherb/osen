@@ -1,15 +1,20 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
 	"log"
 	"net"
+	"sync/atomic"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
 )
+
+// joinRetry is how often the client re-sends a join until it gets a welcome.
+// UDP can drop the welcome (or the join), so we keep asking until we learn our
+// own node id.
+const joinRetry = 100 * time.Millisecond
 
 // ClientGame embeds *engine.Engine so Draw and Layout are inherited. Update is
 // overridden only to drain incoming messages before the normal engine tick —
@@ -23,8 +28,9 @@ import (
 type ClientGame struct {
 	*engine.Engine
 	reg     *engine.SpawnRegistry
-	localID uint64
-	spawned map[uint64]engine.Node // server node id → local node
+	localID uint64      // our own node id (Update goroutine only)
+	joined  atomic.Bool // set once welcome arrives; read by writeLoop
+	spawned map[uint64]engine.Node
 	conn    net.Conn
 	cond    *Conditioner
 	inCh    chan Msg
@@ -32,7 +38,12 @@ type ClientGame struct {
 }
 
 func runClient(addr string) error {
-	c, err := net.Dial("tcp", addr)
+	raddr, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		return err
+	}
+
+	conn, err := net.DialUDP("udp", nil, raddr)
 	if err != nil {
 		return err
 	}
@@ -50,7 +61,7 @@ func runClient(addr string) error {
 		Engine:  eng,
 		reg:     reg,
 		spawned: make(map[uint64]engine.Node),
-		conn:    c,
+		conn:    conn,
 		cond:    newConditioner(inCh),
 		inCh:    inCh,
 		outCh:   make(chan Msg, 64),
@@ -112,11 +123,20 @@ drain:
 func (g *ClientGame) handleMsg(msg Msg) {
 	switch msg.T {
 	case msgTypeWelcome:
+		if g.joined.Load() {
+			return // already joined; a duplicate welcome from a retry
+		}
+
 		log.Printf("joined as player %d", msg.YourID)
 		g.localID = msg.YourID
+		g.joined.Store(true)
 		g.spawnLocal(msg.YourID, engine.Vector2{X: msg.X, Y: msg.Y})
 	case msgTypeSnap:
-		g.applySnapshot(msg)
+		// Ignore snapshots until we know our own id, or the local player's
+		// snapshot would wrongly spawn as a passive RemotePlayer.
+		if g.joined.Load() {
+			g.applySnapshot(msg)
+		}
 	case msgTypeDespawn:
 		g.despawn(msg.ID)
 	}
@@ -191,38 +211,55 @@ func (g *ClientGame) despawn(serverID uint64) {
 	delete(g.spawned, serverID)
 }
 
-// writeLoop drains outCh and sends to the server asynchronously, so
-// LocalPlayer.Update never blocks on network I/O.
+// writeLoop sends inputs once joined, and re-sends a join until then. Each
+// datagram is one frame; LocalPlayer.Update never blocks on network I/O because
+// it only pushes to outCh.
 func (g *ClientGame) writeLoop() {
-	for msg := range g.outCh {
-		b, err := json.Marshal(msg)
-		if err != nil {
-			log.Println("marshal:", err)
+	join := time.NewTicker(joinRetry)
+	defer join.Stop()
 
-			continue
-		}
+	for {
+		select {
+		case msg, ok := <-g.outCh:
+			if !ok {
+				return
+			}
 
-		if _, err := g.conn.Write(append(b, '\n')); err != nil {
-			return
+			_, _ = g.conn.Write(encodeFrame([]Msg{msg}))
+		case <-join.C:
+			if !g.joined.Load() {
+				_, _ = g.conn.Write(encodeFrame([]Msg{{T: msgTypeJoin}}))
+			}
 		}
 	}
 }
 
-// readLoop decodes server messages and hands them to the conditioner. Position
-// snapshots are subject to the simulated latency/loss; control messages are
-// always delivered reliably so the demo can't get stuck in a broken state.
+// readLoop decodes server datagrams (each a frame: a batch of messages). A
+// snapshot frame is one tick's worth, subject as a unit to the simulated
+// latency/loss (it's one packet, so its messages share fate); control frames are
+// delivered reliably so the demo can't get stuck.
 func (g *ClientGame) readLoop() {
-	sc := bufio.NewScanner(g.conn)
-	for sc.Scan() {
-		var msg Msg
-		if json.Unmarshal(sc.Bytes(), &msg) != nil {
+	buf := make([]byte, 2048)
+
+	for {
+		n, err := g.conn.Read(buf)
+		if err != nil {
+			return
+		}
+
+		frame, err := decodeFrame(buf[:n])
+		if err != nil {
 			continue
 		}
 
-		if msg.T == msgTypeSnap {
-			g.cond.deliver(msg)
-		} else {
-			g.cond.send(msg)
+		if len(frame) > 0 && frame[0].T == msgTypeSnap {
+			g.cond.deliver(frame)
+
+			continue
+		}
+
+		for _, m := range frame {
+			g.cond.send(m)
 		}
 	}
 }

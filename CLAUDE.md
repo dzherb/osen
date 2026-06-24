@@ -149,11 +149,16 @@ examples/
                        Tween) + animated beacon
     audio.go         — procedural tone/pulseLoop sounds
   platformer/main.go — side-scroll physics demo: gravity, jump, pushable crate
-  network/         — authoritative multiplayer demo (TCP):
-    main.go        — wire protocol (Msg), shared gameplay constants
-    server.go      — runs the engine headless via Engine.Simulate, generic
-                     tick/broadcast over Synchronizable nodes (no per-type code)
-    client.go      — ebiten client; spawns peers from snapshots via SpawnRegistry
+  network/         — authoritative multiplayer demo (UDP):
+    main.go        — message model (Msg), shared gameplay constants
+    codec.go       — compact binary wire codec (1-byte tag + that type's fields);
+                     self-contained per datagram (gob/stream codecs desync on UDP
+                     loss/reorder). encodeFrame/decodeFrame batch a tick's messages
+    server.go      — headless engine via Engine.Simulate over one UDP socket:
+                     addr-demux read loop, join handshake, keepalive/timeout,
+                     generic tick/broadcast over Synchronizable nodes (no per-type)
+    client.go      — ebiten client over DialUDP; join-retry until welcome; spawns
+                     peers from snapshots via SpawnRegistry
     netcode.go     — reusable client netcode kept out of the entities so they
                      read as game logic: inputPredictor (predict + seq/ack
                      reconcile) + deadReckoner (velocity extrapolation) + command
@@ -166,6 +171,8 @@ examples/
                      (F3 toggles engine.Debug, like the showcase)
     reconcile_test.go — stepPlayer + inputPredictor (replay/reorder/converge) +
                      deadReckoner
+    codec_test.go  — binary codec round-trip (all message types, both snap
+                     kinds), snapshot batching, truncated/unknown-tag rejection
 ```
 
 ### Key design choices
