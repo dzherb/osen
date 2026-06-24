@@ -37,6 +37,14 @@ func (m *InputMap) Bind(action string, b Binding) {
 	m.actions[action] = cur
 }
 
+// Set replaces every input bound to action (unlike Bind, which merges) -- the
+// path a rebind/settings screen needs to overwrite a key.
+func (m *InputMap) Set(action string, b Binding) { m.actions[action] = b }
+
+// Bound returns the inputs currently bound to action (a zero Binding if none),
+// so a settings UI can show what a key is mapped to.
+func (m *InputMap) Bound(action string) Binding { return m.actions[action] }
+
 // IsActionPressed reports whether any input bound to action is held this frame.
 func (m *InputMap) IsActionPressed(action string) bool {
 	return m.match(action,
@@ -116,6 +124,8 @@ func anyGamepad(
 var DefaultInput = NewInputMap() //nolint:gochecknoglobals
 
 func Bind(action string, b Binding)      { DefaultInput.Bind(action, b) }
+func Set(action string, b Binding)       { DefaultInput.Set(action, b) }
+func Bound(action string) Binding        { return DefaultInput.Bound(action) }
 func IsActionPressed(action string) bool { return DefaultInput.IsActionPressed(action) }
 
 func IsActionJustPressed(action string) bool  { return DefaultInput.IsActionJustPressed(action) }
