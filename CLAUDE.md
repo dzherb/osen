@@ -154,9 +154,18 @@ examples/
     server.go      — runs the engine headless via Engine.Simulate, generic
                      tick/broadcast over Synchronizable nodes (no per-type code)
     client.go      — ebiten client; spawns peers from snapshots via SpawnRegistry
-    player.go      — LocalPlayer (input + prediction), RemotePlayer, ServerPlayer, Orbiter
-    crate.go       — Crate: one node, server-physics vs client-decoration by Authority
+    netcode.go     — reusable client netcode kept out of the entities so they
+                     read as game logic: inputPredictor (predict + seq/ack
+                     reconcile) + deadReckoner (velocity extrapolation) + command
+    player.go      — LocalPlayer (reads input, embeds inputPredictor; DebugInfo
+                     shows ping/lag), RemotePlayer, ServerPlayer (authoritative),
+                     Orbiter; stepPlayer is the shared movement rule
+    crate.go       — Crate: one node, server-physics vs client-decoration by
+                     Authority; client embeds deadReckoner (crateLead tuning)
     netsim.go      — Conditioner (latency/jitter/loss presets) + NetHUD
+                     (F3 toggles engine.Debug, like the showcase)
+    reconcile_test.go — stepPlayer + inputPredictor (replay/reorder/converge) +
+                     deadReckoner
 ```
 
 ### Key design choices

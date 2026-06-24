@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"sync"
@@ -11,18 +12,33 @@ import (
 	"osen/engine"
 )
 
-// reconcileRate is how fast the idle prediction eases back onto the server
-// position, per second; ~15 closes the gap within a few frames.
-const reconcileRate = 15.0
+// stepPlayer integrates one command into a position -- the player's movement
+// rule, the one bit of motion logic this game owns. The client predictor and
+// the server's authoritative Update both run it, so a predicted step can't
+// diverge from the server by using different math.
+func stepPlayer(pos engine.Vector2, c command) engine.Vector2 {
+	if c.drag {
+		return engine.Vector2{X: c.tx, Y: c.ty}
+	}
+
+	return engine.Vector2{
+		X: pos.X + c.dx*playerSpeed*c.dt,
+		Y: pos.Y + c.dy*playerSpeed*c.dt,
+	}
+}
 
 // --- LocalPlayer (client: the player you control) --------------------------
 
-// LocalPlayer reads input in its own Update and sends it to the server. Its
-// rendered (solid) position is server-authoritative via NetworkInterpolator,
-// while `predicted` is integrated locally from the same input the server will
-// apply. The ghost is drawn at the predicted position, so the gap between
-// solid and ghost is exactly the input→ack latency — visible whether you move
-// with the keyboard or drag with the mouse.
+// LocalPlayer reads input in its own Update and sends it to the server. The
+// solid square you control sits at the local prediction (predict.Position),
+// integrated from input every frame with zero latency; the node's own transform
+// follows it, so the hitbox and orbiter ride that responsive position (you grab
+// the square you see). The translucent ghost is the server-confirmed position
+// from NetworkInterpolator (`confirmed`), a touch behind — the gap is the
+// input→ack round trip.
+//
+// The prediction/reconciliation mechanics live in the embedded inputPredictor
+// (see netcode.go); this node only reads input and draws.
 type LocalPlayer struct {
 	engine.BaseNode
 	img, hover, ghost *ebiten.Image // created lazily on first Draw (client only)
@@ -30,17 +46,37 @@ type LocalPlayer struct {
 	out               chan<- Msg
 	dragging          bool
 	cursor            engine.Vector2
-	predicted         engine.Vector2
+
+	predict   inputPredictor // input prediction + server reconciliation (netcode)
+	confirmed engine.Vector2 // server-confirmed (interpolated) position; drawn as the ghost
+
+	sendTimes map[uint64]float64 // input seq -> wall-clock send time, for the ping estimate
+	rtt       float64            // smoothed round-trip time, seconds
 }
 
 func newLocalPlayer(out chan<- Msg) *LocalPlayer {
-	p := engine.InitNode(&LocalPlayer{out: out})
+	p := engine.InitNode(&LocalPlayer{
+		out:       out,
+		predict:   newInputPredictor(stepPlayer),
+		sendTimes: map[uint64]float64{},
+	})
+	p.SetName("You")
 
 	p.hitbox = engine.NewCollisionShape(engine.RectShape{HalfWidth: 12, HalfHeight: 12})
+	p.hitbox.SetName("Hitbox")
 	p.AddChild(p.hitbox)
 	p.AddChild(newOrbiter(color.RGBA{R: 255, G: 255, B: 255, A: 255}, 22, 3.0, 5))
 
 	return p
+}
+
+// DebugInfo labels the player in the F3 overlay with its measured ping and how
+// far the server-confirmed ghost trails the responsive square (the visible cost
+// of latency). The optional engine.DebugInfoer capability — see debug.go.
+func (p *LocalPlayer) DebugInfo() string {
+	lag := p.confirmed.Sub(p.Transform().Position).Length()
+
+	return fmt.Sprintf("You  ping %.0f ms  lag %.0f px", p.rtt*1000, lag)
 }
 
 func (p *LocalPlayer) Update(dt float64) {
@@ -54,17 +90,22 @@ func (p *LocalPlayer) Update(dt float64) {
 		p.dragging = true
 	}
 
-	if p.dragging && !ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+	if p.dragging && !engine.IsActionPressed(actionGrab) {
 		p.dragging = false
 	}
 
-	msg := p.buildInput()
-	p.reconcile(msg, dt)
-	p.send(msg)
+	// Hand this frame's input to the predictor: it integrates immediately (the
+	// responsive square) and buffers for replay; send the stamped command on.
+	cmd := p.predict.Push(p.readInput(dt))
+	p.Transform().Position = p.predict.Position()
+	p.send(cmd)
 }
 
+// ApplyNetworkSnapshot stores the interpolated server position for the ghost
+// rather than moving the node: the transform follows the local prediction, so
+// the controllable square (and its hitbox/orbiter) stays responsive.
 func (p *LocalPlayer) ApplyNetworkSnapshot(s engine.Snapshot) {
-	p.Transform().Position = s.Pos
+	p.confirmed = s.Pos
 }
 
 func (p *LocalPlayer) NetworkSnapshot() engine.Snapshot {
@@ -80,79 +121,99 @@ func (p *LocalPlayer) Draw(screen *ebiten.Image) {
 		p.ghost = filled(24, color.RGBA{R: 155, G: 120, B: 30, A: 70})
 	}
 
+	gt := p.GlobalTransform() // == predicted: where the responsive square lives
+
+	// Ghost = server-confirmed (interpolated, a touch behind); solid = the
+	// responsive prediction you control. They sit on top of each other on a
+	// perfect link and pull apart as you crank the presets (keys 1-5). Draw the
+	// ghost first so the square you control stays on top.
+	if p.confirmed.Sub(gt.Position).Length() > 2 {
+		drawAt(screen, p.ghost, p.confirmed, 12)
+	}
+
 	body := p.img
 	if p.hitbox.IsHovered() || p.dragging {
 		body = p.hover
 	}
 
-	gt := p.GlobalTransform()
 	drawAt(screen, body, gt.Position, 12)
-
-	// Ghost = locally predicted position; solid = server-confirmed. They sit
-	// on top of each other on a perfect link and pull apart as you crank the
-	// network-sim presets (keys 1-5).
-	if p.predicted.Sub(gt.Position).Length() > 2 {
-		drawAt(screen, p.ghost, p.predicted, 12)
-	}
 }
 
-// reconcile drives the local prediction. While there is input it integrates
-// the same way ServerPlayer.Update does, so the ghost leads the confirmed
-// square by roughly the round-trip lag. With no input it eases the prediction
-// back onto the server position: client integrates at frame rate and the
-// server at tick rate, with partial steps at the start/stop edges, so the two
-// accumulate a small offset — without this pull the ghost would sit a few
-// pixels off until you moved again.
-//
-// ponytail: cosmetic convergence, not true reconciliation. The principled fix
-// is input replay — tag inputs with a seq, have the server ack the last one it
-// applied, rebase the prediction on that acked snapshot and replay the unacked
-// inputs. Add it if the demo ever needs frame-exact prediction.
-func (p *LocalPlayer) reconcile(msg Msg, dt float64) {
-	if msg.Drag {
-		p.predicted = engine.Vector2{X: msg.TX, Y: msg.TY}
+// reconcile is the node's bridge from an incoming snapshot to its predictor,
+// called from the client's message pump (same goroutine as Update). The
+// drop-acked/replay mechanics are in inputPredictor; here we just forward, keep
+// the transform on the corrected position, and update the ping estimate.
+func (p *LocalPlayer) reconcile(serverPos engine.Vector2, ack uint64) {
+	p.predict.Reconcile(serverPos, ack)
+	p.Transform().Position = p.predict.Position()
+	p.measurePing(ack)
+}
 
+// measurePing turns the acked input seq into a round-trip time: the gap between
+// sending that input and seeing it confirmed. Stale acks were already pruned
+// from sendTimes (a reordered snapshot finds nothing), so they don't corrupt it.
+func (p *LocalPlayer) measurePing(ack uint64) {
+	sent, ok := p.sendTimes[ack]
+	if !ok {
 		return
 	}
 
-	if msg.DX != 0 || msg.DY != 0 {
-		p.predicted.X += msg.DX * playerSpeed * dt
-		p.predicted.Y += msg.DY * playerSpeed * dt
+	const smooth = 0.2 // EMA so the jitter presets don't make the readout flicker
 
-		return
+	sample := nowSeconds() - sent
+	if p.rtt == 0 {
+		p.rtt = sample
+	} else {
+		p.rtt += (sample - p.rtt) * smooth
 	}
 
-	server := p.GlobalTransform().Position
-	p.predicted = p.predicted.Lerp(server, math.Min(1, dt*reconcileRate))
+	for seq := range p.sendTimes {
+		if seq <= ack {
+			delete(p.sendTimes, seq)
+		}
+	}
 }
 
-func (p *LocalPlayer) buildInput() Msg {
+// readInput maps this frame's keyboard/mouse into a movement command -- the
+// game-side input mapping, with no network concerns (the predictor stamps the
+// sequence number and the wire format is built in send).
+func (p *LocalPlayer) readInput(dt float64) command {
 	if p.dragging {
-		return Msg{T: msgTypeInput, Drag: true, TX: p.cursor.X, TY: p.cursor.Y}
+		return command{drag: true, tx: p.cursor.X, ty: p.cursor.Y, dt: dt}
 	}
 
 	var dx, dy float64
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowLeft) || ebiten.IsKeyPressed(ebiten.KeyA) {
+	if engine.IsActionPressed(actionLeft) {
 		dx--
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowRight) || ebiten.IsKeyPressed(ebiten.KeyD) {
+	if engine.IsActionPressed(actionRight) {
 		dx++
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowUp) || ebiten.IsKeyPressed(ebiten.KeyW) {
+	if engine.IsActionPressed(actionUp) {
 		dy--
 	}
 
-	if ebiten.IsKeyPressed(ebiten.KeyArrowDown) || ebiten.IsKeyPressed(ebiten.KeyS) {
+	if engine.IsActionPressed(actionDown) {
 		dy++
 	}
 
-	return Msg{T: msgTypeInput, DX: dx, DY: dy}
+	return command{dx: dx, dy: dy, dt: dt}
 }
 
-func (p *LocalPlayer) send(msg Msg) {
+func (p *LocalPlayer) send(c command) {
+	p.sendTimes[c.seq] = nowSeconds() // for the ping estimate (matched on ack)
+
+	// Report our own measured ping so the server can echo it to other clients,
+	// which is the only way they can show this player's latency.
+	msg := Msg{
+		T: msgTypeInput, Seq: c.seq,
+		DX: c.dx, DY: c.dy, Drag: c.drag, TX: c.tx, TY: c.ty,
+		Ping: p.rtt,
+	}
+
 	select {
 	case p.out <- msg:
 	default: // write goroutine busy; drop this frame's input rather than stall Update
@@ -166,11 +227,13 @@ func (p *LocalPlayer) send(msg Msg) {
 // return type.
 type RemotePlayer struct {
 	engine.BaseNode
-	img *ebiten.Image
+	img  *ebiten.Image
+	ping float64 // peer's ping, relayed by the server (Extra["ping"])
 }
 
 func newRemotePlayer() engine.Synchronizable {
 	p := engine.InitNode(&RemotePlayer{})
+	p.SetName("Peer")
 	p.AddChild(newOrbiter(color.RGBA{R: 200, G: 220, B: 255, A: 255}, 22, 3.0, 5))
 
 	return p
@@ -178,6 +241,12 @@ func newRemotePlayer() engine.Synchronizable {
 
 func (p *RemotePlayer) ApplyNetworkSnapshot(s engine.Snapshot) {
 	p.Transform().Position = s.Pos
+	p.ping = s.Extra["ping"]
+}
+
+// DebugInfo shows the peer's ping (relayed by the server) in the F3 overlay.
+func (p *RemotePlayer) DebugInfo() string {
+	return fmt.Sprintf("Peer  ping %.0f ms", p.ping*1000)
 }
 
 func (p *RemotePlayer) NetworkSnapshot() engine.Snapshot {
@@ -207,13 +276,20 @@ type ServerPlayer struct {
 	dx, dy float64
 	drag   bool
 	tx, ty float64
+	seq    uint64  // latest input seq received (under mu)
+	ping   float64 // client's self-reported ping (under mu)
+
+	applied uint64  // seq applied in the last Update; sim-goroutine only
+	pingOut float64 // ping echoed in snapshots; sim-goroutine only
 }
 
 func newServerPlayer(pos engine.Vector2) *ServerPlayer {
 	p := engine.InitNode(&ServerPlayer{})
+	p.SetName("Player")
 	p.Transform().Position = pos
 
 	hitbox := engine.NewCollisionShape(engine.RectShape{HalfWidth: 12, HalfHeight: 12})
+	hitbox.SetName("Hitbox")
 	hitbox.SetLayer(layerPlayer)
 	hitbox.SetMask(0) // players don't react to anything; crates read the overlap
 	p.AddChild(hitbox)
@@ -223,22 +299,25 @@ func newServerPlayer(pos engine.Vector2) *ServerPlayer {
 
 func (p *ServerPlayer) Update(dt float64) {
 	p.mu.Lock()
-	dx, dy, drag, tx, ty := p.dx, p.dy, p.drag, p.tx, p.ty
+	cmd := command{seq: p.seq, dx: p.dx, dy: p.dy, drag: p.drag, tx: p.tx, ty: p.ty, dt: dt}
+	ping := p.ping
 	p.mu.Unlock()
 
+	p.applied = cmd.seq // ack: the client may drop and replay past this
+	p.pingOut = ping    // copied under the lock above, read by NetworkSnapshot (sim)
 	t := p.Transform()
-	if drag {
-		t.Position = engine.Vector2{X: tx, Y: ty}
-
-		return
-	}
-
-	t.Position.X += dx * playerSpeed * dt
-	t.Position.Y += dy * playerSpeed * dt
+	t.Position = stepPlayer(t.Position, cmd)
 }
 
+// NetworkSnapshot carries the last applied input seq in Extra["ack"] (for the
+// client's reconciliation) and the player's reported ping in Extra["ping"] (so
+// other clients can show this player's latency).
 func (p *ServerPlayer) NetworkSnapshot() engine.Snapshot {
-	return engine.Snapshot{Kind: kindPlayer, Pos: p.Transform().Position}
+	return engine.Snapshot{
+		Kind:  kindPlayer,
+		Pos:   p.Transform().Position,
+		Extra: map[string]float64{"ack": float64(p.applied), "ping": p.pingOut},
+	}
 }
 
 func (p *ServerPlayer) ApplyNetworkSnapshot(engine.Snapshot) {} // authoritative: never driven
@@ -251,6 +330,8 @@ func (p *ServerPlayer) setInput(m Msg) {
 	p.dx, p.dy = m.DX, m.DY
 	p.drag = m.Drag
 	p.tx, p.ty = m.TX, m.TY
+	p.seq = m.Seq
+	p.ping = m.Ping
 }
 
 // --- Orbiter (client decoration, time-synced) ------------------------------
@@ -273,7 +354,10 @@ type Orbiter struct {
 }
 
 func newOrbiter(c color.Color, radius, speed, size float64) *Orbiter {
-	return engine.InitNode(&Orbiter{col: c, radius: radius, speed: speed, size: size})
+	o := engine.InitNode(&Orbiter{col: c, radius: radius, speed: speed, size: size})
+	o.SetName("Orbiter")
+
+	return o
 }
 
 func (o *Orbiter) Update(_ float64) {

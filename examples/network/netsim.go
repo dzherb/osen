@@ -93,11 +93,15 @@ func (c *Conditioner) send(msg Msg) {
 // a small example of a node living under SceneManager.Persistent.
 type NetHUD struct {
 	engine.BaseNode
+	eng  *engine.Engine
 	cond *Conditioner
 }
 
-func newNetHUD(cond *Conditioner) *NetHUD {
-	return engine.InitNode(&NetHUD{cond: cond})
+func newNetHUD(eng *engine.Engine, cond *Conditioner) *NetHUD {
+	h := engine.InitNode(&NetHUD{eng: eng, cond: cond})
+	h.SetName("NetHUD")
+
+	return h
 }
 
 func (h *NetHUD) Update(_ float64) {
@@ -106,12 +110,18 @@ func (h *NetHUD) Update(_ float64) {
 			h.cond.set(i)
 		}
 	}
+
+	// F3 toggles the engine debug overlay (FPS/TPS + per-node labels; the local
+	// player shows its ping via DebugInfo), same as the showcase example.
+	if inpututil.IsKeyJustPressed(ebiten.KeyF3) {
+		h.eng.Debug = !h.eng.Debug
+	}
 }
 
 func (h *NetHUD) Draw(screen *ebiten.Image) {
 	lines := "network sim  " + h.cond.current().Name +
-		"\nkeys 1-5: switch link   WASD/arrows: move   drag your square with the mouse" +
-		"\nyellow = you (server-confirmed), ghost = your cursor; the gap is latency" +
+		"\nkeys 1-5: switch link   F3: debug   WASD/arrows: move   drag your square with the mouse" +
+		"\nyellow = you (responsive local prediction), ghost = server-confirmed; gap = latency" +
 		"\nshove the crates around — every client sees the same authoritative state"
 	ebitenutil.DebugPrintAt(screen, lines, 8, 8)
 }

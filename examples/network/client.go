@@ -59,7 +59,9 @@ func runClient(addr string) error {
 	// HUD goes in Persistent (global UI) and is bumped above the scene so it
 	// draws on top; Root sorts its children ascending by z-index.
 	eng.Scenes.Persistent.SetZIndex(1)
-	eng.Scenes.Persistent.AddChild(newNetHUD(g.cond))
+	eng.Scenes.Persistent.AddChild(newNetHUD(eng, g.cond))
+
+	bindInput()
 
 	go g.writeLoop()
 	go g.readLoop()
@@ -68,6 +70,29 @@ func runClient(addr string) error {
 	ebiten.SetWindowTitle("osen network demo — see on-screen controls")
 
 	return ebiten.RunGame(g)
+}
+
+// Input actions, the same InputMap indirection the showcase uses: gameplay asks
+// for an intent ("move_left", "grab") instead of a device key, so rebinding
+// touches only here. Bound on the client only — the server reads input off the
+// wire, not the keyboard.
+const (
+	actionLeft  = "move_left"
+	actionRight = "move_right"
+	actionUp    = "move_up"
+	actionDown  = "move_down"
+	actionGrab  = "grab"
+)
+
+func bindInput() {
+	engine.Bind(actionLeft, engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowLeft, ebiten.KeyA}})
+	engine.Bind(actionRight, engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowRight, ebiten.KeyD}})
+	engine.Bind(actionUp, engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowUp, ebiten.KeyW}})
+	engine.Bind(actionDown, engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowDown, ebiten.KeyS}})
+	engine.Bind(
+		actionGrab,
+		engine.Binding{MouseButtons: []ebiten.MouseButton{ebiten.MouseButtonLeft}},
+	)
 }
 
 func (g *ClientGame) Update() error {
@@ -108,13 +133,28 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 		}
 	}
 
-	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{Pos: engine.Vector2{X: msg.X, Y: msg.Y}})
+	pos := engine.Vector2{X: msg.X, Y: msg.Y}
+	// Per-kind extras ride through here: crates read vx/vy to dead-reckon, remote
+	// players read ping to display it. Unused keys are just 0. The interpolator
+	// smooths Extra the same way it smooths position.
+	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{
+		Pos:   pos,
+		Extra: map[string]float64{"vx": msg.VX, "vy": msg.VY, "ping": msg.Ping},
+	})
+
+	// The interpolator drives the solid square (rendered a touch behind); the
+	// local player additionally reconciles its prediction against this confirmed
+	// position and the input seq the server acked in it.
+	if lp, ok := node.(*LocalPlayer); ok {
+		lp.reconcile(pos, msg.Ack)
+	}
 }
 
 func (g *ClientGame) spawnLocal(serverID uint64, pos engine.Vector2) {
 	p := newLocalPlayer(g.outCh)
 	p.Transform().Position = pos
-	p.predicted = pos
+	p.predict.Seed(pos)
+	p.confirmed = pos
 	g.Scenes.Current().AddChild(p)
 	g.spawned[serverID] = p
 	g.Network.Register(p)

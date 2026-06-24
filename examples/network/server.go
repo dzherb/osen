@@ -134,13 +134,19 @@ func (s *Server) broadcast() {
 func collectSnapshots(n engine.Node, out *[]Msg) {
 	if sync, ok := n.(engine.Synchronizable); ok && sync.Authority() == engine.AuthorityServer {
 		snap := sync.NetworkSnapshot()
-		*out = append(*out, Msg{
+		m := Msg{
 			T:    msgTypeSnap,
 			ID:   uint64(sync.ID()),
 			Kind: snap.Kind,
 			X:    snap.Pos.X,
 			Y:    snap.Pos.Y,
-		})
+		}
+		// Per-type fields ride Extra: players set "ack"/"ping", crates set
+		// "vx"/"vy". Absent keys read as 0, so the loop stays generic -- no switch.
+		m.Ack = uint64(snap.Extra["ack"])
+		m.VX, m.VY = snap.Extra["vx"], snap.Extra["vy"]
+		m.Ping = snap.Extra["ping"]
+		*out = append(*out, m)
 	}
 
 	for _, c := range n.Children() {

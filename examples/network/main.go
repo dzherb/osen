@@ -48,6 +48,10 @@ const (
 // There is no explicit spawn message: a client spawns a node the first time it
 // sees a snapshot for an unknown id, building the right type from Kind via the
 // engine's SpawnRegistry. New object types need no protocol change.
+//
+// Prediction/reconciliation rides two extra fields: an input carries a Seq, and
+// the snapshot for a player echoes the last Seq the server applied as Ack, so
+// the client can drop acked inputs and replay the rest (see LocalPlayer).
 type Msg struct {
 	T      string  `json:"t"`
 	ID     uint64  `json:"id,omitempty"`      // entity id (snap/despawn)
@@ -57,6 +61,11 @@ type Msg struct {
 	Y      float64 `json:"y"`
 	DX     float64 `json:"dx"` // keyboard input: normalised direction [-1,1]
 	DY     float64 `json:"dy"`
+	Seq    uint64  `json:"seq,omitempty"` // input→server: this command's sequence number
+	Ack    uint64  `json:"ack,omitempty"` // player snap→client: last input seq the server applied
+	VX     float64 `json:"vx,omitempty"`  // crate snap→client: velocity, for client dead-reckoning
+	VY     float64 `json:"vy,omitempty"`
+	Ping   float64 `json:"ping,omitempty"` // input: my ping; player snap: that peer's ping
 	Drag   bool    `json:"drag,omitempty"` // if true, TX/TY is the target position
 	TX     float64 `json:"tx"`             // drag target x (no omitempty: 0 is valid)
 	TY     float64 `json:"ty"`             // drag target y
