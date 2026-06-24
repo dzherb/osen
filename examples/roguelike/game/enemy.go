@@ -52,14 +52,16 @@ type Enemy struct {
 
 	wanderDir   engine.Vector2 // current idle heading (zero = pausing)
 	wanderTimer float64        // seconds until the next heading repick
+
+	sprite *engine.Sprite // nil on a headless server; the view layer
+	shown  State[*Enemy]  // which state's color is currently displayed
 }
 
 func NewEnemy() *Enemy {
 	e := engine.InitNode(&Enemy{Health: NewHealth(enemyMaxHP)})
 
-	img := ebiten.NewImage(enemySize, enemySize)
-	img.Fill(color.RGBA{R: 220, G: 70, B: 70, A: 255})
-	e.AddChild(engine.NewSprite(img))
+	e.sprite = engine.NewSprite(enemyStateImage(stateEnemyIdle))
+	e.AddChild(e.sprite)
 
 	e.fsm.Start(e, stateEnemyIdle)
 	e.SetName("Enemy")
@@ -95,6 +97,20 @@ func (e *Enemy) Update(dt float64) {
 
 	e.kbVel = e.kbVel.Scale(knockbackDecay)
 	e.fsm.Tick(e, dt)
+	e.updateView()
+}
+
+// updateView is the render layer: it picks the enemy's color from the current
+// gameplay state. It reads fsm.Current() and never lives inside a State, so the
+// states stay pure logic -- and on a headless server (sprite == nil) it's a
+// no-op. Swaps only when the state actually changes.
+func (e *Enemy) updateView() {
+	if e.sprite == nil || e.fsm.Current() == e.shown {
+		return
+	}
+
+	e.shown = e.fsm.Current()
+	e.sprite.Image = enemyStateImage(e.shown)
 }
 
 // steer drives the body toward dir (a unit heading, or zero to hold position) at
@@ -110,6 +126,40 @@ var (
 	stateEnemyIdle  State[*Enemy] = enemyIdle{}
 	stateEnemyChase State[*Enemy] = enemyChase{}
 )
+
+// Per-state colors + lazily built, shared sprite images (one per state, since
+// every enemy is the same size/color). Lazy so the ebiten images are created at
+// runtime, not package init.
+var (
+	enemyIdleColor  = color.RGBA{R: 150, G: 95, B: 95, A: 255} // muted: wandering
+	enemyChaseColor = color.RGBA{R: 230, G: 60, B: 60, A: 255} // bright: alerted
+
+	enemyIdleImg  *ebiten.Image
+	enemyChaseImg *ebiten.Image
+)
+
+func enemyStateImage(s State[*Enemy]) *ebiten.Image {
+	if s == stateEnemyChase {
+		if enemyChaseImg == nil {
+			enemyChaseImg = solidImage(enemySize, enemyChaseColor)
+		}
+
+		return enemyChaseImg
+	}
+
+	if enemyIdleImg == nil {
+		enemyIdleImg = solidImage(enemySize, enemyIdleColor)
+	}
+
+	return enemyIdleImg
+}
+
+func solidImage(size int, c color.Color) *ebiten.Image {
+	img := ebiten.NewImage(size, size)
+	img.Fill(c)
+
+	return img
+}
 
 // enemyIdle wanders randomly until a live player shows up.
 type enemyIdle struct{}

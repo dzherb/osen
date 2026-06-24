@@ -30,6 +30,10 @@ func main() {
 	engine.Bind("pause", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEscape}})
 	engine.Bind("ui_accept", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter, ebiten.KeySpace}})
 	engine.Bind("debug", engine.Binding{Keys: []ebiten.Key{ebiten.KeyF3}})
+	// Menu navigation is its own pair of actions (not the gameplay move_* ones),
+	// so rebinding movement can never affect menu navigation. Fixed keys.
+	engine.Bind("menu_up", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowUp, ebiten.KeyW}})
+	engine.Bind("menu_down", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowDown, ebiten.KeyS}})
 
 	eng.Scenes.Goto(game.NewArena(eng.Camera))
 
