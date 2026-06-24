@@ -10,9 +10,8 @@ import (
 )
 
 // Room (world) and viewport (window) dimensions. The room is larger than the
-// window so the follow camera actually scrolls. ponytail: hardcoded single
-// rectangular arena. Phase 3 replaces this with ASCII templates + a
-// TileMapLayer.
+// window so the follow camera actually scrolls. ponytail: rectangular rooms,
+// fixed enemy spawns. Phase 3-proper replaces interiors with ASCII templates.
 const (
 	RoomW = 1024
 	RoomH = 768
@@ -21,41 +20,53 @@ const (
 	ViewH = 480
 
 	wallThick = 16
+	roomGap   = 256 // world-space gap between adjacent rooms (keeps them isolated)
 
 	zoomMax = 3.0 // closest zoom-in; zoom-out is clamped to "view fits the room"
 )
 
-// NewArena builds the phase-1 test room: a floor, four solid border walls, one
-// player in the center, and a handful of chasers. Everything is a plain node
-// under one Scene, the unit a level swap (and later a server tick) operates on.
-func NewArena(cam *engine.Camera) engine.Node {
-	cam.Zoom = 1 // reset any zoom carried over from before a restart
+// Room is one cell of the floor: a static environment subtree (floor, walls,
+// doors) positioned at a distinct world offset, so every room lives in the tree
+// at once and the engine simulates them all -- the multiplayer model (players
+// can be in different rooms; the server ticks the whole floor; rooms stay
+// isolated purely by being far apart in world space). Entities (players,
+// enemies) are NOT children here -- they sit at scene level in world space, so
+// z-index orders them together (corpses behind living bodies).
+type Room struct {
+	engine.BaseNode
 
-	scene := engine.NewScene()
+	Cell cell
+}
 
-	scene.AddChild(floor())
+func NewRoom(c cell) *Room {
+	r := engine.InitNode(&Room{Cell: c})
+	r.Transform().Position = roomWorldOrigin(c)
+	r.SetZIndex(zRoom) // whole environment draws behind entities and corpses
+	r.SetName("Room")
+
+	r.AddChild(floor())
 
 	for _, w := range borderWalls() {
-		scene.AddChild(w)
+		r.AddChild(w)
 	}
 
-	player := NewPlayer()
-	player.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
-	scene.AddChild(player)
+	return r
+}
 
-	for _, p := range []engine.Vector2{
-		{X: 120, Y: 120}, {X: RoomW - 120, Y: 120},
-		{X: 120, Y: RoomH - 120}, {X: RoomW - 120, Y: RoomH - 120},
-	} {
-		e := NewEnemy()
-		e.Transform().Position = p
-		scene.AddChild(e)
+// roomWorldOrigin is the top-left world position of a grid cell.
+func roomWorldOrigin(c cell) engine.Vector2 {
+	return engine.Vector2{
+		X: float64(c.gx) * (RoomW + roomGap),
+		Y: float64(c.gy) * (RoomH + roomGap),
 	}
+}
 
-	scene.AddChild(NewCameraRig(cam, player))
-	scene.AddChild(NewHUD(player))
-
-	return scene
+func enemySpawns() []engine.Vector2 {
+	return []engine.Vector2{
+		{X: 200, Y: 200},
+		{X: RoomW - 200, Y: 200},
+		{X: RoomW / 2, Y: RoomH - 200},
+	}
 }
 
 // CameraRig keeps the camera centered on the player, clamped so the view never
@@ -98,15 +109,20 @@ func (r *CameraRig) Update(dt float64) {
 	// Half the visible area in world units (Offset is the screen center).
 	half := r.cam.Offset.Scale(1 / r.cam.Zoom)
 
-	// Local (not Global) position: the player is a direct child of the scene
-	// root, so local == world, and Transform is set the instant the player
-	// spawns -- whereas globalCache only refreshes after UpdateTree, so reading
-	// it would lag a frame and snap the camera to a corner right after a restart.
+	// Clamp to the player's *current* room: each room sits at its own world
+	// origin, so the camera frames whichever one the player is in and never
+	// scrolls into the gap between rooms. Local (not Global) position avoids the
+	// one-frame globalCache lag that would snap the camera on a restart/transition.
+	var origin engine.Vector2
+	if r.player.room != nil {
+		origin = r.player.room.Transform().Position
+	}
+
 	pos := r.player.Transform().Position
 
 	r.cam.Position = engine.Vector2{
-		X: clampF(pos.X, half.X, RoomW-half.X),
-		Y: clampF(pos.Y, half.Y, RoomH-half.Y),
+		X: clampF(pos.X, origin.X+half.X, origin.X+RoomW-half.X),
+		Y: clampF(pos.Y, origin.Y+half.Y, origin.Y+RoomH-half.Y),
 	}
 }
 
@@ -143,12 +159,26 @@ var (
 	floorLight = color.RGBA{R: 38, G: 38, B: 50, A: 255}
 )
 
-// floor is a single full-room sprite (still one node, not a TileMapLayer) with a
-// checkerboard painted into its image once at construction, drawn under
-// everything (negative z).
+// floor is a full-room sprite (one node, not a TileMapLayer) drawn under
+// everything (negative z). Every room shares one cached checkerboard image.
 func floor() *engine.Sprite {
-	img := ebiten.NewImage(RoomW, RoomH)
-	img.Fill(floorDark)
+	s := engine.NewSprite(floorImage())
+	s.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
+	s.SetZIndex(-10)
+	s.SetName("Floor")
+
+	return s
+}
+
+var floorImg *ebiten.Image
+
+func floorImage() *ebiten.Image {
+	if floorImg != nil {
+		return floorImg
+	}
+
+	floorImg = ebiten.NewImage(RoomW, RoomH)
+	floorImg.Fill(floorDark)
 
 	cols := (RoomW + floorTile - 1) / floorTile
 	rows := (RoomH + floorTile - 1) / floorTile
@@ -157,7 +187,7 @@ func floor() *engine.Sprite {
 		for col := range cols {
 			if (col+row)%2 == 1 {
 				fillRect(
-					img,
+					floorImg,
 					float64(col*floorTile), float64(row*floorTile),
 					floorTile, floorTile, floorLight,
 				)
@@ -165,12 +195,7 @@ func floor() *engine.Sprite {
 		}
 	}
 
-	s := engine.NewSprite(img)
-	s.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
-	s.SetZIndex(-10)
-	s.SetName("Floor")
-
-	return s
+	return floorImg
 }
 
 // borderWalls returns the four static bodies framing the room.

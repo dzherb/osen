@@ -22,6 +22,8 @@ const (
 
 	blinkHz  = 4.0  // flashes per second while invulnerable
 	blinkMin = 0.35 // dimmest opacity during a flash
+
+	doorCooldown = 0.4 // seconds after a transition before doors trigger again
 )
 
 // Player is a kinematic top-down actor: it embeds RigidBody so PhysicsWorld
@@ -40,6 +42,9 @@ type Player struct {
 	kbVel    engine.Vector2 // decaying knockback impulse, added on top of input
 	attackCD float64
 	sprite   *engine.Sprite // kept to flash opacity during i-frames
+
+	room   *Room   // which room the player is currently in (drives the camera)
+	doorCD float64 // cooldown after a transition, so doors don't immediately re-fire
 }
 
 func NewPlayer() *Player {
@@ -90,6 +95,19 @@ func (p *Player) TakeHit(dmg int, knockback engine.Vector2) {
 
 func (p *Player) Update(dt float64) { p.fsm.Tick(p, dt) }
 
+// canUseDoor reports whether the door cooldown has elapsed (set on each
+// transition so you don't bounce back through the room you just entered).
+func (p *Player) canUseDoor() bool { return p.doorCD <= 0 }
+
+// enterRoom moves the player into room at the given local entry point and starts
+// the door cooldown. Called by Door when the player walks into it.
+func (p *Player) enterRoom(room *Room, entryLocal engine.Vector2) {
+	p.room = room
+	p.Transform().Position = room.Transform().Position.Add(entryLocal)
+	p.kbVel = engine.Vector2{}
+	p.doorCD = doorCooldown
+}
+
 // Player states. Singletons; per-player data lives on the Player.
 var (
 	statePlayerAlive State[*Player] = playerAlive{}
@@ -111,6 +129,10 @@ func (playerAlive) Update(p *Player, dt float64) State[*Player] {
 
 	if p.attackCD > 0 {
 		p.attackCD -= dt
+	}
+
+	if p.doorCD > 0 {
+		p.doorCD -= dt
 	}
 
 	dir := inputDir()
@@ -135,6 +157,7 @@ type playerDead struct{}
 func (playerDead) Enter(p *Player) {
 	p.Velocity = engine.Vector2{}
 	p.sprite.Alpha = 1
+	p.SetZIndex(zCorpse) // corpse renders behind living entities
 }
 
 func (playerDead) Update(*Player, float64) State[*Player] { return statePlayerDead }

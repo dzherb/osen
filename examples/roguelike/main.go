@@ -37,13 +37,13 @@ func main() {
 	engine.Bind("zoom_in", engine.Binding{Keys: []ebiten.Key{ebiten.KeyE}})
 	engine.Bind("zoom_out", engine.Binding{Keys: []ebiten.Key{ebiten.KeyQ}})
 
-	eng.Scenes.Goto(game.NewArena(eng.Camera))
+	eng.Scenes.Goto(game.NewFloor(eng.Camera))
 
 	// Persistent overlay (menu + hotkeys) survives scene swaps; raise its z so it
 	// draws on top of the gameplay scene. Single-player => pausable.
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(game.NewPauseMenu(eng, true, func() {
-		eng.Scenes.Goto(game.NewArena(eng.Camera))
+		eng.Scenes.Goto(game.NewFloor(eng.Camera))
 	}))
 
 	if err := eng.Run("osen roguelike"); err != nil {

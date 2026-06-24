@@ -22,6 +22,15 @@ const (
 	layerPlayer    uint32 = 1 << 1 // player bodies (stop at walls)
 	layerEnemy     uint32 = 1 << 2 // enemy bodies (stop at walls)
 	layerPlayerHit uint32 = 1 << 3 // a player's swing area (detect-only)
+	layerDoor      uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
+)
+
+// Draw layering. Entities (player, enemies) live at scene level so z-index
+// orders them together: rooms (environment) draw first, then corpses, then
+// living bodies on top. Corpses must outrank the room subtree, so zRoom < zCorpse.
+const (
+	zRoom   = -10 // room environment subtree (floor/walls/doors): behind entities
+	zCorpse = -5  // dead bodies: behind living entities, above the environment
 )
 
 // Melee tuning. One place so the feel is adjustable without hunting through

@@ -50,6 +50,7 @@ type Enemy struct {
 	fsm   Machine[*Enemy]
 	kbVel engine.Vector2
 
+	room        *Room          // which room this enemy belongs to (set at spawn)
 	wanderDir   engine.Vector2 // current idle heading (zero = pausing)
 	wanderTimer float64        // seconds until the next heading repick
 
@@ -72,31 +73,45 @@ func NewEnemy() *Enemy {
 func (e *Enemy) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
 }
-func (e *Enemy) Layer() uint32 { return layerEnemy }
 
-// Mask: push out of walls, other enemies (no clumping), and players (so an
-// enemy stops at the player's body instead of climbing to its center). Resolve
-// splits the player/enemy push 50/50, which also shoves the player on contact.
-func (e *Enemy) Mask() uint32 { return layerWall | layerEnemy | layerPlayer }
+// Layer/Mask drop to 0 once dead so the corpse leaves collision entirely --
+// living bodies and swings pass straight through it.
+func (e *Enemy) Layer() uint32 {
+	if e.IsDead() {
+		return 0
+	}
+
+	return layerEnemy
+}
+
+// Mask (alive): push out of walls, other enemies (no clumping), and players (so
+// an enemy stops at the player's body instead of climbing to its center).
+// Resolve splits the player/enemy push 50/50, which also shoves the player.
+func (e *Enemy) Mask() uint32 {
+	if e.IsDead() {
+		return 0
+	}
+
+	return layerWall | layerEnemy | layerPlayer
+}
 
 // TakeHit satisfies Damageable: a player's swing lands here.
 func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
-	if e.Hurt(dmg, enemyIFrames) {
-		e.kbVel = knockback
+	if !e.Hurt(dmg, enemyIFrames) {
+		return
+	}
+
+	e.kbVel = knockback
+
+	if parent := e.Parent(); parent != nil {
+		spawnBlood(parent, e.Transform().Position, knockback)
 	}
 }
 
 func (e *Enemy) Update(dt float64) {
 	e.tickInvuln(dt)
-
-	if e.IsDead() {
-		e.QueueFree()
-
-		return
-	}
-
 	e.kbVel = e.kbVel.Scale(knockbackDecay)
-	e.fsm.Tick(e, dt)
+	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
 	e.updateView()
 }
 
@@ -125,6 +140,7 @@ func (e *Enemy) steer(dir engine.Vector2, speed float64) {
 var (
 	stateEnemyIdle  State[*Enemy] = enemyIdle{}
 	stateEnemyChase State[*Enemy] = enemyChase{}
+	stateEnemyDead  State[*Enemy] = enemyDead{}
 )
 
 // Per-state colors + lazily built, shared sprite images (one per state, since
@@ -133,25 +149,34 @@ var (
 var (
 	enemyIdleColor  = color.RGBA{R: 150, G: 95, B: 95, A: 255} // muted: wandering
 	enemyChaseColor = color.RGBA{R: 230, G: 60, B: 60, A: 255} // bright: alerted
+	enemyDeadColor  = color.RGBA{R: 70, G: 45, B: 45, A: 255}  // dark: corpse
 
 	enemyIdleImg  *ebiten.Image
 	enemyChaseImg *ebiten.Image
+	enemyDeadImg  *ebiten.Image
 )
 
 func enemyStateImage(s State[*Enemy]) *ebiten.Image {
-	if s == stateEnemyChase {
+	switch s {
+	case stateEnemyChase:
 		if enemyChaseImg == nil {
 			enemyChaseImg = solidImage(enemySize, enemyChaseColor)
 		}
 
 		return enemyChaseImg
-	}
+	case stateEnemyDead:
+		if enemyDeadImg == nil {
+			enemyDeadImg = solidImage(enemySize, enemyDeadColor)
+		}
 
-	if enemyIdleImg == nil {
-		enemyIdleImg = solidImage(enemySize, enemyIdleColor)
-	}
+		return enemyDeadImg
+	default:
+		if enemyIdleImg == nil {
+			enemyIdleImg = solidImage(enemySize, enemyIdleColor)
+		}
 
-	return enemyIdleImg
+		return enemyIdleImg
+	}
 }
 
 func solidImage(size int, c color.Color) *ebiten.Image {
@@ -167,7 +192,11 @@ type enemyIdle struct{}
 func (enemyIdle) Enter(e *Enemy) { e.wanderTimer = 0 } // repick a heading next tick
 
 func (enemyIdle) Update(e *Enemy, dt float64) State[*Enemy] {
-	if nearestPlayer(e) != nil {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	if nearestPlayerInRoom(e) != nil {
 		return stateEnemyChase
 	}
 
@@ -189,7 +218,11 @@ type enemyChase struct{}
 func (enemyChase) Enter(*Enemy) {}
 
 func (enemyChase) Update(e *Enemy, _ float64) State[*Enemy] {
-	target := nearestPlayer(e)
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
 	if target == nil {
 		return stateEnemyIdle
 	}
@@ -203,6 +236,18 @@ func (enemyChase) Update(e *Enemy, _ float64) State[*Enemy] {
 
 	return stateEnemyChase
 }
+
+// enemyDead is the corpse: stop moving and stay put. Collision is dropped in
+// Layer/Mask, so it's a pure decoration the FSM never leaves. ponytail: corpses
+// never despawn/fade -- add a cleanup timer if they ever pile up.
+type enemyDead struct{}
+
+func (enemyDead) Enter(e *Enemy) {
+	e.Velocity = engine.Vector2{}
+	e.SetZIndex(zCorpse)
+}
+
+func (enemyDead) Update(*Enemy, float64) State[*Enemy] { return stateEnemyDead }
 
 // randomHeading returns a random unit direction, or zero (a brief pause) with
 // idlePauseChance.
@@ -254,21 +299,25 @@ func collectEnemies(n engine.Node, out *[]*Enemy) {
 	}
 }
 
-// nearestPlayer walks from the tree root and returns the closest *Player, or
-// nil if there is none. O(n) over the tree each frame -- fine for one room of
-// entities; revisit if a floor ever simulates thousands of nodes at once.
-func nearestPlayer(from engine.Node) *Player {
+// nearestPlayerInRoom returns the closest live player tagged with the enemy's
+// own room, or nil. Room-scoped so an enemy never chases a player off in a
+// different room, which it couldn't reach anyway.
+func nearestPlayerInRoom(e *Enemy) *Player {
 	var players []*Player
 
-	collectPlayers(rootOf(from), &players)
+	collectPlayers(rootOf(e), &players)
 
-	origin := from.Transform().Position
+	origin := e.Transform().Position
 
 	var best *Player
 
 	bestDist := math.MaxFloat64
 
 	for _, p := range players {
+		if p.room != e.room {
+			continue
+		}
+
 		if d := p.Transform().Position.Sub(origin).Length(); d < bestDist {
 			bestDist, best = d, p
 		}
