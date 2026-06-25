@@ -16,6 +16,11 @@ type Kind struct {
 	Stats Stats
 	Color color.RGBA
 	Aggro core.State[*Enemy]
+
+	// FreezeOnDeath stops the corpse the instant it dies instead of letting the
+	// killing blow's knockback carry it. Default (false) = the body slides and
+	// the impulse decays; set true for a kind that will play a death animation.
+	FreezeOnDeath bool
 }
 
 // The built-in kinds. Tags are the wire identifiers (core.Kind*).
@@ -133,11 +138,23 @@ func (enemyWander) Update(e *Enemy, dt float64) core.State[*Enemy] {
 type enemyDead struct{}
 
 func (enemyDead) Enter(e *Enemy) {
-	e.Velocity = engine.Vector2{}
+	if e.freezeOnDeath {
+		e.Velocity = engine.Vector2{}
+	}
+
 	e.SetZIndex(core.ZCorpse)
 }
 
-func (enemyDead) Update(*Enemy, float64) core.State[*Enemy] { return stateEnemyDead }
+// Update keeps the corpse coasting on the killing blow's knockback until the
+// impulse (decayed each frame in Enemy.Update) runs out -- unless the kind
+// freezes on death.
+func (enemyDead) Update(e *Enemy, _ float64) core.State[*Enemy] {
+	if !e.freezeOnDeath {
+		e.Velocity = e.kbVel
+	}
+
+	return stateEnemyDead
+}
 
 // chaserChase homes on the nearest player and deals contact damage.
 type chaserChase struct{}

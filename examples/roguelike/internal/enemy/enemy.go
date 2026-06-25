@@ -74,8 +74,9 @@ type Enemy struct {
 
 	// kind tags the wire/spawn registry. netState is the view state synced from
 	// the server (0 wander, 1 alert, 2 dead) for a remote copy.
-	kind     string
-	netState int
+	kind          string
+	netState      int
+	freezeOnDeath bool // corpse stops instantly instead of sliding (see Kind)
 
 	sprite                     *engine.Sprite // nil on a headless server
 	shownState                 int            // which view state's image is displayed
@@ -85,11 +86,12 @@ type Enemy struct {
 // New builds an authoritative enemy of kind k (server / single-player).
 func New(k Kind) *Enemy {
 	e := engine.InitNode(&Enemy{
-		Stats:      k.Stats,
-		Health:     core.NewHealth(k.Stats.MaxHP),
-		kind:       k.Tag,
-		aggro:      k.Aggro,
-		shownState: -1, // force the first updateView to set the image
+		Stats:         k.Stats,
+		Health:        core.NewHealth(k.Stats.MaxHP),
+		kind:          k.Tag,
+		aggro:         k.Aggro,
+		freezeOnDeath: k.FreezeOnDeath,
+		shownState:    -1, // force the first updateView to set the image
 	})
 	e.SetServer()
 
@@ -112,8 +114,8 @@ func (e *Enemy) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
 }
 
-// Layer/Mask drop to 0 once dead so the corpse leaves collision entirely --
-// living bodies and swings pass straight through it.
+// Layer drops to 0 once dead so nothing collides against the corpse -- living
+// bodies and swings pass straight through it.
 func (e *Enemy) Layer() uint32 {
 	if e.IsDead() {
 		return 0
@@ -123,10 +125,11 @@ func (e *Enemy) Layer() uint32 {
 }
 
 // Mask (alive): push out of walls, other enemies (no clumping), and players (so
-// an enemy stops at the player's body instead of climbing to its center).
+// an enemy stops at the player's body instead of climbing to its center). A
+// corpse keeps only LayerWall so a sliding body still stops at walls.
 func (e *Enemy) Mask() uint32 {
 	if e.IsDead() {
-		return 0
+		return core.LayerWall
 	}
 
 	return core.LayerWall | core.LayerEnemy | core.LayerPlayer
