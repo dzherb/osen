@@ -23,6 +23,7 @@ const (
 	layerEnemy     uint32 = 1 << 2 // enemy bodies (stop at walls)
 	layerPlayerHit uint32 = 1 << 3 // a player's swing area (detect-only)
 	layerDoor      uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
+	layerEnemyShot uint32 = 1 << 5 // enemy projectile (hits players and walls)
 )
 
 // Draw layering. Entities (player, enemies) live at scene level so z-index

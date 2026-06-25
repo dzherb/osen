@@ -9,6 +9,9 @@ import (
 
 const roomCount = 6 // rooms generated per floor
 
+// enemyKinds are the constructors a room draws from when populating spawns.
+var enemyKinds = []func() *Enemy{NewChaser, NewDasher, NewShooter}
+
 // cell is a room's coordinate on the floor grid.
 type cell struct{ gx, gy int }
 
@@ -74,7 +77,8 @@ func NewFloor(cam *engine.Camera) engine.Node {
 
 	scene := engine.NewScene()
 
-	cells := generateLayout(roomCount, rand.New(rand.NewSource(time.Now().UnixNano())))
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	cells := generateLayout(roomCount, rng)
 
 	rooms := make(map[cell]*Room, len(cells))
 
@@ -101,7 +105,7 @@ func NewFloor(cam *engine.Camera) engine.Node {
 		}
 
 		for _, local := range enemySpawns() {
-			e := NewEnemy()
+			e := enemyKinds[rng.Intn(len(enemyKinds))]()
 			e.room = r
 			e.Transform().Position = r.Transform().Position.Add(local)
 			scene.AddChild(e)

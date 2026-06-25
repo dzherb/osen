@@ -10,37 +10,63 @@ import (
 	"osen/engine"
 )
 
-// Enemy tuning.
+// Shared enemy tuning (all kinds).
 const (
-	enemyMaxHP    = 6
-	enemySpeed    = 85
-	enemyIFrames  = 0.05 // tiny; JustEntered already makes one swing hit once
-	contactDamage = 1
-	// contactRange must exceed the resting center distance of two touching
-	// bodies (playerHalf+enemyHalf), since physics now keeps them from
-	// overlapping -- otherwise the damage check could never fire.
-	contactRange     = 28
+	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
+	contactDamage    = 1
+	contactRange     = 28  // center distance for a touch (> playerHalf+enemyHalf)
 	contactKnockback = 280 // beats playerSpeed briefly so a touch shoves the player
 	enemySize        = 22
 
-	// Separation steering: enemies veer away from neighbors within
-	// separationRadius so they spread out and hold a small gap instead of
-	// grinding into one pile at the player. Weight > 1 lets a very close
-	// neighbor briefly override the chase toward the player.
+	// Separation steering: veer away from neighbours within separationRadius so
+	// enemies spread out instead of piling up. Weight > 1 lets a very close
+	// neighbour briefly override the chase.
 	separationRadius = 42
 	separationWeight = 1.5
 
-	// Idle wandering (no live player): amble slowly, repicking a random
-	// heading (sometimes a pause) every wanderInterval seconds.
+	// Idle wandering (shared): amble slowly, repicking a heading (sometimes a
+	// pause) every wanderInterval seconds.
 	idleSpeed       = 40
 	wanderInterval  = 1.3
 	idlePauseChance = 0.35
+
+	idleTint = 0.7  // wandering color = base * this (muted)
+	deadTint = 0.35 // corpse color = base * this (dark)
 )
 
-// Enemy is a kinematic RigidBody that stops at walls and passes through other
-// bodies. Its behavior is a small state machine (idle wander <-> chase) so it
-// keeps moving even with no player around. ponytail: split into a game/enemy
-// package once a second enemy type with different states lands.
+// Per-kind tuning.
+const (
+	chaserHP    = 6
+	chaserSpeed = 85
+
+	dasherHP           = 5
+	dasherSpeed        = 55  // chases slower than a chaser
+	dasherDashCooldown = 2.6 // seconds of chasing between charges (rare)
+	dasherWindup       = 0.45
+	dasherBrake        = 0.82 // per-frame velocity decay while winding up (smooth stop)
+	dasherDashTime     = 0.3
+	dasherDashSpeed    = 360 // straight-line charge speed
+	dasherDashDamage   = 2
+	dasherDashKnock    = 420
+	dasherRecoverTime  = 0.5
+
+	shooterHP           = 4
+	shooterSpeed        = 55
+	shooterRangeMin     = 170 // back off if the player is closer than this
+	shooterRangeMax     = 300 // approach if the player is farther than this
+	shooterFireCooldown = 1.4
+)
+
+var (
+	chaserColor  = color.RGBA{R: 220, G: 70, B: 70, A: 255}
+	dasherColor  = color.RGBA{R: 235, G: 140, B: 45, A: 255}
+	shooterColor = color.RGBA{R: 170, G: 95, B: 215, A: 255}
+)
+
+// Enemy is the shared chassis for every kind: a kinematic RigidBody with Health
+// and a state machine. A "kind" is just a set of FSM states + stats + color
+// wired up in the constructor; the wander and dead states are shared. ponytail:
+// split into a game/enemy package once this file gets unwieldy.
 type Enemy struct {
 	engine.BaseNode
 	engine.RigidBody
@@ -49,22 +75,49 @@ type Enemy struct {
 
 	fsm   Machine[*Enemy]
 	kbVel engine.Vector2
+	room  *Room // which room this enemy belongs to (set at spawn)
 
-	room        *Room          // which room this enemy belongs to (set at spawn)
+	speed float64       // base move speed for this kind
+	aggro State[*Enemy] // state entered when a player appears (the kind's behaviour)
+
 	wanderDir   engine.Vector2 // current idle heading (zero = pausing)
 	wanderTimer float64        // seconds until the next heading repick
 
-	sprite *engine.Sprite // nil on a headless server; the view layer
-	shown  State[*Enemy]  // which state's color is currently displayed
+	stateTimer float64        // generic per-state countdown (windup/charge/recover)
+	dashDir    engine.Vector2 // locked charge direction (dasher)
+
+	sprite                     *engine.Sprite // nil on a headless server
+	shown                      State[*Enemy]  // which state's image is displayed
+	imgIdle, imgAlert, imgDead *ebiten.Image
 }
 
-func NewEnemy() *Enemy {
-	e := engine.InitNode(&Enemy{Health: NewHealth(enemyMaxHP)})
+// NewChaser walks straight at the nearest player and deals contact damage.
+func NewChaser() *Enemy { return newEnemy(chaserHP, chaserSpeed, chaserColor, stateChaserChase) }
 
-	e.sprite = engine.NewSprite(enemyStateImage(stateEnemyIdle))
+// NewDasher chases slowly, then now and then brakes, winds up, and charges in a
+// straight line -- fast and hard-hitting, but the slow-down telegraphs it.
+func NewDasher() *Enemy { return newEnemy(dasherHP, dasherSpeed, dasherColor, stateDasherChase) }
+
+// NewShooter keeps its distance and fires projectiles at the player.
+func NewShooter() *Enemy {
+	return newEnemy(shooterHP, shooterSpeed, shooterColor, stateShooterTrack)
+}
+
+func newEnemy(maxHP int, speed float64, c color.RGBA, aggro State[*Enemy]) *Enemy {
+	e := engine.InitNode(&Enemy{
+		Health: NewHealth(maxHP),
+		speed:  speed,
+		aggro:  aggro,
+	})
+
+	e.imgIdle = solidImage(enemySize, dim(c, idleTint))
+	e.imgAlert = solidImage(enemySize, c)
+	e.imgDead = solidImage(enemySize, dim(c, deadTint))
+
+	e.sprite = engine.NewSprite(e.imgIdle)
 	e.AddChild(e.sprite)
 
-	e.fsm.Start(e, stateEnemyIdle)
+	e.fsm.Start(e, stateEnemyWander)
 	e.SetName("Enemy")
 
 	return e
@@ -86,7 +139,6 @@ func (e *Enemy) Layer() uint32 {
 
 // Mask (alive): push out of walls, other enemies (no clumping), and players (so
 // an enemy stops at the player's body instead of climbing to its center).
-// Resolve splits the player/enemy push 50/50, which also shoves the player.
 func (e *Enemy) Mask() uint32 {
 	if e.IsDead() {
 		return 0
@@ -95,7 +147,7 @@ func (e *Enemy) Mask() uint32 {
 	return layerWall | layerEnemy | layerPlayer
 }
 
-// TakeHit satisfies Damageable: a player's swing lands here.
+// TakeHit satisfies Damageable: a player's swing lands here, drawing blood.
 func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
 	if !e.Hurt(dmg, enemyIFrames) {
 		return
@@ -115,22 +167,28 @@ func (e *Enemy) Update(dt float64) {
 	e.updateView()
 }
 
-// updateView is the render layer: it picks the enemy's color from the current
-// gameplay state. It reads fsm.Current() and never lives inside a State, so the
-// states stay pure logic -- and on a headless server (sprite == nil) it's a
-// no-op. Swaps only when the state actually changes.
+// updateView (render layer) picks the enemy's image from its FSM state: dead =
+// dark, wandering = muted, anything else (aggressive) = bright. Reads
+// fsm.Current(), never lives in a State, no-op on a headless server.
 func (e *Enemy) updateView() {
 	if e.sprite == nil || e.fsm.Current() == e.shown {
 		return
 	}
 
 	e.shown = e.fsm.Current()
-	e.sprite.Image = enemyStateImage(e.shown)
+
+	switch e.shown {
+	case stateEnemyDead:
+		e.sprite.Image = e.imgDead
+	case stateEnemyWander:
+		e.sprite.Image = e.imgIdle
+	default:
+		e.sprite.Image = e.imgAlert
+	}
 }
 
-// steer drives the body toward dir (a unit heading, or zero to hold position) at
-// speed, always blended with separation from nearby enemies and the current
-// knockback impulse. Shared by both states so the movement rule lives once.
+// steer drives the body toward dir (a unit heading, or zero to hold) at speed,
+// blended with separation from nearby enemies and the knockback impulse.
 func (e *Enemy) steer(dir engine.Vector2, speed float64) {
 	s := separation(e).Scale(separationWeight).Add(dir)
 	e.Velocity = normalize(s).Scale(speed).Add(e.kbVel)
@@ -138,66 +196,32 @@ func (e *Enemy) steer(dir engine.Vector2, speed float64) {
 
 // Enemy states. Singletons: per-enemy data lives on the Enemy, not here.
 var (
-	stateEnemyIdle  State[*Enemy] = enemyIdle{}
-	stateEnemyChase State[*Enemy] = enemyChase{}
-	stateEnemyDead  State[*Enemy] = enemyDead{}
+	stateEnemyWander State[*Enemy] = enemyWander{}
+	stateEnemyDead   State[*Enemy] = enemyDead{}
+
+	stateChaserChase State[*Enemy] = chaserChase{}
+
+	stateDasherChase   State[*Enemy] = dasherChase{}
+	stateDasherAim     State[*Enemy] = dasherAim{}
+	stateDasherCharge  State[*Enemy] = dasherCharge{}
+	stateDasherRecover State[*Enemy] = dasherRecover{}
+
+	stateShooterTrack State[*Enemy] = shooterTrack{}
 )
 
-// Per-state colors + lazily built, shared sprite images (one per state, since
-// every enemy is the same size/color). Lazy so the ebiten images are created at
-// runtime, not package init.
-var (
-	enemyIdleColor  = color.RGBA{R: 150, G: 95, B: 95, A: 255} // muted: wandering
-	enemyChaseColor = color.RGBA{R: 230, G: 60, B: 60, A: 255} // bright: alerted
-	enemyDeadColor  = color.RGBA{R: 70, G: 45, B: 45, A: 255}  // dark: corpse
+// enemyWander (shared) ambles randomly until a live player appears, then hands
+// off to the kind's aggressive state.
+type enemyWander struct{}
 
-	enemyIdleImg  *ebiten.Image
-	enemyChaseImg *ebiten.Image
-	enemyDeadImg  *ebiten.Image
-)
+func (enemyWander) Enter(e *Enemy) { e.wanderTimer = 0 }
 
-func enemyStateImage(s State[*Enemy]) *ebiten.Image {
-	switch s {
-	case stateEnemyChase:
-		if enemyChaseImg == nil {
-			enemyChaseImg = solidImage(enemySize, enemyChaseColor)
-		}
-
-		return enemyChaseImg
-	case stateEnemyDead:
-		if enemyDeadImg == nil {
-			enemyDeadImg = solidImage(enemySize, enemyDeadColor)
-		}
-
-		return enemyDeadImg
-	default:
-		if enemyIdleImg == nil {
-			enemyIdleImg = solidImage(enemySize, enemyIdleColor)
-		}
-
-		return enemyIdleImg
-	}
-}
-
-func solidImage(size int, c color.Color) *ebiten.Image {
-	img := ebiten.NewImage(size, size)
-	img.Fill(c)
-
-	return img
-}
-
-// enemyIdle wanders randomly until a live player shows up.
-type enemyIdle struct{}
-
-func (enemyIdle) Enter(e *Enemy) { e.wanderTimer = 0 } // repick a heading next tick
-
-func (enemyIdle) Update(e *Enemy, dt float64) State[*Enemy] {
+func (enemyWander) Update(e *Enemy, dt float64) State[*Enemy] {
 	if e.IsDead() {
 		return stateEnemyDead
 	}
 
 	if nearestPlayerInRoom(e) != nil {
-		return stateEnemyChase
+		return e.aggro
 	}
 
 	e.wanderTimer -= dt
@@ -208,37 +232,11 @@ func (enemyIdle) Update(e *Enemy, dt float64) State[*Enemy] {
 
 	e.steer(e.wanderDir, idleSpeed)
 
-	return stateEnemyIdle
+	return stateEnemyWander
 }
 
-// enemyChase homes on the nearest player and deals contact damage; falls back
-// to idle if every player is gone (e.g. all dead).
-type enemyChase struct{}
-
-func (enemyChase) Enter(*Enemy) {}
-
-func (enemyChase) Update(e *Enemy, _ float64) State[*Enemy] {
-	if e.IsDead() {
-		return stateEnemyDead
-	}
-
-	target := nearestPlayerInRoom(e)
-	if target == nil {
-		return stateEnemyIdle
-	}
-
-	to := target.Transform().Position.Sub(e.Transform().Position)
-	e.steer(normalize(to), enemySpeed)
-
-	if to.Length() < contactRange {
-		target.TakeHit(contactDamage, normalize(to).Scale(contactKnockback))
-	}
-
-	return stateEnemyChase
-}
-
-// enemyDead is the corpse: stop moving and stay put. Collision is dropped in
-// Layer/Mask, so it's a pure decoration the FSM never leaves. ponytail: corpses
+// enemyDead (shared) is the corpse: stop and stay. Collision is dropped in
+// Layer/Mask, so it's pure decoration the FSM never leaves. ponytail: corpses
 // never despawn/fade -- add a cleanup timer if they ever pile up.
 type enemyDead struct{}
 
@@ -249,21 +247,210 @@ func (enemyDead) Enter(e *Enemy) {
 
 func (enemyDead) Update(*Enemy, float64) State[*Enemy] { return stateEnemyDead }
 
-// randomHeading returns a random unit direction, or zero (a brief pause) with
-// idlePauseChance.
-func randomHeading() engine.Vector2 {
-	if rand.Float64() < idlePauseChance {
-		return engine.Vector2{}
+// chaserChase homes on the nearest player and deals contact damage.
+type chaserChase struct{}
+
+func (chaserChase) Enter(*Enemy) {}
+
+func (chaserChase) Update(e *Enemy, _ float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
 	}
 
-	a := rand.Float64() * 2 * math.Pi
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
 
-	return engine.Vector2{X: math.Cos(a), Y: math.Sin(a)}
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	e.steer(normalize(to), e.speed)
+
+	if to.Length() < contactRange {
+		target.TakeHit(contactDamage, normalize(to).Scale(contactKnockback))
+	}
+
+	return stateChaserChase
 }
 
-// separation sums a repulsion away from every other enemy within
-// separationRadius, each weighted by closeness (stronger the nearer it is).
-// O(n) over enemies per enemy -- O(n^2) a frame, fine for a room's worth.
+// dasherChase chases like a chaser (slower), counting down to the next charge.
+type dasherChase struct{}
+
+func (dasherChase) Enter(e *Enemy) { e.stateTimer = dasherDashCooldown }
+
+func (dasherChase) Update(e *Enemy, dt float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	e.steer(normalize(to), e.speed)
+
+	if to.Length() < contactRange {
+		target.TakeHit(contactDamage, normalize(to).Scale(contactKnockback))
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherAim
+	}
+
+	return stateDasherChase
+}
+
+// dasherAim brakes smoothly to a near-stop while locking onto the player (the
+// tell), then charges.
+type dasherAim struct{}
+
+func (dasherAim) Enter(e *Enemy) { e.stateTimer = dasherWindup }
+
+func (dasherAim) Update(e *Enemy, dt float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	// Smooth brake: decay the chase momentum toward zero instead of snapping.
+	e.Velocity = e.Velocity.Scale(dasherBrake).Add(e.kbVel)
+	e.dashDir = normalize(target.Transform().Position.Sub(e.Transform().Position))
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherCharge
+	}
+
+	return stateDasherAim
+}
+
+// dasherCharge rushes in the locked direction, hitting hard on contact.
+type dasherCharge struct{}
+
+func (dasherCharge) Enter(e *Enemy) { e.stateTimer = dasherDashTime }
+
+func (dasherCharge) Update(e *Enemy, dt float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	e.Velocity = e.dashDir.Scale(dasherDashSpeed).Add(e.kbVel)
+
+	if target := nearestPlayerInRoom(e); target != nil {
+		to := target.Transform().Position.Sub(e.Transform().Position)
+		if to.Length() < contactRange {
+			target.TakeHit(dasherDashDamage, normalize(to).Scale(dasherDashKnock))
+		}
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherRecover
+	}
+
+	return stateDasherCharge
+}
+
+// dasherRecover is a brief vulnerable pause, then back to chasing.
+type dasherRecover struct{}
+
+func (dasherRecover) Enter(e *Enemy) {
+	e.stateTimer = dasherRecoverTime
+	e.Velocity = engine.Vector2{}
+}
+
+func (dasherRecover) Update(e *Enemy, dt float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	e.Velocity = e.kbVel
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherChase
+	}
+
+	return stateDasherRecover
+}
+
+// shooterTrack holds a mid-range band from the player and fires on a cooldown.
+type shooterTrack struct{}
+
+func (shooterTrack) Enter(e *Enemy) { e.stateTimer = shooterFireCooldown }
+
+func (shooterTrack) Update(e *Enemy, dt float64) State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	dir := normalize(to)
+
+	switch dist := to.Length(); {
+	case dist > shooterRangeMax:
+		e.steer(dir, e.speed) // too far: approach
+	case dist < shooterRangeMin:
+		e.steer(dir.Scale(-1), e.speed) // too close: back off
+	default:
+		e.steer(engine.Vector2{}, idleSpeed) // in band: hold (separation only)
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		e.stateTimer = shooterFireCooldown
+		e.fire(dir)
+	}
+
+	return stateShooterTrack
+}
+
+// fire spawns a projectile from the enemy toward dir (a unit vector).
+func (e *Enemy) fire(dir engine.Vector2) {
+	if parent := e.Parent(); parent != nil {
+		parent.QueueAddChild(newProjectile(e.Transform().Position, dir.Scale(shotSpeed)))
+	}
+}
+
+// nearestPlayerInRoom returns the closest live player tagged with the enemy's
+// own room, or nil. Room-scoped so an enemy never chases a player it can't reach.
+func nearestPlayerInRoom(e *Enemy) *Player {
+	var players []*Player
+
+	collectPlayers(rootOf(e), &players)
+
+	origin := e.Transform().Position
+
+	var best *Player
+
+	bestDist := math.MaxFloat64
+
+	for _, p := range players {
+		if p.room != e.room {
+			continue
+		}
+
+		if d := p.Transform().Position.Sub(origin).Length(); d < bestDist {
+			bestDist, best = d, p
+		}
+	}
+
+	return best
+}
+
+// separation sums a repulsion away from every other live enemy within
+// separationRadius, weighted by closeness. O(n^2) a frame, fine for a room.
 func separation(e *Enemy) engine.Vector2 {
 	var enemies []*Enemy
 
@@ -299,31 +486,14 @@ func collectEnemies(n engine.Node, out *[]*Enemy) {
 	}
 }
 
-// nearestPlayerInRoom returns the closest live player tagged with the enemy's
-// own room, or nil. Room-scoped so an enemy never chases a player off in a
-// different room, which it couldn't reach anyway.
-func nearestPlayerInRoom(e *Enemy) *Player {
-	var players []*Player
-
-	collectPlayers(rootOf(e), &players)
-
-	origin := e.Transform().Position
-
-	var best *Player
-
-	bestDist := math.MaxFloat64
-
-	for _, p := range players {
-		if p.room != e.room {
-			continue
-		}
-
-		if d := p.Transform().Position.Sub(origin).Length(); d < bestDist {
-			bestDist, best = d, p
-		}
+func collectPlayers(n engine.Node, out *[]*Player) {
+	if p, ok := n.(*Player); ok && !p.IsDead() {
+		*out = append(*out, p)
 	}
 
-	return best
+	for _, c := range n.Children() {
+		collectPlayers(c, out)
+	}
 }
 
 // rootOf walks up to the top of the tree (the SceneManager Root).
@@ -335,12 +505,31 @@ func rootOf(n engine.Node) engine.Node {
 	return n
 }
 
-func collectPlayers(n engine.Node, out *[]*Player) {
-	if p, ok := n.(*Player); ok && !p.IsDead() {
-		*out = append(*out, p)
+// randomHeading returns a random unit direction, or zero (a brief pause) with
+// idlePauseChance.
+func randomHeading() engine.Vector2 {
+	if rand.Float64() < idlePauseChance {
+		return engine.Vector2{}
 	}
 
-	for _, c := range n.Children() {
-		collectPlayers(c, out)
+	a := rand.Float64() * 2 * math.Pi
+
+	return engine.Vector2{X: math.Cos(a), Y: math.Sin(a)}
+}
+
+func solidImage(size int, c color.Color) *ebiten.Image {
+	img := ebiten.NewImage(size, size)
+	img.Fill(c)
+
+	return img
+}
+
+// dim scales an RGBA's brightness by f (alpha unchanged).
+func dim(c color.RGBA, f float64) color.RGBA {
+	return color.RGBA{
+		R: uint8(float64(c.R) * f),
+		G: uint8(float64(c.G) * f),
+		B: uint8(float64(c.B) * f),
+		A: c.A,
 	}
 }
