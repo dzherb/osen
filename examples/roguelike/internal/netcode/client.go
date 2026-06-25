@@ -119,7 +119,10 @@ func (g *ClientGame) stepLocal(dt float64) {
 
 	attack := false
 
-	if !g.menu.IsOpen() {
+	// A corpse takes no input: gating it here freezes the prediction at the death
+	// spot instead of letting a held key keep dead-reckoning the body away from
+	// the server's frozen position.
+	if !g.menu.IsOpen() && !g.local.IsDead() {
 		dx, dy = player.MoveAxes()
 		attack = engine.IsActionJustPressed("attack")
 	}

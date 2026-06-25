@@ -321,6 +321,11 @@ type playerDead struct{}
 
 func (playerDead) Enter(p *Player) {
 	p.Velocity = engine.Vector2{}
+	p.kbVel = engine.Vector2{}
+	p.ClearInvuln() // a corpse isn't invulnerable -- otherwise i-frames stick on
+	// forever (this state never ticks them down) and the synced "invuln" flag
+	// keeps the client blinking.
+
 	if p.sprite != nil {
 		p.sprite.Alpha = 1
 	}
