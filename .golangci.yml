@@ -60,6 +60,7 @@ linters:
     - sloglint
     - predeclared
     - reassign
+    - gochecknoinits
   settings:
     revive:
       rules:
