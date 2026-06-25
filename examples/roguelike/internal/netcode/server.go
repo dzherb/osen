@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"fmt"
 	"log"
 	"net"
 	"sync"
@@ -54,6 +55,7 @@ type udpClient struct {
 	player   *player.Player
 	input    *netInput
 	lastSeen atomic.Int64 // unix nanos; read-loop writes, gameLoop reads
+	dead     bool         // death already announced to the log (gameLoop only)
 }
 
 // Server runs the floor headless over one UDP socket: a read loop demultiplexes
@@ -137,9 +139,39 @@ func (s *Server) gameLoop() {
 
 		s.drainJoins()
 		s.eng.Simulate(dt)
+		s.announceDeaths()
 		s.timeoutClients(now)
 		s.broadcast()
 	}
+}
+
+// announceDeaths posts a global log line the first time each player dies. Edge-
+// detected via udpClient.dead so a corpse (which stays in the tree) is announced
+// once, not every tick.
+func (s *Server) announceDeaths() {
+	var dead []uint64
+
+	s.mu.Lock()
+
+	for _, c := range s.clients {
+		if c.player.IsDead() && !c.dead {
+			c.dead = true
+			dead = append(dead, uint64(c.player.ID()))
+		}
+	}
+
+	s.mu.Unlock()
+
+	for _, id := range dead {
+		s.logAll(fmt.Sprintf("Player %d died", id), core.LogGlobal)
+	}
+}
+
+// logAll broadcasts a global game-log line to every connected client. A personal
+// line is the same Msg with core.LogPersonal sent to one addr (WriteToUDP), so
+// only that player sees it -- the recipient-scope seam.
+func (s *Server) logAll(text string, kind core.LogKind) {
+	s.sendToAll([]Msg{{T: msgLog, Text: text, LogKind: uint8(kind)}})
 }
 
 // drainJoins attaches newly joined players in the gameLoop so it can't race Simulate.
@@ -175,6 +207,7 @@ func (s *Server) timeoutClients(now time.Time) {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
 		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.ID())}})
+		s.logAll(fmt.Sprintf("Player %d left", c.player.ID()), core.LogGlobal)
 	}
 }
 
@@ -294,6 +327,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
 		s.addCh <- p
 
 		log.Printf("player %d joined (%s)", p.ID(), addr)
+		s.logAll(fmt.Sprintf("Player %d joined", p.ID()), core.LogGlobal)
 	}
 
 	pos := spawnPos()

@@ -23,6 +23,7 @@ func TestCodecRoundTrip(t *testing.T) {
 		{T: msgSnap, ID: 9, Kind: "shot", X: 5, Y: 6},
 		{T: msgInput, Seq: 9, DX: -1, DY: 1, Attack: true},
 		{T: msgDespawn, ID: 7},
+		{T: msgLog, Text: "Player 7 joined", LogKind: 1},
 	}
 
 	out, err := decodeFrame(encodeFrame(in))

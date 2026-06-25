@@ -130,8 +130,10 @@ func startSpawn(rooms map[cell]*Room) engine.Vector2 {
 }
 
 // NewFloor builds the whole single-player floor: rooms, doors, enemies, the
-// player, and the camera/HUD/minimap bound to it.
-func NewFloor(cam *engine.Camera) engine.Node {
+// player, and the camera/HUD/minimap bound to it. The game log is passed in (it
+// lives in the Persistent bucket so it survives a restart), and a DeathWatcher
+// is wired to push the death line to it.
+func NewFloor(cam *engine.Camera, gameLog *GameLog) engine.Node {
 	cam.Zoom = 1 // reset any zoom carried over from before a restart
 
 	scene, rooms, cells, rng := buildRoomScene(time.Now().UnixNano(), true)
@@ -145,6 +147,7 @@ func NewFloor(cam *engine.Camera) engine.Node {
 	scene.AddChild(NewCameraRig(cam, p))
 	scene.AddChild(player.NewHUD(p))
 	scene.AddChild(NewMinimap(cells, p))
+	scene.AddChild(newDeathWatcher(p, gameLog))
 
 	return scene
 }
@@ -163,6 +166,8 @@ func BuildServerFloor(seed int64) *engine.Scene {
 // (rooms only, inert doors) and wires the camera rig, HUD, and minimap to the
 // local player. A roomTracker keeps the local player's current room in sync from
 // its world position, so the camera and minimap work without running door logic.
+// The game log is not built here -- it lives in the Persistent bucket so it spans
+// floors; the client owns it and pushes server log lines to it.
 func BuildClientFloor(seed int64, cam *engine.Camera, local *player.Player) *engine.Scene {
 	cam.Zoom = 1
 

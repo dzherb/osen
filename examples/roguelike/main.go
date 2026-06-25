@@ -54,12 +54,17 @@ func runSP() error {
 	eng.Physics = &engine.PhysicsWorld{}
 	eng.Camera = engine.NewCamera(world.ViewW, world.ViewH)
 
-	eng.Scenes.Goto(world.NewFloor(eng.Camera))
+	// The game log lives in Persistent so it survives a restart (and, later,
+	// level changes within a session).
+	gameLog := world.NewGameLog()
 
 	eng.Scenes.Persistent.SetZIndex(1000)
+	eng.Scenes.Persistent.AddChild(gameLog)
 	eng.Scenes.Persistent.AddChild(world.NewPauseMenu(eng, true, func() {
-		eng.Scenes.Goto(world.NewFloor(eng.Camera))
+		eng.Scenes.Goto(world.NewFloor(eng.Camera, gameLog))
 	}))
+
+	eng.Scenes.Goto(world.NewFloor(eng.Camera, gameLog))
 
 	return eng.Run("osen roguelike")
 }

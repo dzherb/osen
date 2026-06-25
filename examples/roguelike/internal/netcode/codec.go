@@ -21,6 +21,7 @@ const (
 	pktSnap                    // server->client: one entity's state
 	pktDespawn                 // server->client: an entity left
 	pktInput                   // client->server: movement + attack intent
+	pktLog                     // server->client: a game-log line
 )
 
 const (
@@ -29,6 +30,7 @@ const (
 	msgSnap    = "snap"
 	msgDespawn = "despawn"
 	msgInput   = "input"
+	msgLog     = "log"
 )
 
 var errShortPacket = errors.New("net: truncated packet")
@@ -52,6 +54,9 @@ type Msg struct {
 	Seed   int64   // welcome: floor-generation seed (shared layout)
 	FX, FY float64 // player snap: facing (so a client's visual swing aims right)
 	Atk    uint64  // player snap: swing counter (clients edge-detect to swing)
+
+	Text    string // log: the line text
+	LogKind uint8  // log: recipient scope / colour (core.LogKind)
 }
 
 func encodeFrame(msgs []Msg) []byte {
@@ -98,6 +103,11 @@ func appendMsg(b []byte, m Msg) []byte {
 		b = appendF64(b, m.DY)
 
 		return append(b, boolByte(m.Attack))
+	case msgLog:
+		b = append(b, pktLog)
+		b = appendStr(b, m.Text)
+
+		return append(b, m.LogKind)
 	default:
 		return b
 	}
@@ -137,6 +147,10 @@ func decodeFrame(data []byte) ([]Msg, error) {
 			m.Seq = c.u64()
 			m.DX, m.DY = c.f64(), c.f64()
 			m.Attack = c.u8() != 0
+		case pktLog:
+			m.T = msgLog
+			m.Text = c.str()
+			m.LogKind = c.u8()
 		default:
 			return nil, fmt.Errorf("net: unknown packet tag %d", tag)
 		}

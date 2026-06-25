@@ -32,6 +32,7 @@ type ClientGame struct {
 	spawned map[uint64]engine.Node
 	local   *player.Player
 	predict inputPredictor
+	log     *world.GameLog   // server log lines (joins/deaths) render here
 	menu    *world.PauseMenu // gameplay input is blocked while it's open
 	conn    net.Conn
 	inCh    chan Msg
@@ -61,14 +62,22 @@ func RunClient(addr string) error {
 	// without stopping the game. Restart is a no-op in co-op (the server owns the
 	// world); wire a reconnect if it's ever wanted.
 	menu := world.NewPauseMenu(eng, false, func() {})
+
+	// Both overlays live in Persistent: the menu spans scenes, and the game log
+	// must persist across floors *and* exist before the welcome (the server sends
+	// the "joined" line before the welcome, so a per-floor log would miss it).
+	gameLog := world.NewGameLog()
+
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(menu)
+	eng.Scenes.Persistent.AddChild(gameLog)
 
 	g := &ClientGame{
 		Engine:  eng,
 		reg:     ClientRegistry(),
 		spawned: make(map[uint64]engine.Node),
 		predict: newInputPredictor(stepPlayer),
+		log:     gameLog,
 		menu:    menu,
 		conn:    conn,
 		inCh:    make(chan Msg, 256),
@@ -157,6 +166,10 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		}
 	case msgDespawn:
 		g.despawn(msg.ID)
+	case msgLog:
+		// g.log is a Persistent overlay built at startup, so a log line that
+		// arrives before the welcome (e.g. your own "joined") still renders.
+		g.log.Push(msg.Text, core.LogKind(msg.LogKind))
 	}
 }
 
