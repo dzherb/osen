@@ -57,6 +57,7 @@ type Msg struct {
 
 	Text    string // log: the line text
 	LogKind uint8  // log: recipient scope / colour (core.LogKind)
+	Name    string // player snap: display name (empty for non-player entities)
 }
 
 func encodeFrame(msgs []Msg) []byte {
@@ -90,8 +91,9 @@ func appendMsg(b []byte, m Msg) []byte {
 		b = appendU64(b, m.Ack)
 		b = appendF64(b, m.FX)
 		b = appendF64(b, m.FY)
+		b = appendU64(b, m.Atk)
 
-		return appendU64(b, m.Atk)
+		return appendStr(b, m.Name)
 	case msgDespawn:
 		b = append(b, pktDespawn)
 
@@ -130,15 +132,7 @@ func decodeFrame(data []byte) ([]Msg, error) {
 			m.X, m.Y = c.f64(), c.f64()
 			m.Seed = int64(c.u64())
 		case pktSnap:
-			m.T = msgSnap
-			m.Kind = c.str()
-			m.ID = c.u64()
-			m.X, m.Y = c.f64(), c.f64()
-			m.State = c.u8()
-			m.HP = int(c.u16())
-			m.Ack = c.u64()
-			m.FX, m.FY = c.f64(), c.f64()
-			m.Atk = c.u64()
+			m = decodeSnap(&c)
 		case pktDespawn:
 			m.T = msgDespawn
 			m.ID = c.u64()
@@ -163,6 +157,23 @@ func decodeFrame(data []byte) ([]Msg, error) {
 	}
 
 	return msgs, nil
+}
+
+// decodeSnap reads the uniform snap body (everything after the tag). Split out so
+// decodeFrame's switch stays small.
+func decodeSnap(c *cursor) Msg {
+	m := Msg{T: msgSnap}
+	m.Kind = c.str()
+	m.ID = c.u64()
+	m.X, m.Y = c.f64(), c.f64()
+	m.State = c.u8()
+	m.HP = int(c.u16())
+	m.Ack = c.u64()
+	m.FX, m.FY = c.f64(), c.f64()
+	m.Atk = c.u64()
+	m.Name = c.str()
+
+	return m
 }
 
 func clampHP(hp int) uint16 {

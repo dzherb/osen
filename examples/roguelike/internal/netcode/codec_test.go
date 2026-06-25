@@ -17,7 +17,7 @@ func TestCodecRoundTrip(t *testing.T) {
 		{T: msgWelcome, YourID: 7, X: 100, Y: 200, Seed: -123456789},
 		{
 			T: msgSnap, ID: 7, Kind: "player", X: 1.5, Y: -2.5,
-			State: 1, HP: 12, Ack: 42, FX: 1, FY: -1, Atk: 3,
+			State: 1, HP: 12, Ack: 42, FX: 1, FY: -1, Atk: 3, Name: "Lyra",
 		},
 		{T: msgSnap, ID: 8, Kind: "shooter", X: 3, Y: 4, State: 2},
 		{T: msgSnap, ID: 9, Kind: "shot", X: 5, Y: 6},

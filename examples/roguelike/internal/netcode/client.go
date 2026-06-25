@@ -206,9 +206,11 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 		Extra: map[string]float64{"state": float64(msg.State), "hp": float64(msg.HP)},
 	})
 
-	// Spawn a teammate's visual swing on the attack-counter edge (read from the
-	// raw snapshot, not the interpolator, so the discrete pulse isn't smoothed).
+	// Teammate-only: apply the synced name (shown overhead) and spawn the visual
+	// swing on the attack-counter edge (read from the raw snapshot, not the
+	// interpolator, so the discrete pulse isn't smoothed).
 	if p, ok := node.(*player.Player); ok {
+		p.SetUsername(msg.Name)
 		p.ClientApplySwing(msg.Atk, engine.Vector2{X: msg.FX, Y: msg.FY})
 	}
 }

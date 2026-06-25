@@ -149,21 +149,21 @@ func (s *Server) gameLoop() {
 // detected via udpClient.dead so a corpse (which stays in the tree) is announced
 // once, not every tick.
 func (s *Server) announceDeaths() {
-	var dead []uint64
+	var dead []string
 
 	s.mu.Lock()
 
 	for _, c := range s.clients {
 		if c.player.IsDead() && !c.dead {
 			c.dead = true
-			dead = append(dead, uint64(c.player.ID()))
+			dead = append(dead, c.player.Username())
 		}
 	}
 
 	s.mu.Unlock()
 
-	for _, id := range dead {
-		s.logAll(fmt.Sprintf("Player %d died", id), core.LogGlobal)
+	for _, name := range dead {
+		s.logAll(fmt.Sprintf("%s died", name), core.LogGlobal)
 	}
 }
 
@@ -207,7 +207,7 @@ func (s *Server) timeoutClients(now time.Time) {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
 		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.ID())}})
-		s.logAll(fmt.Sprintf("Player %d left", c.player.ID()), core.LogGlobal)
+		s.logAll(fmt.Sprintf("%s left", c.player.Username()), core.LogGlobal)
 	}
 }
 
@@ -237,10 +237,14 @@ func (s *Server) broadcast() {
 	}
 }
 
+// named is implemented by entities that carry a display name (players); the snap
+// stamps it so the client can show it. Keeps collectSnapshots type-agnostic.
+type named interface{ Username() string }
+
 func collectSnapshots(n engine.Node, out *[]Msg) {
 	if sync, ok := n.(engine.Synchronizable); ok && sync.Authority() == engine.AuthorityServer {
 		snap := sync.NetworkSnapshot()
-		*out = append(*out, Msg{
+		m := Msg{
 			T:     msgSnap,
 			Kind:  snap.Kind,
 			ID:    uint64(sync.ID()),
@@ -252,7 +256,13 @@ func collectSnapshots(n engine.Node, out *[]Msg) {
 			FX:    snap.Extra["fx"],
 			FY:    snap.Extra["fy"],
 			Atk:   uint64(snap.Extra["atk"]),
-		})
+		}
+
+		if nm, ok := sync.(named); ok {
+			m.Name = nm.Username()
+		}
+
+		*out = append(*out, m)
 	}
 
 	for _, c := range n.Children() {
@@ -326,8 +336,8 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
 
 		s.addCh <- p
 
-		log.Printf("player %d joined (%s)", p.ID(), addr)
-		s.logAll(fmt.Sprintf("Player %d joined", p.ID()), core.LogGlobal)
+		log.Printf("player %d (%s) joined (%s)", p.ID(), p.Username(), addr)
+		s.logAll(fmt.Sprintf("%s joined", p.Username()), core.LogGlobal)
 	}
 
 	pos := spawnPos()

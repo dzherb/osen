@@ -4,6 +4,8 @@ import (
 	"image/color"
 	"math"
 
+	"github.com/hajimehoshi/ebiten/v2"
+
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 )
@@ -18,6 +20,10 @@ const (
 	doorCooldown = 0.4 // seconds after a transition before doors trigger again
 )
 
+// nameCharW is basicfont.Face7x13's advance, used to roughly center the overhead
+// name (the font is fixed-width, so len*advance is exact enough).
+const nameCharW = 7
+
 var (
 	playerColor = color.RGBA{R: 80, G: 180, B: 255, A: 255} //nolint:gochecknoglobals // you
 	peerColor   = color.RGBA{
@@ -26,6 +32,12 @@ var (
 		B: 140,
 		A: 255,
 	} //nolint:gochecknoglobals // co-op teammates
+	nameColor = color.RGBA{
+		R: 235,
+		G: 235,
+		B: 245,
+		A: 255,
+	} //nolint:gochecknoglobals // overhead name
 )
 
 // Player is a kinematic top-down actor: it embeds RigidBody so PhysicsWorld
@@ -42,6 +54,9 @@ type Player struct {
 	core.NetRole
 
 	Stats Stats // mutable combat/movement profile (upgrades mutate this)
+
+	username string // display name (random for now; the wire/chat use it, not the id)
+	showName bool   // draw the name above the body (remote teammates only, not you)
 
 	fsm      core.Machine[*Player]
 	facing   engine.Vector2 // unit aim direction; defaults to right
@@ -66,10 +81,11 @@ type Player struct {
 
 func New() *Player {
 	p := engine.InitNode(&Player{
-		Stats:   DefaultStats,
-		Health:  core.NewHealth(DefaultStats.MaxHP),
-		facing:  engine.Vector2{X: 1},
-		inputFn: keyboardInput,
+		Stats:    DefaultStats,
+		Health:   core.NewHealth(DefaultStats.MaxHP),
+		username: randomUsername(),
+		facing:   engine.Vector2{X: 1},
+		inputFn:  keyboardInput,
 	})
 	p.SetServer() // authoritative (server / single-player); NewNet flips to remote
 
@@ -96,6 +112,7 @@ func NewNet(local bool) *Player {
 	} else {
 		p.SetName("Peer")
 		p.recolor(peerColor)
+		p.showName = true // teammates show their name overhead; you don't
 	}
 
 	return p
@@ -104,6 +121,14 @@ func NewNet(local bool) *Player {
 // SetInput points the controller at a custom intent source (the server feeds
 // network input here). Server-side only.
 func (p *Player) SetInput(fn func() (engine.Vector2, bool, uint64)) { p.inputFn = fn }
+
+// Username is the player's display name, used by the chat/log instead of the
+// node id. Random for now; client-side selection comes later.
+func (p *Player) Username() string { return p.username }
+
+// SetUsername sets the display name (the client applies a teammate's synced name
+// from snapshots).
+func (p *Player) SetUsername(name string) { p.username = name }
 
 func (p *Player) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: playerSize / 2, HalfHeight: playerSize / 2}
@@ -261,6 +286,26 @@ func (p *Player) ClientApplySwing(atk uint64, facing engine.Vector2) {
 
 	p.facing = facing
 	p.attack()
+}
+
+// Draw renders the player's name above the body for remote teammates (not you).
+// GlobalTransform is screen space during the camera's DrawTree, so its position
+// is the on-screen body center and its scale carries the zoom; the text itself
+// stays a fixed readable size, floating a fixed gap above the (scaled) body.
+func (p *Player) Draw(screen *ebiten.Image) {
+	if !p.showName || p.username == "" {
+		return
+	}
+
+	gt := p.GlobalTransform()
+	width := float64(len(p.username) * nameCharW)
+	topOfBody := gt.Position.Y - (playerSize/2)*gt.Scale.Y
+
+	engine.DrawText(screen, p.username, engine.TextOptions{
+		X:     gt.Position.X - width/2,
+		Y:     topOfBody - 16, // ~one line above the head
+		Color: nameColor,
+	})
 }
 
 func (p *Player) recolor(c color.RGBA) {
