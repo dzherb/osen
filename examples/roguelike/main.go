@@ -1,12 +1,9 @@
-// Command roguelike is a co-op melee dungeon crawler built on the osen engine
-// (Binding-of-Isaac-like). Run modes:
+// Command roguelike is a co-op melee dungeon crawler built on the osen engine.
+// Run modes:
 //
 //	-mode=sp      single-player (default): the full game
 //	-mode=server  headless authoritative co-op server
 //	-mode=client  co-op client (connects to a server)
-//
-// Co-op is built in stages; stage 1 is players syncing on a shared arena
-// (server-authoritative + client prediction), no enemies yet.
 package main
 
 import (
@@ -83,7 +80,7 @@ func bindGameplay() {
 	})
 }
 
-// bindMenu binds the menu/camera actions (single-player only for now).
+// bindMenu binds the menu/camera actions.
 func bindMenu() {
 	engine.Bind("pause", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEscape}})
 	engine.Bind("ui_accept", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter, ebiten.KeySpace}})

@@ -8,6 +8,23 @@ import "osen/engine"
 
 const maxPending = 1024 // caps the unacked-input buffer (only hit under total loss)
 
+// stepPlayer integrates one command into a position -- the shared movement rule.
+// The client predictor and the server both use it (the server via velocity +
+// physics, which adds wall resolution on top), so prediction matches the server
+// except right at a wall.
+func stepPlayer(pos engine.Vector2, c command) engine.Vector2 {
+	return pos.Add(normalize(engine.Vector2{X: c.dx, Y: c.dy}).Scale(coopSpeed * c.dt))
+}
+
+func normalize(v engine.Vector2) engine.Vector2 {
+	l := v.Length()
+	if l == 0 {
+		return engine.Vector2{}
+	}
+
+	return v.Scale(1 / l)
+}
+
 // command is one frame's movement intent: the unit the client predicts with and
 // the server applies. dt is the client frame time, kept only for local replay.
 type command struct {

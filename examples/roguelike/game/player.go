@@ -17,7 +17,7 @@ const (
 	attackDamage  = 3
 	attackReach   = 26  // how far ahead of the player the swing spawns
 	attackCD      = 0.3 // seconds between swings
-	hitKnockback  = 320 // impulse magnitude applied to whatever a swing hits
+	hitKnockback  = 620 // impulse magnitude applied to whatever a swing hits
 	playerSize    = 24
 
 	blinkHz  = 4.0  // flashes per second while invulnerable
@@ -26,11 +26,16 @@ const (
 	doorCooldown = 0.4 // seconds after a transition before doors trigger again
 )
 
+var (
+	playerColor = color.RGBA{R: 80, G: 180, B: 255, A: 255}  // you
+	peerColor   = color.RGBA{R: 120, G: 230, B: 140, A: 255} // co-op teammates
+)
+
 // Player is a kinematic top-down actor: it embeds RigidBody so PhysicsWorld
-// moves it by velocity and stops it at walls, CollisionState (unused yet, kept
-// for parity with how bodies are built), and Health. It is net-shaped already
-// -- all gameplay state is plain fields, so phase 4 adds Synchronizable methods
-// without touching this logic.
+// moves it by velocity and stops it at walls, CollisionState (drives PvP
+// knockback via swing hitboxes), and Health. It is Synchronizable: the server
+// (Authority) simulates it from network input; the client renders it, driven by
+// prediction (the one you control) or interpolation (teammates).
 type Player struct {
 	engine.BaseNode
 	engine.RigidBody
@@ -45,24 +50,68 @@ type Player struct {
 
 	room   *Room   // which room the player is currently in (drives the camera)
 	doorCD float64 // cooldown after a transition, so doors don't immediately re-fire
+
+	// Net role. Server/single-player simulate (AuthorityServer); clients render
+	// (AuthorityRemote). inputFn supplies the controller's intent each tick --
+	// keyboard locally, the wire on the server -- so the FSM is input-source
+	// agnostic. appliedSeq echoes the last input seq for client reconciliation.
+	auth       engine.Authority
+	inputFn    func() (dir engine.Vector2, attack bool, seq uint64)
+	appliedSeq uint64
+
+	// atkSeq increments on every swing; it crosses the wire so clients can spawn
+	// the matching visual swing (lastAtk is the client's edge-detector).
+	atkSeq  uint64
+	lastAtk uint64
+}
+
+// keyboardInput is the default controller: read the keyboard, no sequence (only
+// the networked client stamps sequences for reconciliation).
+func keyboardInput() (engine.Vector2, bool, uint64) {
+	return inputDir(), engine.IsActionJustPressed("attack"), 0
 }
 
 func NewPlayer() *Player {
 	p := engine.InitNode(&Player{
-		Health: NewHealth(playerMaxHP),
-		facing: engine.Vector2{X: 1},
+		Health:  NewHealth(playerMaxHP),
+		facing:  engine.Vector2{X: 1},
+		auth:    engine.AuthorityServer,
+		inputFn: keyboardInput,
 	})
 
-	img := ebiten.NewImage(playerSize, playerSize)
-	img.Fill(color.RGBA{R: 80, G: 180, B: 255, A: 255})
-	p.sprite = engine.NewSprite(img)
-	p.AddChild(p.sprite)
+	if !Headless {
+		img := ebiten.NewImage(playerSize, playerSize)
+		img.Fill(playerColor)
+		p.sprite = engine.NewSprite(img)
+		p.AddChild(p.sprite)
+	}
 
 	p.fsm.Start(p, statePlayerAlive)
 	p.SetName("Player")
 
 	return p
 }
+
+// NewNetPlayer builds a client-side player driven by the network (auth Remote):
+// position comes from prediction (the one you control) or interpolation
+// (teammates), never local simulation. local picks the colour.
+func NewNetPlayer(local bool) *Player {
+	p := NewPlayer()
+	p.auth = engine.AuthorityRemote
+
+	if local {
+		p.SetName("You")
+	} else {
+		p.SetName("Peer")
+		p.recolor(peerColor)
+	}
+
+	return p
+}
+
+// SetInput points the controller at a custom intent source (the server feeds
+// network input here). Server-side only.
+func (p *Player) SetInput(fn func() (engine.Vector2, bool, uint64)) { p.inputFn = fn }
 
 func (p *Player) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: playerSize / 2, HalfHeight: playerSize / 2}
@@ -93,7 +142,127 @@ func (p *Player) TakeHit(dmg int, knockback engine.Vector2) {
 	}
 }
 
-func (p *Player) Update(dt float64) { p.fsm.Tick(p, dt) }
+// Shove applies a knockback impulse with no damage and no i-frames -- the
+// player-vs-player hit in co-op: you can knock a teammate around but not hurt
+// them. (Skipping i-frames also means it never shields them from an enemy.)
+func (p *Player) Shove(impulse engine.Vector2) { p.kbVel = impulse }
+
+func (p *Player) Update(dt float64) {
+	if p.auth == engine.AuthorityServer {
+		p.fsm.Tick(p, dt) // simulate (server / single-player)
+
+		return
+	}
+
+	// Client render: position is driven externally (prediction/interpolation);
+	// here we only reflect synced state -- blink during i-frames, sink to the
+	// corpse layer on death. Tick the i-frame timer down locally so the blink
+	// phase advances (ApplyNetHealth re-arms it from the server's on/off state).
+	p.tickInvuln(dt)
+	p.updateBlink()
+
+	if p.IsDead() {
+		p.SetZIndex(zCorpse)
+	}
+}
+
+// --- Synchronizable ---------------------------------------------------------
+
+func (p *Player) Authority() engine.Authority { return p.auth }
+
+func (p *Player) NetworkSnapshot() engine.Snapshot {
+	st := 0.0
+	if p.Invulnerable() {
+		st = 1
+	}
+
+	hp := p.HP
+	if hp < 0 {
+		hp = 0
+	}
+
+	return engine.Snapshot{
+		Kind: KindPlayer,
+		Pos:  p.Transform().Position,
+		Extra: map[string]float64{
+			"ack":   float64(p.appliedSeq),
+			"hp":    float64(hp),
+			"state": st,
+			"fx":    p.facing.X,
+			"fy":    p.facing.Y,
+			"atk":   float64(p.atkSeq),
+		},
+	}
+}
+
+// ApplyNetworkSnapshot drives a remote teammate from interpolated snapshots. The
+// local player skips this (its position is predicted); see ApplyNetHealth.
+func (p *Player) ApplyNetworkSnapshot(s engine.Snapshot) {
+	p.Transform().Position = s.Pos
+	p.ApplyNetHealth(int(s.Extra["hp"]), s.Extra["state"] > 0.5)
+}
+
+// ApplyNetHealth syncs HP and the i-frame (blink) state from the server, so the
+// HUD and blink read true without simulating combat on the client. Used for the
+// local player, whose position comes from prediction, not interpolation.
+func (p *Player) ApplyNetHealth(hp int, invuln bool) {
+	p.HP = hp
+
+	switch {
+	case !invuln:
+		p.invuln = 0
+	case p.invuln <= 0:
+		// Rising edge of an i-frame window: arm the countdown. While it's already
+		// counting we leave it alone, so Update can tick it down locally and the
+		// blink phase advances (the server only tells us on/off, not the phase).
+		p.invuln = playerIFrames
+	}
+}
+
+// ClientControl drives the local player's aim and swing on the client: same rule
+// as the server's playerAlive, run locally so your own swing is immediate and
+// rides your body (auth Remote -> the spawned hitbox is visual only). Movement
+// itself is handled by prediction, not here.
+func (p *Player) ClientControl(dir engine.Vector2, attack bool, dt float64) {
+	if dir != (engine.Vector2{}) {
+		p.facing = dir
+	}
+
+	if p.attackCD > 0 {
+		p.attackCD -= dt
+	}
+
+	if p.attackCD <= 0 && attack {
+		p.attack()
+	}
+}
+
+// ClientApplySwing spawns a teammate's visual swing when the server's attack
+// counter advances (edge-detected, so a repeated snapshot doesn't re-swing).
+func (p *Player) ClientApplySwing(atk uint64, facing engine.Vector2) {
+	if atk == p.lastAtk {
+		return
+	}
+
+	p.lastAtk = atk
+
+	if atk == 0 {
+		return // no swing has happened yet
+	}
+
+	p.facing = facing
+	p.attack()
+}
+
+func (p *Player) recolor(c color.RGBA) {
+	if p.sprite == nil {
+		return
+	}
+
+	img := ebiten.NewImage(playerSize, playerSize)
+	img.Fill(c)
+	p.sprite.Image = img
+}
 
 // canUseDoor reports whether the door cooldown has elapsed (set on each
 // transition so you don't bounce back through the room you just entered).
@@ -135,7 +304,9 @@ func (playerAlive) Update(p *Player, dt float64) State[*Player] {
 		p.doorCD -= dt
 	}
 
-	dir := inputDir()
+	dir, attack, seq := p.inputFn()
+	p.appliedSeq = seq
+
 	if dir != (engine.Vector2{}) {
 		p.facing = dir
 	}
@@ -143,7 +314,7 @@ func (playerAlive) Update(p *Player, dt float64) State[*Player] {
 	p.kbVel = p.kbVel.Scale(knockbackDecay)
 	p.Velocity = dir.Scale(playerSpeed).Add(p.kbVel)
 
-	if p.attackCD <= 0 && engine.IsActionJustPressed("attack") {
+	if p.attackCD <= 0 && attack {
 		p.attack()
 	}
 
@@ -156,7 +327,10 @@ type playerDead struct{}
 
 func (playerDead) Enter(p *Player) {
 	p.Velocity = engine.Vector2{}
-	p.sprite.Alpha = 1
+	if p.sprite != nil {
+		p.sprite.Alpha = 1
+	}
+
 	p.SetZIndex(zCorpse) // corpse renders behind living entities
 }
 
@@ -168,9 +342,12 @@ func (playerDead) Update(*Player, float64) State[*Player] { return statePlayerDe
 // immediately, to avoid mutating the children slice mid-traversal.
 func (p *Player) attack() {
 	p.attackCD = attackCD
+	p.atkSeq++ // tells clients to spawn the matching visual swing
 
 	hb := NewHitbox(attackDamage, p.facing.Scale(hitKnockback))
 	hb.Transform().Position = p.facing.Scale(attackReach)
+	hb.owner = p     // so the swing never hits its own wielder
+	hb.auth = p.auth // server swing resolves hits; a client swing is visual only
 
 	p.QueueAddChild(hb)
 }
@@ -179,6 +356,10 @@ func (p *Player) attack() {
 // then restores full opacity once they expire. Phase is driven by time elapsed
 // into the window, so the blink rate is steady regardless of frame rate.
 func (p *Player) updateBlink() {
+	if p.sprite == nil {
+		return
+	}
+
 	if !p.Invulnerable() {
 		p.sprite.Alpha = 1
 

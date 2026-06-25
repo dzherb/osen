@@ -15,24 +15,60 @@ import (
 // keepalives, so this only fires on a real disconnect.
 const clientTimeout = 5 * time.Second
 
+// netInput is the latest movement/attack intent a client sent, written by the
+// read loop and read by the sim goroutine. Attack is latched until a tick
+// consumes it, so an attack press that arrives between ticks can't be clobbered
+// by a later movement-only datagram.
+type netInput struct {
+	mu     sync.Mutex
+	dx, dy float64
+	attack bool
+	seq    uint64
+}
+
+func (n *netInput) set(m Msg) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.dx, n.dy, n.seq = m.DX, m.DY, m.Seq
+	if m.Attack {
+		n.attack = true
+	}
+}
+
+func (n *netInput) read() (engine.Vector2, bool, uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	a := n.attack
+	n.attack = false
+
+	return engine.Vector2{X: n.dx, Y: n.dy}, a, n.seq
+}
+
 // udpClient is one peer, keyed by its UDP address.
 type udpClient struct {
 	addr     *net.UDPAddr
-	player   *ServerPlayer
+	player   *game.Player
+	input    *netInput
 	lastSeen atomic.Int64 // unix nanos; read-loop writes, gameLoop reads
 }
 
 // Server runs the floor headless over one UDP socket: a read loop demultiplexes
-// datagrams by source address, the gameLoop ticks Simulate and broadcasts. It
-// owns no per-object logic -- players simulate themselves -- so it only routes
-// input, ticks, and broadcasts whatever Synchronizable nodes report.
+// datagrams by source address, the gameLoop ticks Simulate and broadcasts. The
+// game itself (players, enemies, rooms, projectiles) is the real gameplay
+// package -- the server is authoritative and owns no per-object logic, it only
+// routes input, ticks, and broadcasts every server-owned Synchronizable node.
 type Server struct {
 	eng   *engine.Engine
 	conn  *net.UDPConn
-	addCh chan *ServerPlayer
+	addCh chan *game.Player
+	seed  int64 // floor layout seed, shared with every client in the welcome
 
 	mu      sync.Mutex
 	clients map[string]*udpClient
+
+	lastIDs map[uint64]bool // ids broadcast last tick, for despawn diffing
 }
 
 func runServer(addr string) error {
@@ -50,18 +86,20 @@ func runServer(addr string) error {
 
 	game.Headless = true // build the world without ebiten sprites
 
+	seed := time.Now().UnixNano()
+
 	eng := engine.NewEngine(game.ViewW, game.ViewH)
 	eng.Physics = &engine.PhysicsWorld{} // zero gravity: integrate velocity + wall push-out
 
-	scene := engine.NewScene()
-	scene.AddChild(game.NewStartRoom())
-	eng.Scenes.Goto(scene)
+	eng.Scenes.Goto(game.BuildServerFloor(seed))
 
 	s := &Server{
 		eng:     eng,
 		conn:    conn,
-		addCh:   make(chan *ServerPlayer, 16),
+		addCh:   make(chan *game.Player, 16),
+		seed:    seed,
 		clients: make(map[string]*udpClient),
+		lastIDs: make(map[uint64]bool),
 	}
 
 	go s.readLoop()
@@ -73,6 +111,16 @@ func runServer(addr string) error {
 
 func spawnPos() engine.Vector2 {
 	return engine.Vector2{X: game.RoomW / 2, Y: game.RoomH / 2}
+}
+
+// newServerPlayer builds an authoritative player fed by network input.
+func newServerPlayer(pos engine.Vector2) (*game.Player, *netInput) {
+	in := &netInput{}
+	p := game.NewPlayer() // AuthorityServer; Headless skips the sprite
+	p.Transform().Position = pos
+	p.SetInput(in.read)
+
+	return p, in
 }
 
 func (s *Server) gameLoop() {
@@ -127,12 +175,26 @@ func (s *Server) timeoutClients(now time.Time) {
 	}
 }
 
-// broadcast sends a snapshot for every server-owned Synchronizable node, batched
-// into one frame.
+// broadcast sends a snapshot for every server-owned Synchronizable node and a
+// despawn for any id that was present last tick but is gone now (projectiles,
+// expired swings, players who left), all batched into one frame.
 func (s *Server) broadcast() {
 	var snaps []Msg
 
 	collectSnapshots(s.eng.Scenes.Root, &snaps)
+
+	cur := make(map[uint64]bool, len(snaps))
+	for _, m := range snaps {
+		cur[m.ID] = true
+	}
+
+	for id := range s.lastIDs {
+		if !cur[id] {
+			snaps = append(snaps, Msg{T: msgDespawn, ID: id})
+		}
+	}
+
+	s.lastIDs = cur
 
 	if len(snaps) > 0 {
 		s.sendToAll(snaps)
@@ -143,11 +205,17 @@ func collectSnapshots(n engine.Node, out *[]Msg) {
 	if sync, ok := n.(engine.Synchronizable); ok && sync.Authority() == engine.AuthorityServer {
 		snap := sync.NetworkSnapshot()
 		*out = append(*out, Msg{
-			T:   msgSnap,
-			ID:  uint64(sync.ID()),
-			X:   snap.Pos.X,
-			Y:   snap.Pos.Y,
-			Ack: uint64(snap.Extra["ack"]),
+			T:     msgSnap,
+			Kind:  snap.Kind,
+			ID:    uint64(sync.ID()),
+			X:     snap.Pos.X,
+			Y:     snap.Pos.Y,
+			State: uint8(snap.Extra["state"]),
+			HP:    int(snap.Extra["hp"]),
+			Ack:   uint64(snap.Extra["ack"]),
+			FX:    snap.Extra["fx"],
+			FY:    snap.Extra["fy"],
+			Atk:   uint64(snap.Extra["atk"]),
 		})
 	}
 
@@ -198,7 +266,7 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 			c = s.join(key, addr, c)
 		case msgInput:
 			if c != nil {
-				c.player.setInput(m)
+				c.input.set(m)
 			}
 		}
 	}
@@ -212,8 +280,8 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 // idempotent: a lost welcome is fixed by the client's next join retry.
 func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
 	if c == nil {
-		player := newServerPlayer(spawnPos())
-		c = &udpClient{addr: addr, player: player}
+		player, in := newServerPlayer(spawnPos())
+		c = &udpClient{addr: addr, player: player, input: in}
 		c.lastSeen.Store(time.Now().UnixNano())
 
 		s.mu.Lock()
@@ -227,7 +295,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
 
 	pos := spawnPos()
 	welcome := encodeFrame([]Msg{{
-		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y,
+		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y, Seed: s.seed,
 	}})
 	_, _ = s.conn.WriteToUDP(welcome, addr)
 

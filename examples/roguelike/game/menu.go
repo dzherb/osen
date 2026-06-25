@@ -192,6 +192,11 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 	}
 }
 
+// IsOpen reports whether the menu is showing. In co-op (pausable=false) the
+// scene keeps simulating, so the client uses this to block gameplay input while
+// the player is navigating the menu.
+func (m *PauseMenu) IsOpen() bool { return m.mode != menuClosed }
+
 // setMode switches screens, resets the cursor, and freezes/unfreezes the scene
 // (only when pausable).
 func (m *PauseMenu) setMode(mode menuMode) {

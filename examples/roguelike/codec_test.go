@@ -10,12 +10,18 @@ import (
 func TestCodecRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	// One of each message type, batched into a single frame.
+	// One of each message type, batched into a single frame. The codec is
+	// kind-agnostic (kind is an opaque string), so arbitrary tags round-trip.
 	in := []Msg{
 		{T: msgJoin},
-		{T: msgWelcome, YourID: 7, X: 100, Y: 200},
-		{T: msgSnap, ID: 7, Kind: kindPlayer, X: 1.5, Y: -2.5, Ack: 42},
-		{T: msgInput, Seq: 9, DX: -1, DY: 1},
+		{T: msgWelcome, YourID: 7, X: 100, Y: 200, Seed: -123456789},
+		{
+			T: msgSnap, ID: 7, Kind: "player", X: 1.5, Y: -2.5,
+			State: 1, HP: 12, Ack: 42, FX: 1, FY: -1, Atk: 3,
+		},
+		{T: msgSnap, ID: 8, Kind: "shooter", X: 3, Y: 4, State: 2},
+		{T: msgSnap, ID: 9, Kind: "shot", X: 5, Y: 6},
+		{T: msgInput, Seq: 9, DX: -1, DY: 1, Attack: true},
 		{T: msgDespawn, ID: 7},
 	}
 
@@ -32,6 +38,11 @@ func TestCodecRejectsTruncated(t *testing.T) {
 	full := encodeFrame([]Msg{{T: msgWelcome, YourID: 1, X: 3, Y: 4}})
 
 	_, err := decodeFrame(full[:len(full)-3]) // chop off mid-field
+	assert.ErrorIs(t, err, errShortPacket)
+
+	// A snap truncated inside its (length-prefixed) kind string must also fail.
+	snap := encodeFrame([]Msg{{T: msgSnap, ID: 1, Kind: "player", X: 1, Y: 2}})
+	_, err = decodeFrame(snap[:3]) // tag + len byte + 1 of "player"
 	assert.ErrorIs(t, err, errShortPacket)
 }
 

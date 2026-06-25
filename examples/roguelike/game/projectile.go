@@ -29,11 +29,26 @@ type Projectile struct {
 
 	vel  engine.Vector2
 	life float64
+	auth engine.Authority // server flies+resolves it; the client copy is drawn-only
 }
 
 func newProjectile(pos, vel engine.Vector2) *Projectile {
-	p := engine.InitNode(&Projectile{vel: vel, life: shotLife})
+	p := engine.InitNode(&Projectile{vel: vel, life: shotLife, auth: engine.AuthorityServer})
 	p.Transform().Position = pos
+	p.SetZIndex(zShot)
+	p.SetName("Projectile")
+
+	if !Headless {
+		p.AddChild(engine.NewSprite(projectileImage()))
+	}
+
+	return p
+}
+
+// NewNetProjectile builds the client-side copy of an enemy shot: drawn at its
+// interpolated position, no flight or collision logic (the server owns those).
+func NewNetProjectile() *Projectile {
+	p := engine.InitNode(&Projectile{auth: engine.AuthorityRemote})
 	p.SetZIndex(zShot)
 	p.SetName("Projectile")
 	p.AddChild(engine.NewSprite(projectileImage()))
@@ -44,10 +59,36 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 func (p *Projectile) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: shotSize / 2, HalfHeight: shotSize / 2}
 }
-func (p *Projectile) Layer() uint32 { return layerEnemyShot }
-func (p *Projectile) Mask() uint32  { return layerPlayer | layerWall }
+
+func (p *Projectile) Layer() uint32 {
+	if p.auth == engine.AuthorityRemote {
+		return 0
+	}
+
+	return layerEnemyShot
+}
+
+func (p *Projectile) Mask() uint32 {
+	if p.auth == engine.AuthorityRemote {
+		return 0
+	}
+
+	return layerPlayer | layerWall
+}
+
+// --- Synchronizable ---------------------------------------------------------
+
+func (p *Projectile) Authority() engine.Authority { return p.auth }
+func (p *Projectile) NetworkSnapshot() engine.Snapshot {
+	return engine.Snapshot{Kind: KindShot, Pos: p.Transform().Position}
+}
+func (p *Projectile) ApplyNetworkSnapshot(s engine.Snapshot) { p.Transform().Position = s.Pos }
 
 func (p *Projectile) Update(dt float64) {
+	if p.auth == engine.AuthorityRemote {
+		return // client copy: position from interpolation only
+	}
+
 	for _, c := range p.JustEntered() {
 		if target, ok := c.(*Player); ok {
 			target.TakeHit(shotDamage, normalize(p.vel).Scale(shotKnockback))

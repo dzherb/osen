@@ -47,7 +47,7 @@ const (
 	dasherDashTime     = 0.3
 	dasherDashSpeed    = 360 // straight-line charge speed
 	dasherDashDamage   = 2
-	dasherDashKnock    = 420
+	dasherDashKnock    = 820
 	dasherRecoverTime  = 0.5
 
 	shooterHP           = 4
@@ -86,36 +86,74 @@ type Enemy struct {
 	stateTimer float64        // generic per-state countdown (windup/charge/recover)
 	dashDir    engine.Vector2 // locked charge direction (dasher)
 
+	// Net role. Server/single-player run the FSM (AuthorityServer); a client
+	// enemy is driven by interpolated snapshots (AuthorityRemote) and shows its
+	// state from netState rather than the FSM. kind tags the wire/spawn registry.
+	kind     string
+	auth     engine.Authority
+	netState int // view state from the server: 0 wander, 1 alert, 2 dead
+
 	sprite                     *engine.Sprite // nil on a headless server
-	shown                      State[*Enemy]  // which state's image is displayed
+	shownState                 int            // which view state's image is displayed
 	imgIdle, imgAlert, imgDead *ebiten.Image
 }
 
 // NewChaser walks straight at the nearest player and deals contact damage.
-func NewChaser() *Enemy { return newEnemy(chaserHP, chaserSpeed, chaserColor, stateChaserChase) }
+func NewChaser() *Enemy {
+	return newEnemy(KindChaser, chaserHP, chaserSpeed, chaserColor, stateChaserChase)
+}
 
 // NewDasher chases slowly, then now and then brakes, winds up, and charges in a
 // straight line -- fast and hard-hitting, but the slow-down telegraphs it.
-func NewDasher() *Enemy { return newEnemy(dasherHP, dasherSpeed, dasherColor, stateDasherChase) }
+func NewDasher() *Enemy {
+	return newEnemy(KindDasher, dasherHP, dasherSpeed, dasherColor, stateDasherChase)
+}
 
 // NewShooter keeps its distance and fires projectiles at the player.
 func NewShooter() *Enemy {
-	return newEnemy(shooterHP, shooterSpeed, shooterColor, stateShooterTrack)
+	return newEnemy(KindShooter, shooterHP, shooterSpeed, shooterColor, stateShooterTrack)
 }
 
-func newEnemy(maxHP int, speed float64, c color.RGBA, aggro State[*Enemy]) *Enemy {
+// NewNetEnemy builds a client-side enemy of the given kind (auth Remote): it
+// shows the right colour but never runs AI -- position and state come from the
+// server. Returns false for an unknown kind.
+func NewNetEnemy(kind string) (*Enemy, bool) {
+	var e *Enemy
+
+	switch kind {
+	case KindChaser:
+		e = NewChaser()
+	case KindDasher:
+		e = NewDasher()
+	case KindShooter:
+		e = NewShooter()
+	default:
+		return nil, false
+	}
+
+	e.auth = engine.AuthorityRemote
+
+	return e, true
+}
+
+func newEnemy(kind string, maxHP int, speed float64, c color.RGBA, aggro State[*Enemy]) *Enemy {
 	e := engine.InitNode(&Enemy{
-		Health: NewHealth(maxHP),
-		speed:  speed,
-		aggro:  aggro,
+		Health:     NewHealth(maxHP),
+		kind:       kind,
+		auth:       engine.AuthorityServer,
+		speed:      speed,
+		aggro:      aggro,
+		shownState: -1, // force the first updateView to set the image
 	})
 
-	e.imgIdle = solidImage(enemySize, dim(c, idleTint))
-	e.imgAlert = solidImage(enemySize, c)
-	e.imgDead = solidImage(enemySize, dim(c, deadTint))
+	if !Headless {
+		e.imgIdle = solidImage(enemySize, dim(c, idleTint))
+		e.imgAlert = solidImage(enemySize, c)
+		e.imgDead = solidImage(enemySize, dim(c, deadTint))
 
-	e.sprite = engine.NewSprite(e.imgIdle)
-	e.AddChild(e.sprite)
+		e.sprite = engine.NewSprite(e.imgIdle)
+		e.AddChild(e.sprite)
+	}
 
 	e.fsm.Start(e, stateEnemyWander)
 	e.SetName("Enemy")
@@ -161,26 +199,74 @@ func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
 }
 
 func (e *Enemy) Update(dt float64) {
+	if e.auth == engine.AuthorityRemote {
+		e.updateView() // client: just reflect the server's state, no AI
+
+		return
+	}
+
 	e.tickInvuln(dt)
 	e.kbVel = e.kbVel.Scale(knockbackDecay)
 	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
 	e.updateView()
 }
 
-// updateView (render layer) picks the enemy's image from its FSM state: dead =
-// dark, wandering = muted, anything else (aggressive) = bright. Reads
-// fsm.Current(), never lives in a State, no-op on a headless server.
+// --- Synchronizable ---------------------------------------------------------
+
+func (e *Enemy) Authority() engine.Authority { return e.auth }
+
+func (e *Enemy) NetworkSnapshot() engine.Snapshot {
+	return engine.Snapshot{
+		Kind:  e.kind,
+		Pos:   e.Transform().Position,
+		Extra: map[string]float64{"state": float64(e.viewState())},
+	}
+}
+
+func (e *Enemy) ApplyNetworkSnapshot(s engine.Snapshot) {
+	e.Transform().Position = s.Pos
+	e.netState = int(math.Round(s.Extra["state"]))
+}
+
+// viewState collapses the enemy's state to the three the view cares about
+// (0 wander, 1 alert, 2 dead). On the server it reads the FSM; on a client it
+// reads the synced netState. This is what crosses the wire as the snapshot
+// "state", so colour transfers without sending the whole FSM.
+func (e *Enemy) viewState() int {
+	if e.auth == engine.AuthorityRemote {
+		return e.netState
+	}
+
+	switch e.fsm.Current() {
+	case stateEnemyDead:
+		return 2
+	case stateEnemyWander:
+		return 0
+	default:
+		return 1
+	}
+}
+
+// updateView (render layer) picks the enemy's image from its view state: dead =
+// dark, wandering = muted, anything else (aggressive) = bright. No-op on a
+// headless server (nil sprite).
 func (e *Enemy) updateView() {
-	if e.sprite == nil || e.fsm.Current() == e.shown {
+	if e.sprite == nil {
 		return
 	}
 
-	e.shown = e.fsm.Current()
+	vs := e.viewState()
+	if vs == e.shownState {
+		return
+	}
 
-	switch e.shown {
-	case stateEnemyDead:
+	e.shownState = vs
+
+	switch vs {
+	case 2:
 		e.sprite.Image = e.imgDead
-	case stateEnemyWander:
+		e.SetZIndex(zCorpse) // client corpses sink behind living bodies too
+	case 0:
 		e.sprite.Image = e.imgIdle
 	default:
 		e.sprite.Image = e.imgAlert

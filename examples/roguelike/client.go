@@ -17,9 +17,10 @@ import (
 const joinRetry = 100 * time.Millisecond
 
 // ClientGame embeds *engine.Engine (Draw/Layout inherited); Update is overridden
-// only to drain incoming messages before the normal tick. Spawning is driven by
-// snapshots: an unknown id builds its node from Kind via the SpawnRegistry. The
-// local player (known from welcome) is a LocalPlayer that reads input.
+// to drain incoming messages and step the predicted local player before the
+// normal tick. Spawning is driven by snapshots: an unknown id builds its node
+// from Kind via the SpawnRegistry. The local player (known from the welcome) is
+// predicted and reconciled; everything else is interpolated.
 type ClientGame struct {
 	*engine.Engine
 
@@ -27,7 +28,9 @@ type ClientGame struct {
 	localID uint64
 	joined  atomic.Bool
 	spawned map[uint64]engine.Node
-	local   *LocalPlayer
+	local   *game.Player
+	predict inputPredictor
+	menu    *game.PauseMenu // gameplay input is blocked while it's open
 	conn    net.Conn
 	inCh    chan Msg
 	outCh   chan Msg
@@ -47,20 +50,25 @@ func runClient(addr string) error {
 	eng := engine.NewEngine(game.ViewW, game.ViewH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
 	eng.Camera = engine.NewCamera(game.ViewW, game.ViewH)
-
-	scene := engine.NewScene()
-	scene.AddChild(game.NewStartRoom())
-	eng.Scenes.Goto(scene)
-
-	reg := engine.NewSpawnRegistry()
-	reg.Register(kindPlayer, newRemotePlayer)
+	eng.Scenes.Goto(engine.NewScene()) // empty until the welcome builds the floor
 
 	bindGameplay()
+	bindMenu()
+
+	// Same pause menu + F3 debug as single-player, but pausable=false: a client
+	// can't freeze the authoritative server, so the menu opens for
+	// settings/exit without stopping the game. ponytail: Restart is a no-op in
+	// co-op (the server owns the world); wire a reconnect if it's ever wanted.
+	menu := game.NewPauseMenu(eng, false, func() {})
+	eng.Scenes.Persistent.SetZIndex(1000)
+	eng.Scenes.Persistent.AddChild(menu)
 
 	g := &ClientGame{
 		Engine:  eng,
-		reg:     reg,
+		reg:     game.ClientRegistry(),
 		spawned: make(map[uint64]engine.Node),
+		predict: newInputPredictor(stepPlayer),
+		menu:    menu,
 		conn:    conn,
 		inCh:    make(chan Msg, 256),
 		outCh:   make(chan Msg, 64),
@@ -88,40 +96,65 @@ drain:
 		}
 	}
 
-	if err := g.Engine.Update(); err != nil {
-		return err
-	}
+	// Predict + send local input before the sim, so the camera rig and collision
+	// see this frame's position.
+	g.stepLocal(1.0 / float64(ebiten.TPS()))
 
-	g.followCamera()
-
-	return nil
+	return g.Engine.Update()
 }
 
-// followCamera centers the view on the local player, clamped to the room.
-func (g *ClientGame) followCamera() {
+// stepLocal reads input, advances the prediction, moves the local player, and
+// ships the command to the server.
+func (g *ClientGame) stepLocal(dt float64) {
 	if g.local == nil {
 		return
 	}
 
-	halfX, halfY := float64(game.ViewW)/2, float64(game.ViewH)/2
-	pos := g.local.Transform().Position
+	// While the menu is open, block gameplay input (SP gets this for free via
+	// Engine.Paused; co-op doesn't pause). Still push a zero command and send it,
+	// so prediction stays continuous and the input keepalive keeps the connection
+	// alive.
+	var dx, dy float64
 
-	g.Camera.Position = engine.Vector2{
-		X: clamp(pos.X, halfX, game.RoomW-halfX),
-		Y: clamp(pos.Y, halfY, game.RoomH-halfY),
+	attack := false
+
+	if !g.menu.IsOpen() {
+		dx, dy = moveAxes()
+		attack = engine.IsActionJustPressed("attack")
+	}
+
+	cmd := g.predict.Push(command{dx: dx, dy: dy, dt: dt})
+	g.local.Transform().Position = g.predict.Position()
+
+	// Swing locally for an immediate, body-following visual (server still does
+	// the real hit). Same rule as single-player, run on the client.
+	g.local.ClientControl(normalize(engine.Vector2{X: dx, Y: dy}), attack, dt)
+
+	select {
+	case g.outCh <- Msg{T: msgInput, Seq: cmd.seq, DX: cmd.dx, DY: cmd.dy, Attack: attack}:
+	default: // write goroutine busy; drop this frame's input rather than stall
 	}
 }
 
-func clamp(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
+// moveAxes reads the raw -1/0/+1 movement intent (stepPlayer normalizes it).
+func moveAxes() (dx, dy float64) {
+	if engine.IsActionPressed("move_left") {
+		dx--
 	}
 
-	if v > hi {
-		return hi
+	if engine.IsActionPressed("move_right") {
+		dx++
 	}
 
-	return v
+	if engine.IsActionPressed("move_up") {
+		dy--
+	}
+
+	if engine.IsActionPressed("move_down") {
+		dy++
+	}
+
+	return dx, dy
 }
 
 func (g *ClientGame) handleMsg(msg Msg) {
@@ -134,7 +167,7 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		log.Printf("joined as player %d", msg.YourID)
 		g.localID = msg.YourID
 		g.joined.Store(true)
-		g.spawnLocal(msg.YourID, engine.Vector2{X: msg.X, Y: msg.Y})
+		g.buildWorld(msg.Seed, engine.Vector2{X: msg.X, Y: msg.Y})
 	case msgSnap:
 		if g.joined.Load() { // ignore until we know our own id
 			g.applySnapshot(msg)
@@ -144,48 +177,69 @@ func (g *ClientGame) handleMsg(msg Msg) {
 	}
 }
 
+// buildWorld lays out the floor from the server's seed and spawns the local
+// player into it, all on the welcome.
+func (g *ClientGame) buildWorld(seed int64, spawn engine.Vector2) {
+	g.local = game.NewNetPlayer(true)
+
+	scene := game.BuildClientFloor(seed, g.Camera, g.local)
+	g.local.Transform().Position = spawn
+	g.predict.Seed(spawn)
+
+	g.Scenes.Goto(scene)
+	g.spawned[g.localID] = g.local
+}
+
 func (g *ClientGame) applySnapshot(msg Msg) {
+	if msg.ID == g.localID {
+		g.reconcileLocal(msg)
+
+		return
+	}
+
 	node, ok := g.spawned[msg.ID]
 	if !ok {
-		node, ok = g.spawnRemote(msg.ID, msg.Kind, engine.Vector2{X: msg.X, Y: msg.Y})
+		node, ok = g.spawnRemote(msg)
 		if !ok {
 			return
 		}
 	}
 
-	pos := engine.Vector2{X: msg.X, Y: msg.Y}
-	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{Pos: pos})
+	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{
+		Pos:   engine.Vector2{X: msg.X, Y: msg.Y},
+		Extra: map[string]float64{"state": float64(msg.State), "hp": float64(msg.HP)},
+	})
 
-	if lp, ok := node.(*LocalPlayer); ok {
-		lp.reconcile(pos, msg.Ack)
+	// Spawn a teammate's visual swing on the attack-counter edge (read from the
+	// raw snapshot, not the interpolator, so the discrete pulse isn't smoothed).
+	if p, ok := node.(*game.Player); ok {
+		p.ClientApplySwing(msg.Atk, engine.Vector2{X: msg.FX, Y: msg.FY})
 	}
 }
 
-func (g *ClientGame) spawnLocal(serverID uint64, pos engine.Vector2) {
-	p := newLocalPlayer(g.outCh)
-	p.Transform().Position = pos
-	p.predict.Seed(pos)
-	g.Scenes.Current().AddChild(p)
-	g.spawned[serverID] = p
-	g.local = p
-	g.Network.Register(p)
+// reconcileLocal corrects the predicted local player against the authoritative
+// snapshot and syncs its HP/i-frame state for the HUD and blink.
+func (g *ClientGame) reconcileLocal(msg Msg) {
+	if g.local == nil {
+		return
+	}
+
+	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, msg.Ack)
+	g.local.Transform().Position = g.predict.Position()
+	g.local.ApplyNetHealth(msg.HP, msg.State != 0)
 }
 
-func (g *ClientGame) spawnRemote(
-	serverID uint64,
-	kind string,
-	pos engine.Vector2,
-) (engine.Node, bool) {
-	sync, ok := g.reg.Spawn(kind)
+func (g *ClientGame) spawnRemote(msg Msg) (engine.Node, bool) {
+	sync, ok := g.reg.Spawn(msg.Kind)
 	if !ok {
-		log.Println("unknown entity kind:", kind)
+		log.Println("unknown entity kind:", msg.Kind)
 
 		return nil, false
 	}
 
-	sync.Transform().Position = pos
+	sync.Transform().Position = engine.Vector2{X: msg.X, Y: msg.Y}
 	g.Scenes.Current().AddChild(sync)
-	g.spawned[serverID] = sync
+	g.spawned[msg.ID] = sync
 	g.Network.Register(sync)
 
 	return sync, true

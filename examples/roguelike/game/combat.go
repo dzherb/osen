@@ -95,10 +95,12 @@ type Hitbox struct {
 	engine.BaseNode
 	engine.CollisionState
 
-	Sh   engine.Shape
-	dmg  int
-	kb   engine.Vector2 // knockback impulse handed to whatever it hits
-	life float64
+	Sh    engine.Shape
+	dmg   int
+	kb    engine.Vector2 // knockback impulse handed to whatever it hits
+	life  float64
+	owner engine.Node      // the wielder, excluded so a swing can't hit itself
+	auth  engine.Authority // server resolves hits; the client copy is just drawn
 }
 
 func NewHitbox(dmg int, knockback engine.Vector2) *Hitbox {
@@ -107,6 +109,7 @@ func NewHitbox(dmg int, knockback engine.Vector2) *Hitbox {
 		dmg:  dmg,
 		kb:   knockback,
 		life: hitboxLife,
+		auth: engine.AuthorityServer,
 	})
 	h.SetName("Hitbox")
 
@@ -114,13 +117,42 @@ func NewHitbox(dmg int, knockback engine.Vector2) *Hitbox {
 }
 
 func (h *Hitbox) Shape() engine.Shape { return h.Sh }
-func (h *Hitbox) Layer() uint32       { return layerPlayerHit }
-func (h *Hitbox) Mask() uint32        { return layerEnemy }
 
+// Layer/Mask are live only on the authoritative copy; a client-side swing
+// (spawned for the visual) stays out of the collision world entirely.
+func (h *Hitbox) Layer() uint32 {
+	if h.auth == engine.AuthorityRemote {
+		return 0
+	}
+
+	return layerPlayerHit
+}
+
+func (h *Hitbox) Mask() uint32 {
+	if h.auth == engine.AuthorityRemote {
+		return 0
+	}
+
+	return layerEnemy | layerPlayer // damages enemies; shoves teammates
+}
+
+// Update resolves hits only on the authoritative copy; every copy (server, SP,
+// client visual) ticks its own lifetime and frees itself, so the swing isn't a
+// networked entity -- each machine spawns it as a child of the swinging player,
+// exactly like single-player, so it rides the player's transform.
 func (h *Hitbox) Update(dt float64) {
-	for _, c := range h.JustEntered() {
-		if d, ok := c.(Damageable); ok {
-			d.TakeHit(h.dmg, h.kb)
+	if h.auth == engine.AuthorityServer {
+		for _, c := range h.JustEntered() {
+			if c == h.owner {
+				continue
+			}
+
+			switch t := c.(type) {
+			case *Player: // co-op: knock a teammate back, no damage
+				t.Shove(h.kb)
+			case Damageable:
+				t.TakeHit(h.dmg, h.kb)
+			}
 		}
 	}
 

@@ -1,6 +1,7 @@
 package game
 
 import (
+	"math"
 	"math/rand"
 	"time"
 
@@ -69,17 +70,21 @@ func generateLayout(n int, rng *rand.Rand) map[cell]bool {
 	return cells
 }
 
-// NewFloor builds the whole floor as one scene: every room is in the tree at its
-// own world offset (so the engine simulates them all -- the multiplayer model),
-// doors link adjacent rooms, and the player starts in the (0,0) room.
-func NewFloor(cam *engine.Camera) engine.Node {
-	cam.Zoom = 1 // reset any zoom carried over from before a restart
-
-	scene := engine.NewScene()
-
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+// buildRoomScene builds the room environment (every room in the tree at its own
+// world offset, doors linking neighbours) deterministically from seed -- so the
+// server and every client lay the floor out identically when they share a seed.
+// doorsActive gates door transitions: on (server/single-player) doors move the
+// player; off (client) the doors are inert decoration -- the server owns
+// transitions and the snapshot repositions the player. Returns the layout cells
+// and the rng (positioned just past layout) so the caller can spawn enemies.
+func buildRoomScene(
+	seed int64,
+	doorsActive bool,
+) (*engine.Scene, map[cell]*Room, map[cell]bool, *rand.Rand) {
+	rng := rand.New(rand.NewSource(seed))
 	cells := generateLayout(roomCount, rng)
 
+	scene := engine.NewScene()
 	rooms := make(map[cell]*Room, len(cells))
 
 	for c := range cells {
@@ -88,17 +93,23 @@ func NewFloor(cam *engine.Camera) engine.Node {
 		scene.AddChild(r)
 	}
 
-	// A door wherever a room has a neighbour in the layout.
 	for c, r := range rooms {
 		for _, d := range directions {
 			if target, ok := rooms[cell{c.gx + d.dx, c.gy + d.dy}]; ok {
-				r.AddChild(NewDoor(d.door, target, d.entry))
+				door := NewDoor(d.door, target, d.entry)
+				door.active = doorsActive
+				r.AddChild(door)
 			}
 		}
 	}
 
-	// Enemies live at scene level (world space), each tagged with its room, so
-	// they z-order with the player. The start room stays empty.
+	return scene, rooms, cells, rng
+}
+
+// spawnEnemies populates every room except the start with a random mix of kinds,
+// at scene level (world space) so they z-order with the players. Server- and
+// single-player-only; clients receive enemies over the network instead.
+func spawnEnemies(scene *engine.Scene, rooms map[cell]*Room, rng *rand.Rand) {
 	for c, r := range rooms {
 		if c == (cell{}) {
 			continue
@@ -111,14 +122,25 @@ func NewFloor(cam *engine.Camera) engine.Node {
 			scene.AddChild(e)
 		}
 	}
+}
 
-	start := rooms[cell{}]
+// startSpawn is the world-space center of the start room -- where every player
+// (single-player or joining a server) appears.
+func startSpawn(rooms map[cell]*Room) engine.Vector2 {
+	return rooms[cell{}].Transform().Position.Add(engine.Vector2{X: RoomW / 2, Y: RoomH / 2})
+}
+
+// NewFloor builds the whole single-player floor: rooms, doors, enemies, the
+// player, and the camera/HUD/minimap bound to it.
+func NewFloor(cam *engine.Camera) engine.Node {
+	cam.Zoom = 1 // reset any zoom carried over from before a restart
+
+	scene, rooms, cells, rng := buildRoomScene(time.Now().UnixNano(), true)
+	spawnEnemies(scene, rooms, rng)
 
 	player := NewPlayer()
-	player.room = start
-	player.Transform().Position = start.Transform().Position.Add(
-		engine.Vector2{X: RoomW / 2, Y: RoomH / 2},
-	)
+	player.room = rooms[cell{}]
+	player.Transform().Position = startSpawn(rooms)
 	scene.AddChild(player)
 
 	scene.AddChild(NewCameraRig(cam, player))
@@ -126,4 +148,72 @@ func NewFloor(cam *engine.Camera) engine.Node {
 	scene.AddChild(NewMinimap(cells, player))
 
 	return scene
+}
+
+// BuildServerFloor builds the authoritative headless floor from seed: rooms,
+// active doors, and enemies. Players are added on join. No camera/HUD/minimap --
+// the server has no graphics. Call with Headless = true.
+func BuildServerFloor(seed int64) *engine.Scene {
+	scene, rooms, _, rng := buildRoomScene(seed, true)
+	spawnEnemies(scene, rooms, rng)
+
+	return scene
+}
+
+// BuildClientFloor builds the client's visual floor from the server's seed
+// (rooms only, inert doors) and wires the camera rig, HUD, and minimap to the
+// local player. A roomTracker keeps the local player's current room in sync from
+// its world position, so the camera and minimap work without running door logic.
+func BuildClientFloor(seed int64, cam *engine.Camera, local *Player) *engine.Scene {
+	cam.Zoom = 1
+
+	scene, rooms, cells, _ := buildRoomScene(seed, false)
+
+	local.room = rooms[cell{}]
+	local.Transform().Position = startSpawn(rooms)
+	scene.AddChild(local)
+
+	scene.AddChild(NewCameraRig(cam, local))
+	scene.AddChild(NewHUD(local))
+	scene.AddChild(NewMinimap(cells, local))
+	scene.AddChild(newRoomTracker(rooms, local))
+
+	return scene
+}
+
+// roomTracker assigns the local player's current room from its world position
+// each frame. The server moves players between rooms (snapshots reposition
+// them); the client never runs door logic, so it derives "which room am I in?"
+// geometrically instead -- enough for the camera clamp and minimap highlight.
+type roomTracker struct {
+	engine.BaseNode
+
+	rooms  map[cell]*Room
+	player *Player
+}
+
+func newRoomTracker(rooms map[cell]*Room, player *Player) *roomTracker {
+	t := engine.InitNode(&roomTracker{rooms: rooms, player: player})
+	t.SetName("RoomTracker")
+
+	return t
+}
+
+func (t *roomTracker) Update(float64) {
+	if r, ok := t.rooms[cellAtWorld(t.player.Transform().Position)]; ok {
+		t.player.room = r
+	}
+}
+
+// cellAtWorld is the inverse of roomWorldOrigin: which room cell contains a
+// world position. Rooms tile on a RoomW+roomGap / RoomH+roomGap grid but only
+// fill the RoomW x RoomH part of each cell, so the player is always inside a
+// room (never in the gap). Floor (not Round) maps the whole room to its cell --
+// Round would flip to the next cell at the room's midpoint, jumping the camera a
+// room early.
+func cellAtWorld(pos engine.Vector2) cell {
+	return cell{
+		gx: int(math.Floor(pos.X / (RoomW + roomGap))),
+		gy: int(math.Floor(pos.Y / (RoomH + roomGap))),
+	}
 }

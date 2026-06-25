@@ -17,6 +17,14 @@ const (
 	PlayerSpeed = playerSpeed
 )
 
-// NewStartRoom builds the (0,0) room -- the shared arena for co-op stage 1
-// (room transitions and other rooms come in a later stage).
-func NewStartRoom() *Room { return NewRoom(cell{}) }
+// Entity kind tags shared with the wire codec (package main). The server stamps
+// these on each snapshot; the client maps them back to a constructor via the
+// SpawnRegistry. Defined here because the entity (enemy.kind, etc.) is the
+// source of truth -- the codec just mirrors them.
+const (
+	KindPlayer  = "player"
+	KindChaser  = "chaser"
+	KindDasher  = "dasher"
+	KindShooter = "shooter"
+	KindShot    = "shot"
+)

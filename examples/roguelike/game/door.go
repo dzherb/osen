@@ -22,13 +22,17 @@ type Door struct {
 
 	target     *Room
 	entryLocal engine.Vector2
+	active     bool // off on the client: doors are inert decoration there
 }
 
 func NewDoor(localPos engine.Vector2, target *Room, entryLocal engine.Vector2) *Door {
-	d := engine.InitNode(&Door{target: target, entryLocal: entryLocal})
+	d := engine.InitNode(&Door{target: target, entryLocal: entryLocal, active: true})
 	d.Transform().Position = localPos
 	d.SetName("Door")
-	d.AddChild(engine.NewSprite(doorImage()))
+
+	if !Headless {
+		d.AddChild(engine.NewSprite(doorImage()))
+	}
 
 	return d
 }
@@ -40,6 +44,10 @@ func (d *Door) Layer() uint32 { return layerDoor }
 func (d *Door) Mask() uint32  { return layerPlayer }
 
 func (d *Door) Update(float64) {
+	if !d.active {
+		return
+	}
+
 	for _, c := range d.JustEntered() {
 		if p, ok := c.(*Player); ok && p.canUseDoor() {
 			p.enterRoom(d.target, d.entryLocal)
