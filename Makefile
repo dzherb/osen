@@ -1,4 +1,5 @@
-.PHONY: lint fmt build run test run-platformer run-server run-client
+.PHONY: lint fmt build run test run-platformer run-server run-client \
+	run-roguelike run-roguelike-server run-roguelike-client
 
 lint:
 	golangci-lint run ./...
@@ -23,3 +24,12 @@ run-server:
 
 run-client:
 	go run ./examples/network/ -mode=client
+
+run-roguelike:
+	go run ./examples/roguelike/
+
+run-roguelike-server:
+	go run ./examples/roguelike/ -mode=server
+
+run-roguelike-client:
+	go run ./examples/roguelike/ -mode=client

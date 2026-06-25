@@ -44,7 +44,9 @@ func NewRoom(c cell) *Room {
 	r.SetZIndex(zRoom) // whole environment draws behind entities and corpses
 	r.SetName("Room")
 
-	r.AddChild(floor())
+	if !Headless {
+		r.AddChild(floor()) // visual only; walls below carry the collision
+	}
 
 	for _, w := range borderWalls() {
 		r.AddChild(w)
@@ -215,9 +217,11 @@ func wall(x, y, w, h float64) *engine.Body {
 	b.SetMask(0) // static; the moving body's mask drives push-out
 	b.SetName("Wall")
 
-	img := ebiten.NewImage(int(w), int(h))
-	img.Fill(color.RGBA{R: 70, G: 70, B: 90, A: 255})
-	b.AddChild(engine.NewSprite(img))
+	if !Headless {
+		img := ebiten.NewImage(int(w), int(h))
+		img.Fill(color.RGBA{R: 70, G: 70, B: 90, A: 255})
+		b.AddChild(engine.NewSprite(img))
+	}
 
 	return b
 }
