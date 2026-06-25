@@ -1,0 +1,316 @@
+package enemy
+
+import (
+	"image/color"
+
+	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+)
+
+// Kind is a data-driven enemy variant: stats + colour + the aggro state its
+// behaviour lives in. Adding a variant of an existing behaviour (a tougher
+// chaser, a teal shooter) is a new Kind value with the same Aggro -- no new code
+// path. Adding a brand-new behaviour is a new Aggro state + a Kind that uses it.
+type Kind struct {
+	Tag   string
+	Stats Stats
+	Color color.RGBA
+	Aggro core.State[*Enemy]
+}
+
+// The built-in kinds. Tags are the wire identifiers (core.Kind*).
+var (
+	Chaser = Kind{ //nolint:gochecknoglobals
+		Tag:   core.KindChaser,
+		Stats: Stats{MaxHP: 6, Speed: 85},
+		Color: color.RGBA{R: 220, G: 70, B: 70, A: 255},
+		Aggro: stateChaserChase,
+	}
+	Dasher = Kind{ //nolint:gochecknoglobals
+		Tag:   core.KindDasher,
+		Stats: Stats{MaxHP: 5, Speed: 55}, // chases slower than a chaser
+		Color: color.RGBA{R: 235, G: 140, B: 45, A: 255},
+		Aggro: stateDasherChase,
+	}
+	Shooter = Kind{ //nolint:gochecknoglobals
+		Tag:   core.KindShooter,
+		Stats: Stats{MaxHP: 4, Speed: 55},
+		Color: color.RGBA{R: 170, G: 95, B: 215, A: 255},
+		Aggro: stateShooterTrack,
+	}
+
+	// Kinds is the spawn pool a room draws from and the lookup for NewNet.
+	Kinds = []Kind{Chaser, Dasher, Shooter} //nolint:gochecknoglobals
+)
+
+// NewChaser walks straight at the nearest player and deals contact damage.
+func NewChaser() *Enemy { return New(Chaser) }
+
+// NewDasher chases slowly, then now and then brakes, winds up, and charges in a
+// straight line -- fast and hard-hitting, but the slow-down telegraphs it.
+func NewDasher() *Enemy { return New(Dasher) }
+
+// NewShooter keeps its distance and fires projectiles at the player.
+func NewShooter() *Enemy { return New(Shooter) }
+
+// NewNet builds a client-side enemy of the given kind tag (remote): it shows the
+// right colour but never runs AI -- position and state come from the server.
+// Returns false for an unknown tag.
+func NewNet(tag string) (*Enemy, bool) {
+	for _, k := range Kinds {
+		if k.Tag == tag {
+			e := New(k)
+			e.NetRole = core.NetRole{} // remote: zero value
+
+			return e, true
+		}
+	}
+
+	return nil, false
+}
+
+// Per-kind tuning. Shared by every instance of a kind (a variant tweaks Stats,
+// not these timings -- promote one to Stats if that ever changes).
+const (
+	dasherDashCooldown = 2.6 // seconds of chasing between charges (rare)
+	dasherWindup       = 0.45
+	dasherBrake        = 0.82 // per-frame velocity decay while winding up (smooth stop)
+	dasherDashTime     = 0.3
+	dasherDashSpeed    = 360 // straight-line charge speed
+	dasherDashDamage   = 2
+	dasherDashKnock    = 820
+	dasherRecoverTime  = 0.5
+
+	shooterRangeMin     = 170 // back off if the player is closer than this
+	shooterRangeMax     = 300 // approach if the player is farther than this
+	shooterFireCooldown = 1.4
+)
+
+// Enemy states. Singletons: per-enemy data lives on the Enemy, not here.
+var (
+	stateEnemyWander core.State[*Enemy] = enemyWander{} //nolint:gochecknoglobals
+	stateEnemyDead   core.State[*Enemy] = enemyDead{}   //nolint:gochecknoglobals
+
+	stateChaserChase core.State[*Enemy] = chaserChase{} //nolint:gochecknoglobals
+
+	stateDasherChase   core.State[*Enemy] = dasherChase{}   //nolint:gochecknoglobals
+	stateDasherAim     core.State[*Enemy] = dasherAim{}     //nolint:gochecknoglobals
+	stateDasherCharge  core.State[*Enemy] = dasherCharge{}  //nolint:gochecknoglobals
+	stateDasherRecover core.State[*Enemy] = dasherRecover{} //nolint:gochecknoglobals
+
+	stateShooterTrack core.State[*Enemy] = shooterTrack{} //nolint:gochecknoglobals
+)
+
+// enemyWander (shared) ambles randomly until a live player appears, then hands
+// off to the kind's aggressive state.
+type enemyWander struct{}
+
+func (enemyWander) Enter(e *Enemy) { e.wanderTimer = 0 }
+
+func (enemyWander) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	if nearestPlayerInRoom(e) != nil {
+		return e.aggro
+	}
+
+	e.wanderTimer -= dt
+	if e.wanderTimer <= 0 {
+		e.wanderTimer = wanderInterval
+		e.wanderDir = randomHeading()
+	}
+
+	e.steer(e.wanderDir, idleSpeed)
+
+	return stateEnemyWander
+}
+
+// enemyDead (shared) is the corpse: stop and stay. Collision is dropped in
+// Layer/Mask, so it's pure decoration the FSM never leaves. ponytail: corpses
+// never despawn/fade -- add a cleanup timer if they ever pile up.
+type enemyDead struct{}
+
+func (enemyDead) Enter(e *Enemy) {
+	e.Velocity = engine.Vector2{}
+	e.SetZIndex(core.ZCorpse)
+}
+
+func (enemyDead) Update(*Enemy, float64) core.State[*Enemy] { return stateEnemyDead }
+
+// chaserChase homes on the nearest player and deals contact damage.
+type chaserChase struct{}
+
+func (chaserChase) Enter(*Enemy) {}
+
+func (chaserChase) Update(e *Enemy, _ float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	e.steer(core.Normalize(to), e.Stats.Speed)
+
+	if to.Length() < contactRange {
+		target.TakeHit(contactDamage, core.Normalize(to).Scale(contactKnockback))
+	}
+
+	return stateChaserChase
+}
+
+// dasherChase chases like a chaser (slower), counting down to the next charge.
+type dasherChase struct{}
+
+func (dasherChase) Enter(e *Enemy) { e.stateTimer = dasherDashCooldown }
+
+func (dasherChase) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	e.steer(core.Normalize(to), e.Stats.Speed)
+
+	if to.Length() < contactRange {
+		target.TakeHit(contactDamage, core.Normalize(to).Scale(contactKnockback))
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherAim
+	}
+
+	return stateDasherChase
+}
+
+// dasherAim brakes smoothly to a near-stop while locking onto the player (the
+// tell), then charges.
+type dasherAim struct{}
+
+func (dasherAim) Enter(e *Enemy) { e.stateTimer = dasherWindup }
+
+func (dasherAim) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	// Smooth brake: decay the chase momentum toward zero instead of snapping.
+	e.Velocity = e.Velocity.Scale(dasherBrake).Add(e.kbVel)
+	e.dashDir = core.Normalize(target.Transform().Position.Sub(e.Transform().Position))
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherCharge
+	}
+
+	return stateDasherAim
+}
+
+// dasherCharge rushes in the locked direction, hitting hard on contact.
+type dasherCharge struct{}
+
+func (dasherCharge) Enter(e *Enemy) { e.stateTimer = dasherDashTime }
+
+func (dasherCharge) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	e.Velocity = e.dashDir.Scale(dasherDashSpeed).Add(e.kbVel)
+
+	if target := nearestPlayerInRoom(e); target != nil {
+		to := target.Transform().Position.Sub(e.Transform().Position)
+		if to.Length() < contactRange {
+			target.TakeHit(dasherDashDamage, core.Normalize(to).Scale(dasherDashKnock))
+		}
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherRecover
+	}
+
+	return stateDasherCharge
+}
+
+// dasherRecover is a brief vulnerable pause, then back to chasing.
+type dasherRecover struct{}
+
+func (dasherRecover) Enter(e *Enemy) {
+	e.stateTimer = dasherRecoverTime
+	e.Velocity = engine.Vector2{}
+}
+
+func (dasherRecover) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	e.Velocity = e.kbVel
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		return stateDasherChase
+	}
+
+	return stateDasherRecover
+}
+
+// shooterTrack holds a mid-range band from the player and fires on a cooldown.
+type shooterTrack struct{}
+
+func (shooterTrack) Enter(e *Enemy) { e.stateTimer = shooterFireCooldown }
+
+func (shooterTrack) Update(e *Enemy, dt float64) core.State[*Enemy] {
+	if e.IsDead() {
+		return stateEnemyDead
+	}
+
+	target := nearestPlayerInRoom(e)
+	if target == nil {
+		return stateEnemyWander
+	}
+
+	to := target.Transform().Position.Sub(e.Transform().Position)
+	dir := core.Normalize(to)
+
+	switch dist := to.Length(); {
+	case dist > shooterRangeMax:
+		e.steer(dir, e.Stats.Speed) // too far: approach
+	case dist < shooterRangeMin:
+		e.steer(dir.Scale(-1), e.Stats.Speed) // too close: back off
+	default:
+		e.steer(engine.Vector2{}, idleSpeed) // in band: hold (separation only)
+	}
+
+	e.stateTimer -= dt
+	if e.stateTimer <= 0 {
+		e.stateTimer = shooterFireCooldown
+		e.fire(dir)
+	}
+
+	return stateShooterTrack
+}
+
+// fire spawns a projectile from the enemy toward dir (a unit vector).
+func (e *Enemy) fire(dir engine.Vector2) {
+	if parent := e.Parent(); parent != nil {
+		parent.QueueAddChild(newProjectile(e.Transform().Position, dir.Scale(shotSpeed)))
+	}
+}

@@ -1,4 +1,4 @@
-package game
+package enemy
 
 import (
 	"image/color"
@@ -6,6 +6,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
 )
 
 const (
@@ -14,31 +16,30 @@ const (
 	shotKnockback = 160
 	shotLife      = 3.0 // seconds before it expires
 	shotSize      = 10
-	zShot         = 1 // above living entities, like blood
 )
 
-var shotColor = color.RGBA{R: 205, G: 120, B: 235, A: 255}
+var shotColor = color.RGBA{R: 205, G: 120, B: 235, A: 255} //nolint:gochecknoglobals
 
 // Projectile is an enemy bullet: a Collidable (not a RigidBody, so it never
 // pushes) that flies straight, damages the first player it touches, and dies on
-// a wall or after shotLife. Client+server gameplay, but not Synchronizable yet
-// -- phase 4 can add snapshots if bullets need to be authoritative.
+// a wall or after shotLife.
 type Projectile struct {
 	engine.BaseNode
 	engine.CollisionState
+	core.NetRole
 
 	vel  engine.Vector2
 	life float64
-	auth engine.Authority // server flies+resolves it; the client copy is drawn-only
 }
 
 func newProjectile(pos, vel engine.Vector2) *Projectile {
-	p := engine.InitNode(&Projectile{vel: vel, life: shotLife, auth: engine.AuthorityServer})
+	p := engine.InitNode(&Projectile{vel: vel, life: shotLife})
+	p.SetServer()
 	p.Transform().Position = pos
-	p.SetZIndex(zShot)
+	p.SetZIndex(core.ZShot)
 	p.SetName("Projectile")
 
-	if !Headless {
+	if !core.Headless {
 		p.AddChild(engine.NewSprite(projectileImage()))
 	}
 
@@ -48,8 +49,8 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 // NewNetProjectile builds the client-side copy of an enemy shot: drawn at its
 // interpolated position, no flight or collision logic (the server owns those).
 func NewNetProjectile() *Projectile {
-	p := engine.InitNode(&Projectile{auth: engine.AuthorityRemote})
-	p.SetZIndex(zShot)
+	p := engine.InitNode(&Projectile{}) // remote: zero-value NetRole
+	p.SetZIndex(core.ZShot)
 	p.SetName("Projectile")
 	p.AddChild(engine.NewSprite(projectileImage()))
 
@@ -61,43 +62,42 @@ func (p *Projectile) Shape() engine.Shape {
 }
 
 func (p *Projectile) Layer() uint32 {
-	if p.auth == engine.AuthorityRemote {
+	if p.IsRemote() {
 		return 0
 	}
 
-	return layerEnemyShot
+	return core.LayerEnemyShot
 }
 
 func (p *Projectile) Mask() uint32 {
-	if p.auth == engine.AuthorityRemote {
+	if p.IsRemote() {
 		return 0
 	}
 
-	return layerPlayer | layerWall
+	return core.LayerPlayer | core.LayerWall
 }
 
 // --- Synchronizable ---------------------------------------------------------
 
-func (p *Projectile) Authority() engine.Authority { return p.auth }
 func (p *Projectile) NetworkSnapshot() engine.Snapshot {
-	return engine.Snapshot{Kind: KindShot, Pos: p.Transform().Position}
+	return engine.Snapshot{Kind: core.KindShot, Pos: p.Transform().Position}
 }
 func (p *Projectile) ApplyNetworkSnapshot(s engine.Snapshot) { p.Transform().Position = s.Pos }
 
 func (p *Projectile) Update(dt float64) {
-	if p.auth == engine.AuthorityRemote {
+	if p.IsRemote() {
 		return // client copy: position from interpolation only
 	}
 
 	for _, c := range p.JustEntered() {
-		if target, ok := c.(*Player); ok {
-			target.TakeHit(shotDamage, normalize(p.vel).Scale(shotKnockback))
+		if target, ok := c.(*player.Player); ok {
+			target.TakeHit(shotDamage, core.Normalize(p.vel).Scale(shotKnockback))
 			p.QueueFree()
 
 			return
 		}
 
-		if c.Layer()&layerWall != 0 { // hit a wall
+		if c.Layer()&core.LayerWall != 0 { // hit a wall
 			p.QueueFree()
 
 			return
@@ -114,11 +114,11 @@ func (p *Projectile) Update(dt float64) {
 	p.Transform().Position = p.Transform().Position.Add(p.vel.Scale(dt))
 }
 
-var shotImg *ebiten.Image
+var shotImg *ebiten.Image //nolint:gochecknoglobals
 
 func projectileImage() *ebiten.Image {
 	if shotImg == nil {
-		shotImg = solidImage(shotSize, shotColor)
+		shotImg = core.SolidImage(shotSize, shotColor)
 	}
 
 	return shotImg

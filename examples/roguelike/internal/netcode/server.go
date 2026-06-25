@@ -1,4 +1,4 @@
-package main
+package netcode
 
 import (
 	"log"
@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"osen/engine"
-	"osen/examples/roguelike/game"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
+	"osen/examples/roguelike/internal/world"
 )
 
 // clientTimeout drops a peer whose datagrams stop arriving. Inputs double as
@@ -49,7 +51,7 @@ func (n *netInput) read() (engine.Vector2, bool, uint64) {
 // udpClient is one peer, keyed by its UDP address.
 type udpClient struct {
 	addr     *net.UDPAddr
-	player   *game.Player
+	player   *player.Player
 	input    *netInput
 	lastSeen atomic.Int64 // unix nanos; read-loop writes, gameLoop reads
 }
@@ -62,7 +64,7 @@ type udpClient struct {
 type Server struct {
 	eng   *engine.Engine
 	conn  *net.UDPConn
-	addCh chan *game.Player
+	addCh chan *player.Player
 	seed  int64 // floor layout seed, shared with every client in the welcome
 
 	mu      sync.Mutex
@@ -71,7 +73,8 @@ type Server struct {
 	lastIDs map[uint64]bool // ids broadcast last tick, for despawn diffing
 }
 
-func runServer(addr string) error {
+// RunServer starts the authoritative headless co-op server on addr (blocks).
+func RunServer(addr string) error {
 	uaddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return err
@@ -84,19 +87,19 @@ func runServer(addr string) error {
 
 	log.Println("server listening on", conn.LocalAddr())
 
-	game.Headless = true // build the world without ebiten sprites
+	core.Headless = true // build the world without ebiten sprites
 
 	seed := time.Now().UnixNano()
 
-	eng := engine.NewEngine(game.ViewW, game.ViewH)
+	eng := engine.NewEngine(world.ViewW, world.ViewH)
 	eng.Physics = &engine.PhysicsWorld{} // zero gravity: integrate velocity + wall push-out
 
-	eng.Scenes.Goto(game.BuildServerFloor(seed))
+	eng.Scenes.Goto(world.BuildServerFloor(seed))
 
 	s := &Server{
 		eng:     eng,
 		conn:    conn,
-		addCh:   make(chan *game.Player, 16),
+		addCh:   make(chan *player.Player, 16),
 		seed:    seed,
 		clients: make(map[string]*udpClient),
 		lastIDs: make(map[uint64]bool),
@@ -110,13 +113,13 @@ func runServer(addr string) error {
 }
 
 func spawnPos() engine.Vector2 {
-	return engine.Vector2{X: game.RoomW / 2, Y: game.RoomH / 2}
+	return engine.Vector2{X: world.RoomW / 2, Y: world.RoomH / 2}
 }
 
 // newServerPlayer builds an authoritative player fed by network input.
-func newServerPlayer(pos engine.Vector2) (*game.Player, *netInput) {
+func newServerPlayer(pos engine.Vector2) (*player.Player, *netInput) {
 	in := &netInput{}
-	p := game.NewPlayer() // AuthorityServer; Headless skips the sprite
+	p := player.New() // authoritative; Headless skips the sprite
 	p.Transform().Position = pos
 	p.SetInput(in.read)
 
@@ -280,17 +283,17 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 // idempotent: a lost welcome is fixed by the client's next join retry.
 func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
 	if c == nil {
-		player, in := newServerPlayer(spawnPos())
-		c = &udpClient{addr: addr, player: player, input: in}
+		p, in := newServerPlayer(spawnPos())
+		c = &udpClient{addr: addr, player: p, input: in}
 		c.lastSeen.Store(time.Now().UnixNano())
 
 		s.mu.Lock()
 		s.clients[key] = c
 		s.mu.Unlock()
 
-		s.addCh <- player
+		s.addCh <- p
 
-		log.Printf("player %d joined (%s)", player.ID(), addr)
+		log.Printf("player %d joined (%s)", p.ID(), addr)
 	}
 
 	pos := spawnPos()

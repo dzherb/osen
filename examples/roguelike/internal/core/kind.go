@@ -1,4 +1,4 @@
-package game
+package core
 
 // Headless skips creating ebiten sprites/images during world construction, so
 // the same node constructors can build the world on a headless co-op server
@@ -8,19 +8,10 @@ package game
 // client, never both.
 var Headless bool //nolint:gochecknoglobals
 
-// Exported for the co-op net layer (package main), so it can match the engine's
-// collision filtering and the shared movement speed without reaching into
-// unexported internals.
-const (
-	LayerWall   = layerWall
-	LayerPlayer = layerPlayer
-	PlayerSpeed = playerSpeed
-)
-
-// Entity kind tags shared with the wire codec (package main). The server stamps
-// these on each snapshot; the client maps them back to a constructor via the
-// SpawnRegistry. Defined here because the entity (enemy.kind, etc.) is the
-// source of truth -- the codec just mirrors them.
+// Entity kind tags shared with the wire codec (package netcode). The server
+// stamps these on each snapshot; the client maps them back to a constructor via
+// the SpawnRegistry. Defined here (not in the codec) because the entity is the
+// source of truth -- the codec just mirrors them as opaque strings.
 const (
 	KindPlayer  = "player"
 	KindChaser  = "chaser"

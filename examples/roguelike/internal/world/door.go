@@ -1,4 +1,4 @@
-package game
+package world
 
 import (
 	"image/color"
@@ -6,11 +6,13 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
 )
 
 const doorSize = 56
 
-var doorColor = color.RGBA{R: 210, G: 180, B: 90, A: 255}
+var doorColor = color.RGBA{R: 210, G: 180, B: 90, A: 255} //nolint:gochecknoglobals
 
 // Door is a trigger zone on a wall that moves a touching player to a linked
 // room. It is a Collidable (detected by CollisionWorld) but not a RigidBody, so
@@ -30,7 +32,7 @@ func NewDoor(localPos engine.Vector2, target *Room, entryLocal engine.Vector2) *
 	d.Transform().Position = localPos
 	d.SetName("Door")
 
-	if !Headless {
+	if !core.Headless {
 		d.AddChild(engine.NewSprite(doorImage()))
 	}
 
@@ -40,8 +42,8 @@ func NewDoor(localPos engine.Vector2, target *Room, entryLocal engine.Vector2) *
 func (d *Door) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: doorSize / 2, HalfHeight: doorSize / 2}
 }
-func (d *Door) Layer() uint32 { return layerDoor }
-func (d *Door) Mask() uint32  { return layerPlayer }
+func (d *Door) Layer() uint32 { return core.LayerDoor }
+func (d *Door) Mask() uint32  { return core.LayerPlayer }
 
 func (d *Door) Update(float64) {
 	if !d.active {
@@ -49,17 +51,17 @@ func (d *Door) Update(float64) {
 	}
 
 	for _, c := range d.JustEntered() {
-		if p, ok := c.(*Player); ok && p.canUseDoor() {
-			p.enterRoom(d.target, d.entryLocal)
+		if p, ok := c.(*player.Player); ok && p.CanUseDoor() {
+			p.EnterRoom(d.target, d.entryLocal)
 		}
 	}
 }
 
-var doorImg *ebiten.Image
+var doorImg *ebiten.Image //nolint:gochecknoglobals
 
 func doorImage() *ebiten.Image {
 	if doorImg == nil {
-		doorImg = solidImage(doorSize, doorColor)
+		doorImg = core.SolidImage(doorSize, doorColor)
 	}
 
 	return doorImg

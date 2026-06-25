@@ -13,16 +13,11 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
-	"osen/examples/roguelike/game"
+	"osen/examples/roguelike/internal/netcode"
+	"osen/examples/roguelike/internal/world"
 )
 
-const (
-	defaultAddr = "localhost:7777"
-
-	tickRate    = 30   // server simulation + broadcast Hz
-	interpDelay = 0.08 // client renders this many seconds behind for smoothing
-	coopSpeed   = game.PlayerSpeed
-)
+const defaultAddr = "localhost:7777"
 
 func main() {
 	mode := flag.String("mode", "sp", "sp|server|client")
@@ -30,15 +25,20 @@ func main() {
 
 	flag.Parse()
 
+	// Bindings are global engine state; set them once up front (the headless
+	// server never reads them, so binding there is harmless).
+	bindGameplay()
+	bindMenu()
+
 	var err error
 
 	switch *mode {
 	case "sp":
 		err = runSP()
 	case "server":
-		err = runServer(*addr)
+		err = netcode.RunServer(*addr)
 	case "client":
-		err = runClient(*addr)
+		err = netcode.RunClient(*addr)
 	default:
 		log.Fatal("mode must be sp, server or client")
 	}
@@ -50,18 +50,15 @@ func main() {
 
 // runSP is the original single-player game.
 func runSP() error {
-	eng := engine.NewEngine(game.ViewW, game.ViewH)
+	eng := engine.NewEngine(world.ViewW, world.ViewH)
 	eng.Physics = &engine.PhysicsWorld{}
-	eng.Camera = engine.NewCamera(game.ViewW, game.ViewH)
+	eng.Camera = engine.NewCamera(world.ViewW, world.ViewH)
 
-	bindGameplay()
-	bindMenu()
-
-	eng.Scenes.Goto(game.NewFloor(eng.Camera))
+	eng.Scenes.Goto(world.NewFloor(eng.Camera))
 
 	eng.Scenes.Persistent.SetZIndex(1000)
-	eng.Scenes.Persistent.AddChild(game.NewPauseMenu(eng, true, func() {
-		eng.Scenes.Goto(game.NewFloor(eng.Camera))
+	eng.Scenes.Persistent.AddChild(world.NewPauseMenu(eng, true, func() {
+		eng.Scenes.Goto(world.NewFloor(eng.Camera))
 	}))
 
 	return eng.Run("osen roguelike")

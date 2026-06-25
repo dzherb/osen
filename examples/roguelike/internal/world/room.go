@@ -1,17 +1,21 @@
-package game
+// Package world builds the floor the entities live in: rooms, doors, the
+// camera rig, and the minimap, plus the floor generator and the scene builders
+// for single-player, server, and client. It imports core, player, and enemy;
+// nothing imports world (it sits at the top of the entity stack).
+package world
 
 import (
 	"image/color"
-	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 )
 
 // Room (world) and viewport (window) dimensions. The room is larger than the
 // window so the follow camera actually scrolls. ponytail: rectangular rooms,
-// fixed enemy spawns. Phase 3-proper replaces interiors with ASCII templates.
+// fixed enemy spawns. ASCII-template interiors are a later phase.
 const (
 	RoomW = 1024
 	RoomH = 768
@@ -41,10 +45,10 @@ type Room struct {
 func NewRoom(c cell) *Room {
 	r := engine.InitNode(&Room{Cell: c})
 	r.Transform().Position = roomWorldOrigin(c)
-	r.SetZIndex(zRoom) // whole environment draws behind entities and corpses
+	r.SetZIndex(core.ZRoom) // whole environment draws behind entities and corpses
 	r.SetName("Room")
 
-	if !Headless {
+	if !core.Headless {
 		r.AddChild(floor()) // visual only; walls below carry the collision
 	}
 
@@ -71,94 +75,13 @@ func enemySpawns() []engine.Vector2 {
 	}
 }
 
-// CameraRig keeps the camera centered on the player, clamped so the view never
-// scrolls past the room walls into empty space. A node (not engine logic) so
-// the follow rule lives with the game and reads like everything else.
-type CameraRig struct {
-	engine.BaseNode
-
-	cam    *engine.Camera
-	player *Player
-}
-
-func NewCameraRig(cam *engine.Camera, player *Player) *CameraRig {
-	r := engine.InitNode(&CameraRig{cam: cam, player: player})
-	r.SetName("CameraRig")
-
-	return r
-}
-
-func (r *CameraRig) Update(dt float64) {
-	// zoomMin is derived from the current viewport (Offset == screen center, so
-	// the resolution is Offset*2) -- not from constants -- so a resolution change
-	// retunes the limit automatically. It's the zoom at which the view exactly
-	// fits the room, so zooming out never shows past the walls.
-	zoomMin := minZoom(r.cam.Offset.X*2, r.cam.Offset.Y*2)
-
-	switch {
-	case engine.IsActionPressed("zoom_in"):
-		r.cam.Zoom = math.Min(r.cam.Zoom*(1+dt), zoomMax)
-	case engine.IsActionPressed("zoom_out"):
-		r.cam.Zoom = math.Max(r.cam.Zoom*(1-dt), zoomMin)
-	}
-
-	// Enforce the minimum every frame, so a resolution change (which can raise
-	// zoomMin) can't leave the view peeking past the walls.
-	if r.cam.Zoom < zoomMin {
-		r.cam.Zoom = zoomMin
-	}
-
-	// Half the visible area in world units (Offset is the screen center).
-	half := r.cam.Offset.Scale(1 / r.cam.Zoom)
-
-	// Clamp to the player's *current* room: each room sits at its own world
-	// origin, so the camera frames whichever one the player is in and never
-	// scrolls into the gap between rooms. Local (not Global) position avoids the
-	// one-frame globalCache lag that would snap the camera on a restart/transition.
-	var origin engine.Vector2
-	if r.player.room != nil {
-		origin = r.player.room.Transform().Position
-	}
-
-	pos := r.player.Transform().Position
-
-	r.cam.Position = engine.Vector2{
-		X: clampF(pos.X, origin.X+half.X, origin.X+RoomW-half.X),
-		Y: clampF(pos.Y, origin.Y+half.Y, origin.Y+RoomH-half.Y),
-	}
-}
-
-// minZoom is the zoom at which a viewW x viewH viewport exactly fits the room,
-// i.e. the most you can zoom out before the view would show past the walls.
-func minZoom(viewW, viewH float64) float64 {
-	return math.Max(viewW/float64(RoomW), viewH/float64(RoomH))
-}
-
-// clampF clamps v to [lo, hi]; if the room is smaller than the view (lo > hi)
-// it centers on the midpoint instead of jumping to a corner.
-func clampF(v, lo, hi float64) float64 {
-	if lo > hi {
-		return (lo + hi) / 2
-	}
-
-	if v < lo {
-		return lo
-	}
-
-	if v > hi {
-		return hi
-	}
-
-	return v
-}
-
-// floor tiling. A subtle two-shade checkerboard gives the eye a fixed
-// reference so the camera scroll doesn't feel like sliding on a blank void.
+// floor tiling. A subtle two-shade checkerboard gives the eye a fixed reference
+// so the camera scroll doesn't feel like sliding on a blank void.
 const floorTile = 64
 
 var (
-	floorDark  = color.RGBA{R: 28, G: 28, B: 36, A: 255}
-	floorLight = color.RGBA{R: 38, G: 38, B: 50, A: 255}
+	floorDark  = color.RGBA{R: 28, G: 28, B: 36, A: 255} //nolint:gochecknoglobals
+	floorLight = color.RGBA{R: 38, G: 38, B: 50, A: 255} //nolint:gochecknoglobals
 )
 
 // floor is a full-room sprite (one node, not a TileMapLayer) drawn under
@@ -172,7 +95,7 @@ func floor() *engine.Sprite {
 	return s
 }
 
-var floorImg *ebiten.Image
+var floorImg *ebiten.Image //nolint:gochecknoglobals
 
 func floorImage() *ebiten.Image {
 	if floorImg != nil {
@@ -188,7 +111,7 @@ func floorImage() *ebiten.Image {
 	for row := range rows {
 		for col := range cols {
 			if (col+row)%2 == 1 {
-				fillRect(
+				core.FillRect(
 					floorImg,
 					float64(col*floorTile), float64(row*floorTile),
 					floorTile, floorTile, floorLight,
@@ -213,11 +136,11 @@ func borderWalls() []*engine.Body {
 func wall(x, y, w, h float64) *engine.Body {
 	b := engine.NewStaticBody(engine.RectShape{HalfWidth: w / 2, HalfHeight: h / 2})
 	b.Transform().Position = engine.Vector2{X: x, Y: y}
-	b.SetLayer(layerWall)
+	b.SetLayer(core.LayerWall)
 	b.SetMask(0) // static; the moving body's mask drives push-out
 	b.SetName("Wall")
 
-	if !Headless {
+	if !core.Headless {
 		img := ebiten.NewImage(int(w), int(h))
 		img.Fill(color.RGBA{R: 70, G: 70, B: 90, A: 255})
 		b.AddChild(engine.NewSprite(img))

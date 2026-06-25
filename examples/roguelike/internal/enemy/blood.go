@@ -1,4 +1,4 @@
-package game
+package enemy
 
 import (
 	"image/color"
@@ -8,6 +8,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 )
 
 const (
@@ -18,13 +19,14 @@ const (
 	bloodSpeedMax = 320
 	bloodSpread   = 1.4  // total cone (radians) around the hit direction
 	bloodDamp     = 0.88 // per-frame velocity decay
-	zBlood        = 1    // drawn just above living entities
 )
 
-var bloodColor = color.RGBA{R: 200, G: 25, B: 25, A: 255}
+var bloodColor = color.RGBA{R: 200, G: 25, B: 25, A: 255} //nolint:gochecknoglobals
 
 // spawnBlood scatters a burst of particles from `at`, flung in a cone around
 // `dir` (the swing direction). Added to parent (the scene) in world space.
+// ponytail: hand-rolled rather than engine Tween -- particles need velocity
+// damping, which Tween's linear interpolation doesn't model.
 func spawnBlood(parent engine.Node, at, dir engine.Vector2) {
 	base := math.Atan2(dir.Y, dir.X)
 
@@ -52,7 +54,7 @@ type BloodParticle struct {
 func newBloodParticle(pos, vel engine.Vector2) *BloodParticle {
 	p := engine.InitNode(&BloodParticle{vel: vel, life: bloodLife, maxLife: bloodLife})
 	p.Transform().Position = pos
-	p.SetZIndex(zBlood)
+	p.SetZIndex(core.ZBlood)
 	p.SetName("Blood")
 
 	p.sprite = engine.NewSprite(bloodImage())
@@ -74,11 +76,11 @@ func (p *BloodParticle) Update(dt float64) {
 	p.sprite.Alpha = p.life / p.maxLife // fade out over its life
 }
 
-var bloodImg *ebiten.Image
+var bloodImg *ebiten.Image //nolint:gochecknoglobals
 
 func bloodImage() *ebiten.Image {
 	if bloodImg == nil {
-		bloodImg = solidImage(bloodSize, bloodColor)
+		bloodImg = core.SolidImage(bloodSize, bloodColor)
 	}
 
 	return bloodImg

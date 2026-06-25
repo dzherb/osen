@@ -1,0 +1,291 @@
+// Package enemy holds the enemy chassis and its data-driven kinds. An Enemy is a
+// kinematic RigidBody with Health and an FSM; a Kind is just stats + colour + an
+// aggro state, so a new variant (a tougher chaser, a differently-coloured
+// shooter) is a Kind value, not new code. It imports player for AI targeting;
+// player never imports enemy.
+package enemy
+
+import (
+	"math"
+	"math/rand"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
+)
+
+// Shared enemy tuning (all kinds).
+const (
+	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
+	contactDamage    = 1
+	contactRange     = 28  // center distance for a touch (> playerHalf+enemyHalf)
+	contactKnockback = 280 // beats player speed briefly so a touch shoves the player
+	enemySize        = 22
+
+	// Separation steering: veer away from neighbours within separationRadius so
+	// enemies spread out instead of piling up. Weight > 1 lets a very close
+	// neighbour briefly override the chase.
+	separationRadius = 42
+	separationWeight = 1.5
+
+	// Idle wandering (shared): amble slowly, repicking a heading (sometimes a
+	// pause) every wanderInterval seconds.
+	idleSpeed       = 40
+	wanderInterval  = 1.3
+	idlePauseChance = 0.35
+
+	idleTint = 0.7  // wandering color = base * this (muted)
+	deadTint = 0.35 // corpse color = base * this (dark)
+)
+
+// Stats is a kind's tunable profile -- the variant seam. MaxHP/Speed are what a
+// "same kind, different stats" variant tweaks; per-behaviour timings (dash, fire
+// rate) stay shared consts until a variant needs to vary them.
+type Stats struct {
+	MaxHP int
+	Speed float64
+}
+
+// Enemy is the shared chassis for every kind: a kinematic RigidBody with Health
+// and a state machine. A "kind" is a set of stats + colour + an aggro state
+// wired up at construction; the wander and dead states are shared across kinds.
+type Enemy struct {
+	engine.BaseNode
+	engine.RigidBody
+	engine.CollisionState
+	core.Health
+	core.NetRole
+
+	Stats Stats
+
+	fsm   core.Machine[*Enemy]
+	kbVel engine.Vector2
+	room  engine.Node // which room this enemy belongs to (world.*Room, opaque here)
+
+	aggro core.State[*Enemy] // state entered when a player appears (the kind's behaviour)
+
+	wanderDir   engine.Vector2 // current idle heading (zero = pausing)
+	wanderTimer float64        // seconds until the next heading repick
+
+	stateTimer float64        // generic per-state countdown (windup/charge/recover)
+	dashDir    engine.Vector2 // locked charge direction (dasher)
+
+	// kind tags the wire/spawn registry. netState is the view state synced from
+	// the server (0 wander, 1 alert, 2 dead) for a remote copy.
+	kind     string
+	netState int
+
+	sprite                     *engine.Sprite // nil on a headless server
+	shownState                 int            // which view state's image is displayed
+	imgIdle, imgAlert, imgDead *ebiten.Image
+}
+
+// New builds an authoritative enemy of kind k (server / single-player).
+func New(k Kind) *Enemy {
+	e := engine.InitNode(&Enemy{
+		Stats:      k.Stats,
+		Health:     core.NewHealth(k.Stats.MaxHP),
+		kind:       k.Tag,
+		aggro:      k.Aggro,
+		shownState: -1, // force the first updateView to set the image
+	})
+	e.SetServer()
+
+	if !core.Headless {
+		e.imgIdle = core.SolidImage(enemySize, core.Dim(k.Color, idleTint))
+		e.imgAlert = core.SolidImage(enemySize, k.Color)
+		e.imgDead = core.SolidImage(enemySize, core.Dim(k.Color, deadTint))
+
+		e.sprite = engine.NewSprite(e.imgIdle)
+		e.AddChild(e.sprite)
+	}
+
+	e.fsm.Start(e, stateEnemyWander)
+	e.SetName("Enemy")
+
+	return e
+}
+
+func (e *Enemy) Shape() engine.Shape {
+	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
+}
+
+// Layer/Mask drop to 0 once dead so the corpse leaves collision entirely --
+// living bodies and swings pass straight through it.
+func (e *Enemy) Layer() uint32 {
+	if e.IsDead() {
+		return 0
+	}
+
+	return core.LayerEnemy
+}
+
+// Mask (alive): push out of walls, other enemies (no clumping), and players (so
+// an enemy stops at the player's body instead of climbing to its center).
+func (e *Enemy) Mask() uint32 {
+	if e.IsDead() {
+		return 0
+	}
+
+	return core.LayerWall | core.LayerEnemy | core.LayerPlayer
+}
+
+// Room/SetRoom tag which room this enemy belongs to (set at spawn). Compared by
+// identity against a player's room for targeting.
+func (e *Enemy) Room() engine.Node        { return e.room }
+func (e *Enemy) SetRoom(room engine.Node) { e.room = room }
+
+// TakeHit satisfies core.Hittable: a player's swing lands here, drawing blood.
+func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
+	if !e.Hurt(dmg, enemyIFrames) {
+		return
+	}
+
+	e.kbVel = knockback
+
+	if parent := e.Parent(); parent != nil {
+		spawnBlood(parent, e.Transform().Position, knockback)
+	}
+}
+
+func (e *Enemy) Update(dt float64) {
+	if e.IsRemote() {
+		e.updateView() // client: just reflect the server's state, no AI
+
+		return
+	}
+
+	e.TickInvuln(dt)
+	e.kbVel = e.kbVel.Scale(core.KnockbackDecay)
+	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
+	e.updateView()
+}
+
+// --- Synchronizable ---------------------------------------------------------
+
+func (e *Enemy) NetworkSnapshot() engine.Snapshot {
+	return engine.Snapshot{
+		Kind:  e.kind,
+		Pos:   e.Transform().Position,
+		Extra: map[string]float64{"state": float64(e.viewState())},
+	}
+}
+
+func (e *Enemy) ApplyNetworkSnapshot(s engine.Snapshot) {
+	e.Transform().Position = s.Pos
+	e.netState = int(math.Round(s.Extra["state"]))
+}
+
+// viewState collapses the enemy's state to the three the view cares about
+// (0 wander, 1 alert, 2 dead). On the server it reads the FSM; on a client it
+// reads the synced netState. This is what crosses the wire as the snapshot
+// "state", so colour transfers without sending the whole FSM.
+func (e *Enemy) viewState() int {
+	if e.IsRemote() {
+		return e.netState
+	}
+
+	switch e.fsm.Current() {
+	case stateEnemyDead:
+		return 2
+	case stateEnemyWander:
+		return 0
+	default:
+		return 1
+	}
+}
+
+// updateView (render layer) picks the enemy's image from its view state: dead =
+// dark, wandering = muted, anything else (aggressive) = bright. No-op on a
+// headless server (nil sprite).
+func (e *Enemy) updateView() {
+	if e.sprite == nil {
+		return
+	}
+
+	vs := e.viewState()
+	if vs == e.shownState {
+		return
+	}
+
+	e.shownState = vs
+
+	switch vs {
+	case 2:
+		e.sprite.Image = e.imgDead
+		e.SetZIndex(core.ZCorpse) // client corpses sink behind living bodies too
+	case 0:
+		e.sprite.Image = e.imgIdle
+	default:
+		e.sprite.Image = e.imgAlert
+	}
+}
+
+// steer drives the body toward dir (a unit heading, or zero to hold) at speed,
+// blended with separation from nearby enemies and the knockback impulse.
+func (e *Enemy) steer(dir engine.Vector2, speed float64) {
+	s := separation(e).Scale(separationWeight).Add(dir)
+	e.Velocity = core.Normalize(s).Scale(speed).Add(e.kbVel)
+}
+
+// nearestPlayerInRoom returns the closest live player tagged with the enemy's
+// own room, or nil. Room-scoped so an enemy never chases a player it can't reach.
+func nearestPlayerInRoom(e *Enemy) *player.Player {
+	origin := e.Transform().Position
+
+	var best *player.Player
+
+	bestDist := math.MaxFloat64
+
+	players := core.Collect(core.Root(e), func(p *player.Player) bool { return !p.IsDead() })
+	for _, p := range players {
+		if p.Room() != e.room {
+			continue
+		}
+
+		if d := p.Transform().Position.Sub(origin).Length(); d < bestDist {
+			bestDist, best = d, p
+		}
+	}
+
+	return best
+}
+
+// separation sums a repulsion away from every other live enemy within
+// separationRadius, weighted by closeness. O(n^2) a frame, fine for a room.
+func separation(e *Enemy) engine.Vector2 {
+	enemies := core.Collect(core.Root(e), func(o *Enemy) bool { return !o.IsDead() })
+
+	pos := e.Transform().Position
+
+	var push engine.Vector2
+
+	for _, o := range enemies {
+		if o == e {
+			continue
+		}
+
+		away := pos.Sub(o.Transform().Position)
+
+		dist := away.Length()
+		if dist > 0 && dist < separationRadius {
+			push = push.Add(core.Normalize(away).Scale(1 - dist/separationRadius))
+		}
+	}
+
+	return push
+}
+
+// randomHeading returns a random unit direction, or zero (a brief pause) with
+// idlePauseChance.
+func randomHeading() engine.Vector2 {
+	if rand.Float64() < idlePauseChance {
+		return engine.Vector2{}
+	}
+
+	a := rand.Float64() * 2 * math.Pi
+
+	return engine.Vector2{X: math.Cos(a), Y: math.Sin(a)}
+}

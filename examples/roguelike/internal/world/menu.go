@@ -1,4 +1,4 @@
-package game
+package world
 
 import (
 	"fmt"
@@ -9,16 +9,17 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 )
 
 const menuLineH = 22 // vertical spacing between menu items
 
-var menuItems = []string{"Resume", "Settings", "Restart", "Exit"}
+var menuItems = []string{"Resume", "Settings", "Restart", "Exit"} //nolint:gochecknoglobals
 
 // rebindable lists the gameplay actions the settings screen can remap, paired
 // with a display label. ponytail: keyboard-only rebind to a single key (the
 // engine still supports gamepad/mouse, just not editable here yet).
-var rebindable = []struct {
+var rebindable = []struct { //nolint:gochecknoglobals
 	action, label string
 }{
 	{"move_up", "Move Up"},
@@ -32,7 +33,7 @@ var rebindable = []struct {
 // resolution (Layout), so it takes effect in fullscreen too -- not just the
 // window size. 4:3 fills the room top-to-bottom; 16:9 shows the full room width
 // with a shorter vertical band (the camera scrolls vertically).
-var resolutions = []struct {
+var resolutions = []struct { //nolint:gochecknoglobals
 	w, h int
 }{
 	{640, 480},   // 4:3 (startup)
@@ -60,14 +61,13 @@ const (
 	settingBack
 )
 
-// PauseMenu is a persistent overlay that handles pause, settings (key
-// rebinding) and global hotkeys. It lives in the Persistent bucket so it keeps
-// updating while Engine.Paused freezes the gameplay scene.
+// PauseMenu is a persistent overlay that handles pause, settings (key rebinding)
+// and global hotkeys. It lives in the Persistent bucket so it keeps updating
+// while Engine.Paused freezes the gameplay scene.
 //
 // Pausing is gated by `pausable`: true in single-player, false in co-op -- a
 // networked game can't freeze the authoritative server, so there the menu still
-// opens for settings/restart/exit but never sets Engine.Paused. (Phase 4 passes
-// false.)
+// opens for settings/restart/exit but never sets Engine.Paused.
 type PauseMenu struct {
 	engine.BaseNode
 
@@ -154,7 +154,7 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 	w := float64(screen.Bounds().Dx())
 	h := float64(screen.Bounds().Dy())
 
-	fillRect(screen, 0, 0, w, h, color.RGBA{A: 160}) // dim the scene behind
+	core.FillRect(screen, 0, 0, w, h, color.RGBA{A: 160}) // dim the scene behind
 
 	x := w/2 - 90
 	y := h/2 - 48

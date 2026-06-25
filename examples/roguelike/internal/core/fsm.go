@@ -1,8 +1,8 @@
-package game
+package core
 
-// State drives an entity while it is active. Update runs every frame and
-// returns the state to run next: return the receiver to stay, or another state
-// to switch (the new state's Enter runs once on the switch).
+// State drives an entity while it is active. Update runs every frame and returns
+// the state to run next: return the receiver to stay, or another state to switch
+// (the new state's Enter runs once on the switch).
 //
 // States are meant to be stateless, comparable singletons -- per-entity data
 // (timers, target, wander direction) lives on the owner T, not on the state --

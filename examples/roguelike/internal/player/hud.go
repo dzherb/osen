@@ -1,0 +1,70 @@
+package player
+
+import (
+	"image/color"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+)
+
+// Heart HUD layout. One heart = hpPerHeart HP; a partial heart shows the unmet
+// fraction as grey from the top down. ponytail: plain squares, not heart art.
+const (
+	hpPerHeart = 10
+	heartSize  = 22
+	heartGap   = 4
+	heartPad   = 8
+)
+
+var (
+	heartFull  = color.RGBA{R: 220, G: 40, B: 60, A: 255} //nolint:gochecknoglobals
+	heartEmpty = color.RGBA{R: 70, G: 70, B: 80, A: 255}  //nolint:gochecknoglobals
+)
+
+// HUD draws the player's hearts (top-right) and the controls hint, both in
+// screen space (fixed, unaffected by the camera since they use absolute coords).
+type HUD struct {
+	engine.BaseNode
+
+	player *Player
+}
+
+func NewHUD(p *Player) *HUD {
+	h := engine.InitNode(&HUD{player: p})
+	h.SetName("HUD")
+
+	return h
+}
+
+func (h *HUD) Draw(screen *ebiten.Image) {
+	drawHearts(screen, h.player.HP, h.player.Max)
+
+	controls := "WASD/arrows: move   J / LMB: attack   Q/E: zoom"
+	if h.player.IsDead() {
+		controls = "DEAD\n" + controls
+	}
+
+	engine.DrawText(screen, controls, engine.TextOptions{X: 8, Y: 8})
+}
+
+func drawHearts(screen *ebiten.Image, hp, maxHP int) {
+	hearts := (maxHP + hpPerHeart - 1) / hpPerHeart // round up
+	if hearts <= 0 {
+		return
+	}
+
+	totalW := float64(hearts*heartSize + (hearts-1)*heartGap)
+	startX := float64(screen.Bounds().Dx()) - heartPad - totalW
+	y := float64(heartPad)
+
+	for i := range hearts {
+		x := startX + float64(i*(heartSize+heartGap))
+		frac := core.Clamp01(float64(hp-i*hpPerHeart) / hpPerHeart)
+
+		core.FillRect(screen, x, y, heartSize, heartSize, heartEmpty) // grey base
+		fh := heartSize * frac                                        // red fills from the bottom up
+		core.FillRect(screen, x, y+heartSize-fh, heartSize, fh, heartFull)
+	}
+}

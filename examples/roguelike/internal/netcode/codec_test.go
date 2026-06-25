@@ -1,4 +1,4 @@
-package main
+package netcode
 
 import (
 	"testing"

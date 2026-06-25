@@ -1,28 +1,27 @@
-package main
+package netcode
 
-import "osen/engine"
+import (
+	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
+)
 
-// Client-side netcode, kept out of the player node so it reads as game logic.
-// Adapted from examples/network (stage 1 needs only the input predictor; the
-// dead-reckoner comes back when remote entities carry velocity).
+// Shared netcode tuning.
+const (
+	tickRate    = 30   // server simulation + broadcast Hz
+	interpDelay = 0.08 // client renders this many seconds behind for smoothing
 
-const maxPending = 1024 // caps the unacked-input buffer (only hit under total loss)
+	maxPending = 1024 // caps the unacked-input buffer (only hit under total loss)
+)
 
 // stepPlayer integrates one command into a position -- the shared movement rule.
 // The client predictor and the server both use it (the server via velocity +
 // physics, which adds wall resolution on top), so prediction matches the server
 // except right at a wall.
 func stepPlayer(pos engine.Vector2, c command) engine.Vector2 {
-	return pos.Add(normalize(engine.Vector2{X: c.dx, Y: c.dy}).Scale(coopSpeed * c.dt))
-}
+	dir := core.Normalize(engine.Vector2{X: c.dx, Y: c.dy})
 
-func normalize(v engine.Vector2) engine.Vector2 {
-	l := v.Length()
-	if l == 0 {
-		return engine.Vector2{}
-	}
-
-	return v.Scale(1 / l)
+	return pos.Add(dir.Scale(player.DefaultStats.Speed * c.dt))
 }
 
 // command is one frame's movement intent: the unit the client predicts with and
@@ -34,9 +33,9 @@ type command struct {
 }
 
 // inputPredictor buffers the inputs it predicts with, integrates each one
-// immediately for a zero-latency position, and corrects against server
-// snapshots by replaying the not-yet-acked inputs. The entity supplies the
-// movement rule (step) and feeds inputs through Push.
+// immediately for a zero-latency position, and corrects against server snapshots
+// by replaying the not-yet-acked inputs. The entity supplies the movement rule
+// (step) and feeds inputs through Push.
 type inputPredictor struct {
 	pos     engine.Vector2
 	step    func(engine.Vector2, command) engine.Vector2

@@ -1,4 +1,4 @@
-package game
+package core
 
 import (
 	"testing"
@@ -12,8 +12,8 @@ type fsmOwner struct {
 }
 
 var (
-	fsmA State[*fsmOwner] = fsmStateA{}
-	fsmB State[*fsmOwner] = fsmStateB{}
+	fsmA State[*fsmOwner] = fsmStateA{} //nolint:gochecknoglobals
+	fsmB State[*fsmOwner] = fsmStateB{} //nolint:gochecknoglobals
 )
 
 // fsmStateA ticks twice, then hands off to B.

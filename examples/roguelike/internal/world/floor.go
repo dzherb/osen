@@ -1,4 +1,4 @@
-package game
+package world
 
 import (
 	"math"
@@ -6,12 +6,11 @@ import (
 	"time"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/enemy"
+	"osen/examples/roguelike/internal/player"
 )
 
 const roomCount = 6 // rooms generated per floor
-
-// enemyKinds are the constructors a room draws from when populating spawns.
-var enemyKinds = []func() *Enemy{NewChaser, NewDasher, NewShooter}
 
 // cell is a room's coordinate on the floor grid.
 type cell struct{ gx, gy int }
@@ -25,7 +24,7 @@ const (
 	entryEdge = 120            // arrival point, inset further than the return door
 )
 
-var directions = []struct {
+var directions = []struct { //nolint:gochecknoglobals
 	dx, dy      int
 	door, entry engine.Vector2
 }{
@@ -116,8 +115,8 @@ func spawnEnemies(scene *engine.Scene, rooms map[cell]*Room, rng *rand.Rand) {
 		}
 
 		for _, local := range enemySpawns() {
-			e := enemyKinds[rng.Intn(len(enemyKinds))]()
-			e.room = r
+			e := enemy.New(enemy.Kinds[rng.Intn(len(enemy.Kinds))])
+			e.SetRoom(r)
 			e.Transform().Position = r.Transform().Position.Add(local)
 			scene.AddChild(e)
 		}
@@ -138,21 +137,21 @@ func NewFloor(cam *engine.Camera) engine.Node {
 	scene, rooms, cells, rng := buildRoomScene(time.Now().UnixNano(), true)
 	spawnEnemies(scene, rooms, rng)
 
-	player := NewPlayer()
-	player.room = rooms[cell{}]
-	player.Transform().Position = startSpawn(rooms)
-	scene.AddChild(player)
+	p := player.New()
+	p.SetRoom(rooms[cell{}])
+	p.Transform().Position = startSpawn(rooms)
+	scene.AddChild(p)
 
-	scene.AddChild(NewCameraRig(cam, player))
-	scene.AddChild(NewHUD(player))
-	scene.AddChild(NewMinimap(cells, player))
+	scene.AddChild(NewCameraRig(cam, p))
+	scene.AddChild(player.NewHUD(p))
+	scene.AddChild(NewMinimap(cells, p))
 
 	return scene
 }
 
 // BuildServerFloor builds the authoritative headless floor from seed: rooms,
 // active doors, and enemies. Players are added on join. No camera/HUD/minimap --
-// the server has no graphics. Call with Headless = true.
+// the server has no graphics. Call with core.Headless = true.
 func BuildServerFloor(seed int64) *engine.Scene {
 	scene, rooms, _, rng := buildRoomScene(seed, true)
 	spawnEnemies(scene, rooms, rng)
@@ -164,17 +163,17 @@ func BuildServerFloor(seed int64) *engine.Scene {
 // (rooms only, inert doors) and wires the camera rig, HUD, and minimap to the
 // local player. A roomTracker keeps the local player's current room in sync from
 // its world position, so the camera and minimap work without running door logic.
-func BuildClientFloor(seed int64, cam *engine.Camera, local *Player) *engine.Scene {
+func BuildClientFloor(seed int64, cam *engine.Camera, local *player.Player) *engine.Scene {
 	cam.Zoom = 1
 
 	scene, rooms, cells, _ := buildRoomScene(seed, false)
 
-	local.room = rooms[cell{}]
+	local.SetRoom(rooms[cell{}])
 	local.Transform().Position = startSpawn(rooms)
 	scene.AddChild(local)
 
 	scene.AddChild(NewCameraRig(cam, local))
-	scene.AddChild(NewHUD(local))
+	scene.AddChild(player.NewHUD(local))
 	scene.AddChild(NewMinimap(cells, local))
 	scene.AddChild(newRoomTracker(rooms, local))
 
@@ -189,11 +188,11 @@ type roomTracker struct {
 	engine.BaseNode
 
 	rooms  map[cell]*Room
-	player *Player
+	player *player.Player
 }
 
-func newRoomTracker(rooms map[cell]*Room, player *Player) *roomTracker {
-	t := engine.InitNode(&roomTracker{rooms: rooms, player: player})
+func newRoomTracker(rooms map[cell]*Room, p *player.Player) *roomTracker {
+	t := engine.InitNode(&roomTracker{rooms: rooms, player: p})
 	t.SetName("RoomTracker")
 
 	return t
@@ -201,7 +200,7 @@ func newRoomTracker(rooms map[cell]*Room, player *Player) *roomTracker {
 
 func (t *roomTracker) Update(float64) {
 	if r, ok := t.rooms[cellAtWorld(t.player.Transform().Position)]; ok {
-		t.player.room = r
+		t.player.SetRoom(r)
 	}
 }
 

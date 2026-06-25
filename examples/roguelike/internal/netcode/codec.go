@@ -1,4 +1,8 @@
-package main
+// Package netcode is the roguelike's network layer: the wire codec, the
+// client-side input predictor, the spawn registry, and the UDP server/client
+// run loops. It imports the entity packages (player, enemy, world) to build the
+// authoritative and client worlds; the entities themselves never import netcode.
+package netcode
 
 import (
 	"encoding/binary"
@@ -7,11 +11,10 @@ import (
 	"math"
 )
 
-// Wire codec: a self-contained binary encoding for each UDP datagram. Adapted
-// from examples/network -- every message carries everything to decode itself, so
-// a lost/reordered datagram never desyncs the rest (the reason gob can't ride
-// UDP). A message is a 1-byte tag + that type's fields; a frame is messages
-// concatenated.
+// Wire codec: a self-contained binary encoding for each UDP datagram. Every
+// message carries everything to decode itself, so a lost/reordered datagram
+// never desyncs the rest (the reason gob can't ride UDP). A message is a 1-byte
+// tag + that type's fields; a frame is messages concatenated.
 const (
 	pktJoin    byte = iota + 1 // client->server: ask to join (no fields)
 	pktWelcome                 // server->client: your id + spawn + floor seed

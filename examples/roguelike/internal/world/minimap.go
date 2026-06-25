@@ -1,4 +1,4 @@
-package game
+package world
 
 import (
 	"image/color"
@@ -6,6 +6,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
 )
 
 const (
@@ -16,8 +18,8 @@ const (
 )
 
 var (
-	miniRoomColor    = color.RGBA{R: 80, G: 80, B: 95, A: 220}
-	miniCurrentColor = color.RGBA{R: 230, G: 210, B: 90, A: 255}
+	miniRoomColor    = color.RGBA{R: 80, G: 80, B: 95, A: 220}   //nolint:gochecknoglobals
+	miniCurrentColor = color.RGBA{R: 230, G: 210, B: 90, A: 255} //nolint:gochecknoglobals
 )
 
 // Minimap draws the floor layout top-right (below the hearts), highlighting the
@@ -26,14 +28,14 @@ type Minimap struct {
 	engine.BaseNode
 
 	cells  map[cell]bool
-	player *Player
+	player *player.Player
 
 	minGX, minGY int // grid origin, so negative coords map to a 0-based draw grid
 	cols, rows   int
 }
 
-func NewMinimap(cells map[cell]bool, player *Player) *Minimap {
-	m := engine.InitNode(&Minimap{cells: cells, player: player})
+func NewMinimap(cells map[cell]bool, p *player.Player) *Minimap {
+	m := engine.InitNode(&Minimap{cells: cells, player: p})
 	m.SetName("Minimap")
 
 	first := true
@@ -61,8 +63,8 @@ func NewMinimap(cells map[cell]bool, player *Player) *Minimap {
 
 func (m *Minimap) Draw(screen *ebiten.Image) {
 	var current cell
-	if m.player.room != nil {
-		current = m.player.room.Cell
+	if room, ok := m.player.Room().(*Room); ok {
+		current = room.Cell
 	}
 
 	gridW := float64(m.cols*(miniCell+miniGap) - miniGap)
@@ -77,6 +79,6 @@ func (m *Minimap) Draw(screen *ebiten.Image) {
 
 		x := baseX + float64((c.gx-m.minGX)*(miniCell+miniGap))
 		y := baseY + float64((c.gy-m.minGY)*(miniCell+miniGap))
-		fillRect(screen, x, y, miniCell, miniCell, clr)
+		core.FillRect(screen, x, y, miniCell, miniCell, clr)
 	}
 }

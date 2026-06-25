@@ -1,4 +1,4 @@
-package main
+package netcode
 
 import (
 	"log"
@@ -9,11 +9,13 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
-	"osen/examples/roguelike/game"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
+	"osen/examples/roguelike/internal/world"
 )
 
-// joinRetry is how often the client re-sends a join until a welcome arrives
-// (UDP can drop either).
+// joinRetry is how often the client re-sends a join until a welcome arrives (UDP
+// can drop either).
 const joinRetry = 100 * time.Millisecond
 
 // ClientGame embeds *engine.Engine (Draw/Layout inherited); Update is overridden
@@ -28,15 +30,17 @@ type ClientGame struct {
 	localID uint64
 	joined  atomic.Bool
 	spawned map[uint64]engine.Node
-	local   *game.Player
+	local   *player.Player
 	predict inputPredictor
-	menu    *game.PauseMenu // gameplay input is blocked while it's open
+	menu    *world.PauseMenu // gameplay input is blocked while it's open
 	conn    net.Conn
 	inCh    chan Msg
 	outCh   chan Msg
 }
 
-func runClient(addr string) error {
+// RunClient connects to a co-op server at addr and runs the ebiten client
+// (blocks). Key bindings are expected to be set by the caller.
+func RunClient(addr string) error {
 	raddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return err
@@ -47,25 +51,22 @@ func runClient(addr string) error {
 		return err
 	}
 
-	eng := engine.NewEngine(game.ViewW, game.ViewH)
+	eng := engine.NewEngine(world.ViewW, world.ViewH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
-	eng.Camera = engine.NewCamera(game.ViewW, game.ViewH)
+	eng.Camera = engine.NewCamera(world.ViewW, world.ViewH)
 	eng.Scenes.Goto(engine.NewScene()) // empty until the welcome builds the floor
 
-	bindGameplay()
-	bindMenu()
-
 	// Same pause menu + F3 debug as single-player, but pausable=false: a client
-	// can't freeze the authoritative server, so the menu opens for
-	// settings/exit without stopping the game. ponytail: Restart is a no-op in
-	// co-op (the server owns the world); wire a reconnect if it's ever wanted.
-	menu := game.NewPauseMenu(eng, false, func() {})
+	// can't freeze the authoritative server, so the menu opens for settings/exit
+	// without stopping the game. Restart is a no-op in co-op (the server owns the
+	// world); wire a reconnect if it's ever wanted.
+	menu := world.NewPauseMenu(eng, false, func() {})
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(menu)
 
 	g := &ClientGame{
 		Engine:  eng,
-		reg:     game.ClientRegistry(),
+		reg:     ClientRegistry(),
 		spawned: make(map[uint64]engine.Node),
 		predict: newInputPredictor(stepPlayer),
 		menu:    menu,
@@ -79,7 +80,7 @@ func runClient(addr string) error {
 
 	// Run the ClientGame (its Update drains messages first), not the embedded
 	// Engine, which would bypass that override.
-	ebiten.SetWindowSize(game.ViewW, game.ViewH)
+	ebiten.SetWindowSize(world.ViewW, world.ViewH)
 	ebiten.SetWindowTitle("osen roguelike — co-op client")
 
 	return ebiten.RunGame(g)
@@ -119,7 +120,7 @@ func (g *ClientGame) stepLocal(dt float64) {
 	attack := false
 
 	if !g.menu.IsOpen() {
-		dx, dy = moveAxes()
+		dx, dy = player.MoveAxes()
 		attack = engine.IsActionJustPressed("attack")
 	}
 
@@ -128,33 +129,12 @@ func (g *ClientGame) stepLocal(dt float64) {
 
 	// Swing locally for an immediate, body-following visual (server still does
 	// the real hit). Same rule as single-player, run on the client.
-	g.local.ClientControl(normalize(engine.Vector2{X: dx, Y: dy}), attack, dt)
+	g.local.ClientControl(core.Normalize(engine.Vector2{X: dx, Y: dy}), attack, dt)
 
 	select {
 	case g.outCh <- Msg{T: msgInput, Seq: cmd.seq, DX: cmd.dx, DY: cmd.dy, Attack: attack}:
 	default: // write goroutine busy; drop this frame's input rather than stall
 	}
-}
-
-// moveAxes reads the raw -1/0/+1 movement intent (stepPlayer normalizes it).
-func moveAxes() (dx, dy float64) {
-	if engine.IsActionPressed("move_left") {
-		dx--
-	}
-
-	if engine.IsActionPressed("move_right") {
-		dx++
-	}
-
-	if engine.IsActionPressed("move_up") {
-		dy--
-	}
-
-	if engine.IsActionPressed("move_down") {
-		dy++
-	}
-
-	return dx, dy
 }
 
 func (g *ClientGame) handleMsg(msg Msg) {
@@ -180,9 +160,9 @@ func (g *ClientGame) handleMsg(msg Msg) {
 // buildWorld lays out the floor from the server's seed and spawns the local
 // player into it, all on the welcome.
 func (g *ClientGame) buildWorld(seed int64, spawn engine.Vector2) {
-	g.local = game.NewNetPlayer(true)
+	g.local = player.NewNet(true)
 
-	scene := game.BuildClientFloor(seed, g.Camera, g.local)
+	scene := world.BuildClientFloor(seed, g.Camera, g.local)
 	g.local.Transform().Position = spawn
 	g.predict.Seed(spawn)
 
@@ -212,7 +192,7 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 
 	// Spawn a teammate's visual swing on the attack-counter edge (read from the
 	// raw snapshot, not the interpolator, so the discrete pulse isn't smoothed).
-	if p, ok := node.(*game.Player); ok {
+	if p, ok := node.(*player.Player); ok {
 		p.ClientApplySwing(msg.Atk, engine.Vector2{X: msg.FX, Y: msg.FY})
 	}
 }
