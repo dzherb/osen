@@ -227,6 +227,7 @@ func (p *Player) NetworkSnapshot() engine.Snapshot {
 			"fy":    p.facing.Y,
 			"atk":   float64(p.atkSeq),
 		},
+		Strings: map[string]string{"name": p.username},
 	}
 }
 

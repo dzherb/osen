@@ -72,7 +72,8 @@ type Server struct {
 	mu      sync.Mutex
 	clients map[string]*udpClient
 
-	lastIDs map[uint64]bool // ids broadcast last tick, for despawn diffing
+	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
+	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
 }
 
 // RunServer starts the authoritative headless co-op server on addr (blocks).
@@ -99,12 +100,13 @@ func RunServer(addr string) error {
 	eng.Scenes.Goto(world.BuildServerFloor(seed))
 
 	s := &Server{
-		eng:     eng,
-		conn:    conn,
-		addCh:   make(chan *player.Player, 16),
-		seed:    seed,
-		clients: make(map[string]*udpClient),
-		lastIDs: make(map[uint64]bool),
+		eng:       eng,
+		conn:      conn,
+		addCh:     make(chan *player.Player, 16),
+		seed:      seed,
+		clients:   make(map[string]*udpClient),
+		lastIDs:   make(map[uint64]bool),
+		announced: make(map[uint64]bool),
 	}
 
 	go s.readLoop()
@@ -206,67 +208,94 @@ func (s *Server) timeoutClients(now time.Time) {
 	for _, c := range gone {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
-		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.ID())}})
+		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
 		s.logAll(fmt.Sprintf("%s left", c.player.Username()), core.LogGlobal)
 	}
 }
 
 // broadcast sends a snapshot for every server-owned Synchronizable node and a
-// despawn for any id that was present last tick but is gone now (projectiles,
-// expired swings, players who left), all batched into one frame.
+// despawn for any persistent id that was present last tick but is gone now
+// (projectiles, expired swings, players who left). OneShot nodes (blood and
+// other fire-and-forget visuals) are announced exactly once at birth and never
+// despawned -- each client runs out their short life on its own. All batched
+// into one frame.
 func (s *Server) broadcast() {
-	var snaps []Msg
-
-	collectSnapshots(s.eng.Scenes.Root, &snaps)
-
-	cur := make(map[uint64]bool, len(snaps))
-	for _, m := range snaps {
-		cur[m.ID] = true
+	sc := snapCollector{
+		cur:       map[uint64]bool{},
+		seen:      map[uint64]bool{},
+		announced: s.announced,
 	}
+	sc.walk(s.eng.Scenes.Root)
 
+	s.announced = sc.seen // forget one-shots that have since expired
+
+	snaps := sc.out
 	for id := range s.lastIDs {
-		if !cur[id] {
+		if !sc.cur[id] {
 			snaps = append(snaps, Msg{T: msgDespawn, ID: id})
 		}
 	}
 
-	s.lastIDs = cur
+	s.lastIDs = sc.cur
 
 	if len(snaps) > 0 {
 		s.sendToAll(snaps)
 	}
 }
 
-// named is implemented by entities that carry a display name (players); the snap
-// stamps it so the client can show it. Keeps collectSnapshots type-agnostic.
-type named interface{ Username() string }
+// snapCollector walks the tree once, turning every server-authority
+// Synchronizable into a generic snap message. It's wholly type-agnostic: a node
+// reports its own Kind + Extra/Strings, so adding an entity touches the registry
+// and the entity, never this code.
+type snapCollector struct {
+	out       []Msg
+	cur       map[uint64]bool // persistent ids this tick (drives despawn diffing)
+	seen      map[uint64]bool // one-shot ids present this tick (becomes next announced)
+	announced map[uint64]bool // one-shot ids already sent (read-only this pass)
+}
 
-func collectSnapshots(n engine.Node, out *[]Msg) {
+func (sc *snapCollector) walk(n engine.Node) {
 	if sync, ok := n.(engine.Synchronizable); ok && sync.Authority() == engine.AuthorityServer {
-		snap := sync.NetworkSnapshot()
-		m := Msg{
-			T:     msgSnap,
-			Kind:  snap.Kind,
-			ID:    uint64(sync.ID()),
-			X:     snap.Pos.X,
-			Y:     snap.Pos.Y,
-			State: uint8(snap.Extra["state"]),
-			HP:    int(snap.Extra["hp"]),
-			Ack:   uint64(snap.Extra["ack"]),
-			FX:    snap.Extra["fx"],
-			FY:    snap.Extra["fy"],
-			Atk:   uint64(snap.Extra["atk"]),
+		id := uint64(sync.NetworkID())
+		if _, oneShot := n.(core.OneShot); oneShot {
+			sc.seen[id] = true
+			if !sc.announced[id] {
+				sc.out = append(sc.out, snapMsg(sync))
+			}
+		} else {
+			sc.cur[id] = true
+			sc.out = append(sc.out, snapMsg(sync))
 		}
-
-		if nm, ok := sync.(named); ok {
-			m.Name = nm.Username()
-		}
-
-		*out = append(*out, m)
 	}
 
 	for _, c := range n.Children() {
-		collectSnapshots(c, out)
+		sc.walk(c)
+	}
+}
+
+// snapMsg serializes a node's snapshot into the generic wire message, including
+// the network id of its parent so the client can rebuild the real tree (and a
+// child like blood follows its host). ParentID is 0 when the parent isn't a
+// networked node -- the client attaches those at the scene root.
+func snapMsg(sync engine.Synchronizable) Msg {
+	snap := sync.NetworkSnapshot()
+
+	var parentID uint64
+	if p, ok := sync.Parent().(engine.Synchronizable); ok &&
+		p.Authority() == engine.AuthorityServer {
+		parentID = uint64(p.NetworkID())
+	}
+
+	return Msg{
+		T:        msgSnap,
+		Kind:     snap.Kind,
+		ID:       uint64(sync.NetworkID()),
+		ParentID: parentID,
+		X:        snap.Pos.X,
+		Y:        snap.Pos.Y,
+		Rot:      snap.Rot,
+		Extra:    snap.Extra,
+		Strings:  snap.Strings,
 	}
 }
 

@@ -1,0 +1,73 @@
+package netcode
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"osen/engine"
+)
+
+// fakeSync is a minimal server-authority Synchronizable for the collector tests.
+type fakeSync struct {
+	engine.BaseNode
+
+	kind string
+}
+
+func (f *fakeSync) NetworkSnapshot() engine.Snapshot {
+	return engine.Snapshot{Kind: f.kind, Pos: f.Transform().Position}
+}
+func (f *fakeSync) ApplyNetworkSnapshot(engine.Snapshot) {}
+func (f *fakeSync) Authority() engine.Authority          { return engine.AuthorityServer }
+
+// fakeOneShot adds the OneShot marker (an embed would share BaseNode), so it's a
+// separate type rather than a flag.
+type fakeOneShot struct{ fakeSync }
+
+func (f *fakeOneShot) OneShot() {}
+
+// collect runs one broadcast pass over root, threading announced like the Server
+// does, and returns the snap kinds emitted plus the next announced set.
+func collect(
+	root engine.Node,
+	announced map[uint64]bool,
+) (kinds []string, nextAnnounced map[uint64]bool) {
+	sc := snapCollector{cur: map[uint64]bool{}, seen: map[uint64]bool{}, announced: announced}
+	sc.walk(root)
+
+	for _, m := range sc.out {
+		if m.T == msgSnap {
+			kinds = append(kinds, m.Kind)
+		}
+	}
+
+	return kinds, sc.seen
+}
+
+func TestSnapCollectorOneShotAnnouncedOnce(t *testing.T) {
+	t.Parallel()
+
+	root := engine.NewGroup()
+	root.AddChild(engine.InitNode(&fakeSync{kind: "player"})) // persistent: every tick
+	blood := engine.InitNode(&fakeOneShot{fakeSync{kind: "blood"}})
+	root.AddChild(blood)
+
+	// First pass: both the persistent node and the fresh one-shot are sent.
+	kinds, announced := collect(root, map[uint64]bool{})
+	assert.ElementsMatch(t, []string{"player", "blood"}, kinds)
+
+	// Second pass (one-shot still alive): only the persistent node is re-sent;
+	// the blood isn't announced again.
+	kinds, announced = collect(root, announced)
+	assert.Equal(t, []string{"player"}, kinds)
+	assert.Len(t, announced, 1, "live one-shot stays remembered")
+
+	// Once the one-shot leaves the tree, its id is pruned from announced, so the
+	// set can't grow without bound across a long session.
+	root.RemoveChild(blood)
+
+	kinds, announced = collect(root, announced)
+	assert.Equal(t, []string{"player"}, kinds)
+	assert.Empty(t, announced, "expired one-shot should be forgotten")
+}

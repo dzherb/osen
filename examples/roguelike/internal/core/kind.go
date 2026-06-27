@@ -18,4 +18,13 @@ const (
 	KindDasher  = "dasher"
 	KindShooter = "shooter"
 	KindShot    = "shot"
+	KindBlood   = "blood"
 )
+
+// OneShot marks a Synchronizable as fire-and-forget: the server replicates its
+// birth once and then never re-syncs or despawns it, because each machine runs
+// the same short deterministic life (a blood burst fading out). It's purely a
+// bandwidth optimization layered on the normal replication -- it does NOT affect
+// where the node ends up in the tree (that's the snapshot's parent id, like any
+// node), so removing it just makes the visual re-sync every tick.
+type OneShot interface{ OneShot() }

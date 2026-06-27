@@ -177,6 +177,9 @@ func (g *ClientGame) handleMsg(msg Msg) {
 // player into it, all on the welcome.
 func (g *ClientGame) buildWorld(seed int64, spawn engine.Vector2) {
 	g.local = player.NewNet(true)
+	g.local.SetNetworkID(
+		engine.NodeID(g.localID),
+	) // share the server's id, so others can parent to us
 
 	scene := world.BuildClientFloor(seed, g.Camera, g.local)
 	g.local.Transform().Position = spawn
@@ -193,25 +196,43 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 		return
 	}
 
+	snap := msgSnapshot(msg)
+
 	node, ok := g.spawned[msg.ID]
 	if !ok {
-		node, ok = g.spawnRemote(msg)
+		node, ok = g.spawnRemote(msg, snap)
 		if !ok {
 			return
 		}
+
+		if node == nil {
+			return // a one-shot: spawned and left to run its own life, not tracked
+		}
 	}
 
-	g.Network.Receive(node.ID(), g.Now(), engine.Snapshot{
-		Pos:   engine.Vector2{X: msg.X, Y: msg.Y},
-		Extra: map[string]float64{"state": float64(msg.State), "hp": float64(msg.HP)},
-	})
+	g.Network.Receive(node.ID(), g.Now(), snap)
 
 	// Teammate-only: apply the synced name (shown overhead) and spawn the visual
 	// swing on the attack-counter edge (read from the raw snapshot, not the
 	// interpolator, so the discrete pulse isn't smoothed).
 	if p, ok := node.(*player.Player); ok {
-		p.SetUsername(msg.Name)
-		p.ClientApplySwing(msg.Atk, engine.Vector2{X: msg.FX, Y: msg.FY})
+		p.SetUsername(snap.Strings["name"])
+		p.ClientApplySwing(
+			uint64(snap.Extra["atk"]),
+			engine.Vector2{X: snap.Extra["fx"], Y: snap.Extra["fy"]},
+		)
+	}
+}
+
+// msgSnapshot rebuilds the self-describing Snapshot from the wire message. The
+// node reads its own fields out of Extra/Strings, so the client never names them.
+func msgSnapshot(m Msg) engine.Snapshot {
+	return engine.Snapshot{
+		Kind:    m.Kind,
+		Pos:     engine.Vector2{X: m.X, Y: m.Y},
+		Rot:     m.Rot,
+		Extra:   m.Extra,
+		Strings: m.Strings,
 	}
 }
 
@@ -222,12 +243,19 @@ func (g *ClientGame) reconcileLocal(msg Msg) {
 		return
 	}
 
-	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, msg.Ack)
+	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, uint64(msg.Extra["ack"]))
 	g.local.Transform().Position = g.predict.Position()
-	g.local.ApplyNetHealth(msg.HP, msg.State != 0)
+	g.local.ApplyNetHealth(int(msg.Extra["hp"]), msg.Extra["state"] != 0)
 }
 
-func (g *ClientGame) spawnRemote(msg Msg) (engine.Node, bool) {
+// spawnRemote builds a node for a kind the registry knows, stamps it with the
+// server's network id, seeds it from the spawn snapshot, and attaches it under
+// its real parent (ParentID) -- so a child like blood follows its host the same
+// way it does on the server. A OneShot node (blood, telegraphs) is then left to
+// run and free itself: never interpolated or despawn-tracked, reported as
+// (nil, true). A persistent node is tracked and interpolated, and returned.
+// (nil, false) means an unknown kind.
+func (g *ClientGame) spawnRemote(msg Msg, snap engine.Snapshot) (engine.Node, bool) {
 	sync, ok := g.reg.Spawn(msg.Kind)
 	if !ok {
 		log.Println("unknown entity kind:", msg.Kind)
@@ -235,12 +263,33 @@ func (g *ClientGame) spawnRemote(msg Msg) (engine.Node, bool) {
 		return nil, false
 	}
 
-	sync.Transform().Position = engine.Vector2{X: msg.X, Y: msg.Y}
-	g.Scenes.Current().AddChild(sync)
+	sync.SetNetworkID(engine.NodeID(msg.ID))
+	sync.ApplyNetworkSnapshot(snap) // seed local position/params before Ready
+	g.parentFor(msg.ParentID).AddChild(sync)
+
+	// OneShot is a pure optimization: spawned once, runs its own deterministic
+	// life, never re-synced or despawned -- so it isn't tracked or interpolated.
+	// Its parenting came from ParentID above, exactly like a persistent node's.
+	if _, oneShot := sync.(core.OneShot); oneShot {
+		return nil, true
+	}
+
 	g.spawned[msg.ID] = sync
 	g.Network.Register(sync)
 
 	return sync, true
+}
+
+// parentFor resolves a snapshot's ParentID to the node to attach under: the
+// referenced networked node if we have it, else the scene root.
+func (g *ClientGame) parentFor(parentID uint64) engine.Node {
+	if parentID != 0 {
+		if p, ok := g.spawned[parentID]; ok {
+			return p
+		}
+	}
+
+	return g.Scenes.Current()
 }
 
 func (g *ClientGame) despawn(serverID uint64) {

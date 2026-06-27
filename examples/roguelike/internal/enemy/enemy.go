@@ -148,9 +148,12 @@ func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
 
 	e.kbVel = knockback
 
-	if parent := e.Parent(); parent != nil {
-		spawnBlood(parent, e.Transform().Position, knockback)
-	}
+	// Hang the blood off the enemy itself so the spray rides the body while the
+	// knockback slides it. In single-player it just renders; in co-op it's a
+	// OneShot Synchronizable the server replicates (anchored to this enemy) to
+	// every client. Same call either way -- gameplay never sees the network. A
+	// harder hit bleeds more.
+	e.QueueAddChild(NewBloodBurst(knockback, float64(dmg)))
 }
 
 func (e *Enemy) Update(dt float64) {

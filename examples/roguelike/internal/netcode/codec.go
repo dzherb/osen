@@ -35,29 +35,29 @@ const (
 
 var errShortPacket = errors.New("net: truncated packet")
 
-// Msg is the in-memory message; the wire form is the compact binary above. One
-// uniform snap layout carries every entity kind -- a touch wasteful per packet,
-// but it keeps the codec branch-free. ponytail: split per-kind snaps only if
-// bandwidth ever matters.
+// Msg is the in-memory message; the wire form is the compact binary above. A
+// snap is fully self-describing -- Kind + Pos + Rot + the node's own Extra/
+// Strings maps -- so a node syncs any new field by adding a map key, and the
+// codec never grows a case for it. ponytail: the maps cost a few bytes of key
+// text per packet; intern keys to ids only if bandwidth ever matters.
 type Msg struct {
-	T      string
-	ID     uint64  // entity id (snap/despawn)
-	YourID uint64  // welcome: the id of your own player
-	Kind   string  // snap: entity kind
-	X, Y   float64 // position (snap/welcome)
-	DX, DY float64 // input: movement intent
-	Seq    uint64  // input: command sequence number
-	Ack    uint64  // player snap: last input seq the server applied
-	State  uint8   // snap: view state (enemy colour, player i-frames)
-	HP     int     // player snap: current health (for the HUD)
-	Attack bool    // input: attack pressed this frame
-	Seed   int64   // welcome: floor-generation seed (shared layout)
-	FX, FY float64 // player snap: facing (so a client's visual swing aims right)
-	Atk    uint64  // player snap: swing counter (clients edge-detect to swing)
+	T        string
+	ID       uint64  // entity network id (snap/despawn)
+	ParentID uint64  // snap: network id of the parent node (0 = scene root)
+	YourID   uint64  // welcome: the id of your own player
+	Kind     string  // snap: entity kind
+	X, Y     float64 // position (snap/welcome), relative to the parent
+	Rot      float64 // snap: rotation
+	DX, DY   float64 // input: movement intent
+	Seq      uint64  // input: command sequence number
+	Attack   bool    // input: attack pressed this frame
+	Seed     int64   // welcome: floor-generation seed (shared layout)
 
 	Text    string // log: the line text
 	LogKind uint8  // log: recipient scope / colour (core.LogKind)
-	Name    string // player snap: display name (empty for non-player entities)
+
+	Extra   map[string]float64 // snap: node's numeric synced fields
+	Strings map[string]string  // snap: node's text synced fields (e.g. name)
 }
 
 func encodeFrame(msgs []Msg) []byte {
@@ -81,19 +81,7 @@ func appendMsg(b []byte, m Msg) []byte {
 
 		return appendU64(b, uint64(m.Seed))
 	case msgSnap:
-		b = append(b, pktSnap)
-		b = appendStr(b, m.Kind)
-		b = appendU64(b, m.ID)
-		b = appendF64(b, m.X)
-		b = appendF64(b, m.Y)
-		b = append(b, m.State)
-		b = appendU16(b, clampHP(m.HP))
-		b = appendU64(b, m.Ack)
-		b = appendF64(b, m.FX)
-		b = appendF64(b, m.FY)
-		b = appendU64(b, m.Atk)
-
-		return appendStr(b, m.Name)
+		return appendSnap(b, m)
 	case msgDespawn:
 		b = append(b, pktDespawn)
 
@@ -113,6 +101,21 @@ func appendMsg(b []byte, m Msg) []byte {
 	default:
 		return b
 	}
+}
+
+// appendSnap writes the self-describing snap body (the mirror of decodeSnap).
+// Split out so appendMsg's switch stays small.
+func appendSnap(b []byte, m Msg) []byte {
+	b = append(b, pktSnap)
+	b = appendStr(b, m.Kind)
+	b = appendU64(b, m.ID)
+	b = appendU64(b, m.ParentID)
+	b = appendF64(b, m.X)
+	b = appendF64(b, m.Y)
+	b = appendF64(b, m.Rot)
+	b = appendFloats(b, m.Extra)
+
+	return appendStrings(b, m.Strings)
 }
 
 func decodeFrame(data []byte) ([]Msg, error) {
@@ -159,32 +162,19 @@ func decodeFrame(data []byte) ([]Msg, error) {
 	return msgs, nil
 }
 
-// decodeSnap reads the uniform snap body (everything after the tag). Split out so
-// decodeFrame's switch stays small.
+// decodeSnap reads the self-describing snap body (everything after the tag).
+// Split out so decodeFrame's switch stays small.
 func decodeSnap(c *cursor) Msg {
 	m := Msg{T: msgSnap}
 	m.Kind = c.str()
 	m.ID = c.u64()
+	m.ParentID = c.u64()
 	m.X, m.Y = c.f64(), c.f64()
-	m.State = c.u8()
-	m.HP = int(c.u16())
-	m.Ack = c.u64()
-	m.FX, m.FY = c.f64(), c.f64()
-	m.Atk = c.u64()
-	m.Name = c.str()
+	m.Rot = c.f64()
+	m.Extra = c.floats()
+	m.Strings = c.strings()
 
 	return m
-}
-
-func clampHP(hp int) uint16 {
-	switch {
-	case hp < 0:
-		return 0
-	case hp > math.MaxUint16:
-		return math.MaxUint16
-	default:
-		return uint16(hp)
-	}
 }
 
 func boolByte(v bool) byte {
@@ -196,13 +186,36 @@ func boolByte(v bool) byte {
 }
 
 func appendU64(b []byte, v uint64) []byte  { return binary.LittleEndian.AppendUint64(b, v) }
-func appendU16(b []byte, v uint16) []byte  { return binary.LittleEndian.AppendUint16(b, v) }
 func appendF64(b []byte, v float64) []byte { return appendU64(b, math.Float64bits(v)) }
 
 // appendStr writes a 1-byte-length-prefixed string. Kind tags are short ASCII,
 // so a byte length is plenty; the codec never needs to know the kinds themselves.
 func appendStr(b []byte, s string) []byte {
 	return append(append(b, byte(len(s))), s...)
+}
+
+// appendFloats writes a 1-byte-count-prefixed string->float map (a snapshot's
+// Extra). Order isn't preserved, which is fine: the map is read back by key.
+func appendFloats(b []byte, m map[string]float64) []byte {
+	b = append(b, byte(len(m)))
+	for k, v := range m {
+		b = appendStr(b, k)
+		b = appendF64(b, v)
+	}
+
+	return b
+}
+
+// appendStrings writes a 1-byte-count-prefixed string->string map (a snapshot's
+// Strings), each value length-prefixed like a Kind tag.
+func appendStrings(b []byte, m map[string]string) []byte {
+	b = append(b, byte(len(m)))
+	for k, v := range m {
+		b = appendStr(b, k)
+		b = appendStr(b, v)
+	}
+
+	return b
 }
 
 // cursor reads fixed-size fields, latching err on underrun so a truncated or
@@ -228,19 +241,6 @@ func (c *cursor) u8() byte {
 	return v
 }
 
-func (c *cursor) u16() uint16 {
-	if c.err || c.i+2 > len(c.b) {
-		c.err = true
-
-		return 0
-	}
-
-	v := binary.LittleEndian.Uint16(c.b[c.i:])
-	c.i += 2
-
-	return v
-}
-
 func (c *cursor) u64() uint64 {
 	if c.err || c.i+8 > len(c.b) {
 		c.err = true
@@ -255,6 +255,39 @@ func (c *cursor) u64() uint64 {
 }
 
 func (c *cursor) f64() float64 { return math.Float64frombits(c.u64()) }
+
+// floats reads a 1-byte-count-prefixed string->float map. Returns nil for an
+// empty map so a fieldless snap round-trips to nil, not an empty map.
+func (c *cursor) floats() map[string]float64 {
+	n := int(c.u8())
+	if n == 0 {
+		return nil
+	}
+
+	m := make(map[string]float64, n)
+	for range n {
+		k := c.str()
+		m[k] = c.f64()
+	}
+
+	return m
+}
+
+// strings reads a 1-byte-count-prefixed string->string map (nil when empty).
+func (c *cursor) strings() map[string]string {
+	n := int(c.u8())
+	if n == 0 {
+		return nil
+	}
+
+	m := make(map[string]string, n)
+	for range n {
+		k := c.str()
+		m[k] = c.str()
+	}
+
+	return m
+}
 
 // str reads a 1-byte-length-prefixed string, latching err on underrun.
 func (c *cursor) str() string {
