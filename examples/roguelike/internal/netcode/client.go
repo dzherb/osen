@@ -26,17 +26,18 @@ const joinRetry = 100 * time.Millisecond
 type ClientGame struct {
 	*engine.Engine
 
-	reg     *engine.SpawnRegistry
-	localID uint64
-	joined  atomic.Bool
-	spawned map[uint64]engine.Node
-	local   *player.Player
-	predict inputPredictor
-	log     *world.GameLog   // server log lines (joins/deaths) render here
-	menu    *world.PauseMenu // gameplay input is blocked while it's open
-	conn    net.Conn
-	inCh    chan Msg
-	outCh   chan Msg
+	reg       *engine.SpawnRegistry
+	localID   uint64
+	joined    atomic.Bool
+	spawned   map[uint64]engine.Node
+	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
+	local     *player.Player
+	predict   inputPredictor
+	log       *world.GameLog   // server log lines (joins/deaths) render here
+	menu      *world.PauseMenu // gameplay input is blocked while it's open
+	conn      net.Conn
+	inCh      chan Msg
+	outCh     chan Msg
 }
 
 // RunClient connects to a co-op server at addr and runs the ebiten client
@@ -73,15 +74,16 @@ func RunClient(addr string) error {
 	eng.Scenes.Persistent.AddChild(gameLog)
 
 	g := &ClientGame{
-		Engine:  eng,
-		reg:     ClientRegistry(),
-		spawned: make(map[uint64]engine.Node),
-		predict: newInputPredictor(stepPlayer),
-		log:     gameLog,
-		menu:    menu,
-		conn:    conn,
-		inCh:    make(chan Msg, 256),
-		outCh:   make(chan Msg, 64),
+		Engine:    eng,
+		reg:       ClientRegistry(),
+		spawned:   make(map[uint64]engine.Node),
+		despawned: make(map[uint64]float64),
+		predict:   newInputPredictor(stepPlayer),
+		log:       gameLog,
+		menu:      menu,
+		conn:      conn,
+		inCh:      make(chan Msg, 256),
+		outCh:     make(chan Msg, 64),
 	}
 
 	go g.writeLoop()
@@ -200,6 +202,10 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 
 	node, ok := g.spawned[msg.ID]
 	if !ok {
+		if g.recentlyDespawned(msg.ID) {
+			return // a snapshot that lost the race with this id's despawn; don't resurrect it
+		}
+
 		node, ok = g.spawnRemote(msg, snap)
 		if !ok {
 			return
@@ -263,9 +269,17 @@ func (g *ClientGame) spawnRemote(msg Msg, snap engine.Snapshot) (engine.Node, bo
 		return nil, false
 	}
 
+	parent, ok := g.parentFor(msg.ParentID)
+	if !ok {
+		// The node declares a parent we don't have (lost/reordered spawn). Drop it
+		// rather than mis-place it at the root: a persistent node's next snapshot
+		// re-spawns it once the parent is known; a one-shot is a rare missed visual.
+		return nil, false
+	}
+
 	sync.SetNetworkID(engine.NodeID(msg.ID))
 	sync.ApplyNetworkSnapshot(snap) // seed local position/params before Ready
-	g.parentFor(msg.ParentID).AddChild(sync)
+	parent.AddChild(sync)
 
 	// OneShot is a pure optimization: spawned once, runs its own deterministic
 	// life, never re-synced or despawned -- so it isn't tracked or interpolated.
@@ -280,19 +294,24 @@ func (g *ClientGame) spawnRemote(msg Msg, snap engine.Snapshot) (engine.Node, bo
 	return sync, true
 }
 
-// parentFor resolves a snapshot's ParentID to the node to attach under: the
-// referenced networked node if we have it, else the scene root.
-func (g *ClientGame) parentFor(parentID uint64) engine.Node {
-	if parentID != 0 {
-		if p, ok := g.spawned[parentID]; ok {
-			return p
-		}
+// parentFor resolves a snapshot's ParentID to the node to attach under. A zero
+// parent is the scene root. A non-zero parent we don't have yet returns false,
+// telling the caller to drop the spawn (don't mis-place a child at the root).
+func (g *ClientGame) parentFor(parentID uint64) (engine.Node, bool) {
+	if parentID == 0 {
+		return g.Scenes.Current(), true
 	}
 
-	return g.Scenes.Current()
+	p, ok := g.spawned[parentID]
+
+	return p, ok
 }
 
 func (g *ClientGame) despawn(serverID uint64) {
+	// Remember it even if we never spawned it: a despawn can outrun a node's last
+	// (or only) snapshot, and recentlyDespawned must still block that late spawn.
+	g.rememberDespawn(serverID)
+
 	node, ok := g.spawned[serverID]
 	if !ok {
 		return
@@ -301,6 +320,28 @@ func (g *ClientGame) despawn(serverID uint64) {
 	g.Network.Unregister(node.ID())
 	node.QueueFree()
 	delete(g.spawned, serverID)
+}
+
+// rememberDespawn records a despawned network id and sweeps entries past the
+// memory window. Network ids are never reused, so a stale entry can only ever
+// cost a little memory, never block a real spawn.
+func (g *ClientGame) rememberDespawn(id uint64) {
+	now := g.Now()
+	g.despawned[id] = now
+
+	for old, at := range g.despawned {
+		if now-at > despawnMemory {
+			delete(g.despawned, old)
+		}
+	}
+}
+
+// recentlyDespawned reports whether id was despawned within the memory window --
+// i.e. a snapshot for it now is a reordered straggler to be ignored.
+func (g *ClientGame) recentlyDespawned(id uint64) bool {
+	at, ok := g.despawned[id]
+
+	return ok && g.Now()-at <= despawnMemory
 }
 
 // writeLoop sends inputs once joined, re-sending a join until then.

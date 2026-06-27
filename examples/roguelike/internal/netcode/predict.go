@@ -12,6 +12,13 @@ const (
 	interpDelay = 0.08 // client renders this many seconds behind for smoothing
 
 	maxPending = 1024 // caps the unacked-input buffer (only hit under total loss)
+
+	// despawnMemory is how long the client remembers a despawned network id and
+	// ignores late snapshots for it -- long enough to cover any UDP reorder/jitter
+	// window, after which no legitimate snapshot for that id can arrive (ids are
+	// never reused). Stops a reordered "snapshot after despawn" from resurrecting
+	// a ghost.
+	despawnMemory = 2.0 // seconds
 )
 
 // stepPlayer integrates one command into a position -- the shared movement rule.
