@@ -64,7 +64,7 @@ func (e *Engine) drawDebug(screen *ebiten.Image) {
 	walk(e.Scenes.Root, func(n Node) {
 		p := n.GlobalTransform().Position
 		key := [2]int{int(math.Round(p.X)), int(math.Round(p.Y))}
-		drawDebugText(screen, debugLabel(n), p.X, p.Y+float64(stacked[key]*debugStagger))
+		drawDebugText(screen, DebugLabel(n), p.X, p.Y+float64(stacked[key]*debugStagger))
 		stacked[key]++
 	})
 
@@ -93,9 +93,19 @@ func debugLineHeight() float64 {
 	return m.HAscent + m.HDescent + m.HLineGap
 }
 
-// debugLabel is the text drawn over a node: its DebugInfo() if it implements
-// DebugInfoer, else "Name ID:id" (or just "ID:id" when unnamed).
-func debugLabel(n Node) string {
+// DebugLabel computes the text the overlay draws over a node. It's a package
+// variable so a game can replace the default labelling for every node at once --
+// e.g. append network ids or a one-shot tag that the engine has no business
+// knowing about. Wrap DefaultDebugLabel to keep the built-in text and add to it:
+//
+//	engine.DebugLabel = func(n engine.Node) string {
+//		return engine.DefaultDebugLabel(n) + fmt.Sprintf(" net:%d", n.NetworkID())
+//	}
+var DebugLabel = DefaultDebugLabel //nolint:gochecknoglobals
+
+// DefaultDebugLabel is the built-in per-node label: its DebugInfo() if it
+// implements DebugInfoer, else "Name ID:id" (or just "ID:id" when unnamed).
+func DefaultDebugLabel(n Node) string {
 	if d, ok := n.(DebugInfoer); ok {
 		return d.DebugInfo()
 	}

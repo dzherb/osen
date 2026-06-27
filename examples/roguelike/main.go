@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/netcode"
 	"osen/examples/roguelike/internal/world"
 )
@@ -29,6 +30,9 @@ func main() {
 	// server never reads them, so binding there is harmless).
 	bindGameplay()
 	bindMenu()
+
+	// Show each node's network identity in the debug overlay (server never draws).
+	engine.DebugLabel = core.DebugLabel
 
 	var err error
 
