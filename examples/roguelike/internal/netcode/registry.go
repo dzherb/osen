@@ -17,7 +17,10 @@ func ClientRegistry() *engine.SpawnRegistry {
 
 	reg.Register(core.KindPlayer, func() engine.Synchronizable { return player.NewNet(false) })
 	reg.Register(core.KindShot, func() engine.Synchronizable { return enemy.NewNetProjectile() })
-	reg.Register(core.KindBlood, func() engine.Synchronizable { return enemy.NewNetBlood() })
+	reg.Register(
+		core.KindBlood,
+		func() engine.Synchronizable { return enemy.NewBloodBurst(engine.Vector2{}, 0) },
+	)
 
 	for _, k := range enemy.Kinds {
 		tag := k.Tag

@@ -20,3 +20,8 @@ func (r NetRole) IsServer() bool              { return r.auth == engine.Authorit
 
 // SetServer marks this entity authoritative (simulated, not interpolated).
 func (r *NetRole) SetServer() { r.auth = engine.AuthorityServer }
+
+// SetRemote marks this entity a drawn-only client copy (interpolated, not
+// simulated). The client spawn path calls this on every node it builds from a
+// snapshot, so net constructors no longer have to reset the role themselves.
+func (r *NetRole) SetRemote() { r.auth = engine.AuthorityRemote }

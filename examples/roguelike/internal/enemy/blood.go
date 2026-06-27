@@ -64,17 +64,6 @@ func NewBloodBurst(dir engine.Vector2, intensity float64) *BloodBurst {
 	return b
 }
 
-// NewNetBlood is the SpawnRegistry constructor (client): an empty burst the spawn
-// snapshot seeds (ApplyNetworkSnapshot) before it sprays, so a remote burst looks
-// exactly like a local one.
-func NewNetBlood() *BloodBurst {
-	b := engine.InitNode(&BloodBurst{intensity: 1})
-	b.SetZIndex(core.ZBlood)
-	b.SetName("Blood")
-
-	return b
-}
-
 // Ready generates the flecks from the seeded dir/intensity. Skipped on the
 // headless server: it keeps no visuals, just lives out bloodLife so its spawn is
 // broadcast before it expires.

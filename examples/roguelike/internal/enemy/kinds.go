@@ -64,10 +64,7 @@ func NewShooter() *Enemy { return New(Shooter) }
 func NewNet(tag string) (*Enemy, bool) {
 	for _, k := range Kinds {
 		if k.Tag == tag {
-			e := New(k)
-			e.NetRole = core.NetRole{} // remote: zero value
-
-			return e, true
+			return New(k), true // client spawn path flips it remote
 		}
 	}
 

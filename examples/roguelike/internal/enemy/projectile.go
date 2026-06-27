@@ -39,22 +39,17 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 	p.SetZIndex(core.ZShot)
 	p.SetName("Projectile")
 
-	if !core.Headless {
-		p.AddChild(engine.NewSprite(projectileImage()))
-	}
+	core.AttachSprite(p, projectileImage)
 
 	return p
 }
 
-// NewNetProjectile builds the client-side copy of an enemy shot: drawn at its
-// interpolated position, no flight or collision logic (the server owns those).
+// NewNetProjectile builds the client-side copy of an enemy shot (registry
+// constructor): the same node with zero flight params -- the spawn snapshot
+// seeds position and the client spawn path flips it remote, so it's drawn at its
+// interpolated position with no flight or collision logic.
 func NewNetProjectile() *Projectile {
-	p := engine.InitNode(&Projectile{}) // remote: zero-value NetRole
-	p.SetZIndex(core.ZShot)
-	p.SetName("Projectile")
-	p.AddChild(engine.NewSprite(projectileImage()))
-
-	return p
+	return newProjectile(engine.Vector2{}, engine.Vector2{})
 }
 
 func (p *Projectile) Shape() engine.Shape {

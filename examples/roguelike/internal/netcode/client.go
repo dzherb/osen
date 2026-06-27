@@ -278,6 +278,14 @@ func (g *ClientGame) spawnRemote(msg Msg, snap engine.Snapshot) (engine.Node, bo
 	}
 
 	sync.SetNetworkID(engine.NodeID(msg.ID))
+
+	// Everything spawned from a snapshot is a drawn-only client copy. Stamp it
+	// remote here, once, so net constructors don't each reset the role (blood,
+	// authoritative-by-design, has no SetRemote and stays server).
+	if r, ok := sync.(interface{ SetRemote() }); ok {
+		r.SetRemote()
+	}
+
 	sync.ApplyNetworkSnapshot(snap) // seed local position/params before Ready
 	parent.AddChild(sync)
 
