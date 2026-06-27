@@ -1,8 +1,10 @@
 package player
 
 import (
+	"embed"
 	"image/color"
 	"math"
+	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -10,9 +12,28 @@ import (
 	"osen/examples/roguelike/internal/core"
 )
 
-// Player visual identity (not gameplay -- stays const).
+// Player visual identity (not gameplay -- stays const). The art is a tall
+// side-view character drawn top-down (Stardew/Isaac style): the player node's
+// origin is its FEET, the sprite is a child scaled down and shifted up so the
+// feet land on that origin, and the "solid" collision is a short box at the feet
+// -- not the whole body.
 const (
-	playerSize = 24
+	artH = 310.0 // source sprite height (all frames are 114x310)
+
+	spriteH     = 64.0           // on-screen height of the drawn character
+	spriteScale = spriteH / artH // ~0.21
+
+	// Feet collision: roughly the body's width, short in height. The node origin
+	// is the centre of this box.
+	footprintW = 24.0
+	footprintH = 14.0
+
+	// The sprite is centre-pivoted, so shift it up by half its height (minus half
+	// the feet box) to seat the feet on the origin.
+	spriteYOffset = -(spriteH/2 - footprintH/2)
+
+	walkFPS     = 8.0 // walk-cycle frames per second
+	walkMoveEps = 0.4 // per-frame position delta (world px) that counts as moving
 
 	blinkHz  = 4.0  // flashes per second while invulnerable
 	blinkMin = 0.35 // dimmest opacity during a flash
@@ -24,21 +45,79 @@ const (
 // name (the font is fixed-width, so len*advance is exact enough).
 const nameCharW = 7
 
-var (
-	playerColor = color.RGBA{R: 80, G: 180, B: 255, A: 255} //nolint:gochecknoglobals // you
-	peerColor   = color.RGBA{
-		R: 120,
-		G: 230,
-		B: 140,
-		A: 255,
-	} //nolint:gochecknoglobals // co-op teammates
-	nameColor = color.RGBA{
-		R: 235,
-		G: 235,
-		B: 245,
-		A: 255,
-	} //nolint:gochecknoglobals // overhead name
+var nameColor = color.RGBA{ //nolint:gochecknoglobals // overhead name
+	R: 235,
+	G: 235,
+	B: 245,
+	A: 255,
+}
+
+//go:embed assets/*.png
+var playerAssets embed.FS //nolint:gochecknoglobals
+
+// facing4 buckets a facing vector into one of the four art directions.
+type facing4 int
+
+const (
+	faceDown facing4 = iota
+	faceUp
+	faceLeft
+	faceRight
 )
+
+// walkSeq is the step cycle: idle, step, idle, other-step -- reads as a natural
+// two-step walk passing through the neutral pose between strides. Indexes into a
+// direction's [idle, walk1, walk2] frame triple.
+var walkSeq = [4]int{0, 1, 0, 2} //nolint:gochecknoglobals
+
+// playerFrames are the 12 sprites (4 dirs x idle/walk1/walk2), decoded once and
+// shared by every Player. Loaded lazily, only when a sprite is actually built --
+// never on the headless server, which makes no sprites and touches no GPU.
+var (
+	framesOnce   sync.Once                    //nolint:gochecknoglobals
+	playerFrames map[facing4][3]*ebiten.Image //nolint:gochecknoglobals
+)
+
+func loadPlayerFrames() map[facing4][3]*ebiten.Image {
+	framesOnce.Do(func() {
+		playerFrames = map[facing4][3]*ebiten.Image{
+			faceDown:  loadDir("down"),
+			faceUp:    loadDir("up"),
+			faceLeft:  loadDir("left"),
+			faceRight: loadDir("right"),
+		}
+	})
+
+	return playerFrames
+}
+
+// loadDir decodes a direction's idle/walk1/walk2 frames (e.g. down.png /
+// down1.png / down2.png).
+func loadDir(name string) [3]*ebiten.Image {
+	return [3]*ebiten.Image{
+		engine.MustLoadImage(playerAssets, "assets/"+name+".png"),
+		engine.MustLoadImage(playerAssets, "assets/"+name+"1.png"),
+		engine.MustLoadImage(playerAssets, "assets/"+name+"2.png"),
+	}
+}
+
+// facingToDir picks the art direction for an aim vector: left/right dominate when
+// the horizontal component is larger, else up (negative y) / down.
+func facingToDir(v engine.Vector2) facing4 {
+	if math.Abs(v.X) >= math.Abs(v.Y) {
+		if v.X < 0 {
+			return faceLeft
+		}
+
+		return faceRight
+	}
+
+	if v.Y < 0 {
+		return faceUp
+	}
+
+	return faceDown
+}
 
 // Player is a kinematic top-down actor: it embeds RigidBody so PhysicsWorld
 // moves it by velocity and stops it at walls, CollisionState (drives PvP
@@ -62,7 +141,14 @@ type Player struct {
 	facing   engine.Vector2 // unit aim direction; defaults to right
 	kbVel    engine.Vector2 // decaying knockback impulse, added on top of input
 	attackCD float64
-	sprite   *engine.Sprite // kept to flash opacity during i-frames
+	sprite   *engine.Sprite // kept to flash opacity (i-frames) and swap walk frames
+
+	// Walk animation: the shared frame table plus this player's cycle position.
+	// animPos is last frame's position, so on-screen movement drives walk vs idle.
+	frames   map[facing4][3]*ebiten.Image
+	animPos  engine.Vector2
+	animAcc  float64
+	animStep int
 
 	room   engine.Node // which room the player is in (drives the camera); world.*Room
 	doorCD float64     // cooldown after a transition, so doors don't immediately re-fire
@@ -90,8 +176,17 @@ func New() *Player {
 	p.SetServer() // authoritative (server / single-player); NewNet flips to remote
 
 	p.sprite = core.AttachSprite(p, func() *ebiten.Image {
-		return core.SolidImage(playerSize, playerColor)
+		p.frames = loadPlayerFrames()
+
+		return p.frames[faceDown][0]
 	})
+
+	// Scale the tall art down and seat its feet on the node origin (the feet box).
+	if p.sprite != nil {
+		st := p.sprite.Transform()
+		st.Scale = engine.Vector2{X: spriteScale, Y: spriteScale}
+		st.Position = engine.Vector2{Y: spriteYOffset}
+	}
 
 	p.fsm.Start(p, statePlayerAlive)
 	p.SetName("Player")
@@ -110,7 +205,6 @@ func NewNet(local bool) *Player {
 		p.SetName("You")
 	} else {
 		p.SetName("Peer")
-		p.recolor(peerColor)
 		p.showName = true // teammates show their name overhead; you don't
 	}
 
@@ -130,7 +224,7 @@ func (p *Player) Username() string { return p.username }
 func (p *Player) SetUsername(name string) { p.username = name }
 
 func (p *Player) Shape() engine.Shape {
-	return engine.RectShape{HalfWidth: playerSize / 2, HalfHeight: playerSize / 2}
+	return engine.RectShape{HalfWidth: footprintW / 2, HalfHeight: footprintH / 2}
 }
 
 // Layer/Mask drop to 0 once dead so the corpse leaves collision entirely --
@@ -167,20 +261,20 @@ func (p *Player) Shove(impulse engine.Vector2) { p.kbVel = impulse }
 func (p *Player) Update(dt float64) {
 	if p.IsServer() {
 		p.fsm.Tick(p, dt) // simulate (server / single-player)
+	} else {
+		// Client render: position is driven externally (prediction/interpolation);
+		// here we only reflect synced state -- blink during i-frames, sink to the
+		// corpse layer on death. Tick the i-frame timer down locally so the blink
+		// phase advances (ApplyNetHealth re-arms it from the server's on/off state).
+		p.TickInvuln(dt)
+		p.updateBlink()
 
-		return
+		if p.IsDead() {
+			p.SetZIndex(core.ZCorpse)
+		}
 	}
 
-	// Client render: position is driven externally (prediction/interpolation);
-	// here we only reflect synced state -- blink during i-frames, sink to the
-	// corpse layer on death. Tick the i-frame timer down locally so the blink
-	// phase advances (ApplyNetHealth re-arms it from the server's on/off state).
-	p.TickInvuln(dt)
-	p.updateBlink()
-
-	if p.IsDead() {
-		p.SetZIndex(core.ZCorpse)
-	}
+	p.animate(dt)
 }
 
 // --- Room tracking ----------------------------------------------------------
@@ -299,21 +393,13 @@ func (p *Player) Draw(screen *ebiten.Image) {
 
 	gt := p.GlobalTransform()
 	width := float64(len(p.username) * nameCharW)
-	topOfBody := gt.Position.Y - (playerSize/2)*gt.Scale.Y
+	topOfBody := gt.Position.Y - spriteH*gt.Scale.Y // origin is the feet; head ~spriteH up
 
 	engine.DrawText(screen, p.username, engine.TextOptions{
 		X:     gt.Position.X - width/2,
 		Y:     topOfBody - 16, // ~one line above the head
 		Color: nameColor,
 	})
-}
-
-func (p *Player) recolor(c color.RGBA) {
-	if p.sprite == nil {
-		return
-	}
-
-	p.sprite.Image = core.SolidImage(playerSize, c)
 }
 
 // Player states. Singletons; per-player data lives on the Player.
@@ -398,6 +484,36 @@ func (p *Player) attack() {
 	hb.Transform().Position = p.facing.Scale(p.Stats.AttackReach)
 
 	p.QueueAddChild(hb)
+}
+
+// animate drives the walk/idle sprite from facing and whether the body actually
+// moved this frame (on-screen position delta, so it reads the same for the
+// server sim, the predicted local player, and an interpolated teammate). No-op
+// on the headless server, which builds no sprite.
+func (p *Player) animate(dt float64) {
+	if p.sprite == nil {
+		return
+	}
+
+	set := p.frames[facingToDir(p.facing)]
+
+	pos := p.Transform().Position
+	moving := !p.IsDead() && pos.Sub(p.animPos).Length() > walkMoveEps
+	p.animPos = pos
+
+	if !moving {
+		p.animAcc = 0
+		p.animStep = 0
+		p.sprite.Image = set[0] // idle pose for the current facing
+
+		return
+	}
+
+	p.animAcc += dt * walkFPS
+	steps := int(p.animAcc)
+	p.animAcc -= float64(steps)
+	p.animStep = (p.animStep + steps) % len(walkSeq)
+	p.sprite.Image = set[walkSeq[p.animStep]]
 }
 
 // updateBlink flashes the player's sprite opacity while i-frames are active, then
