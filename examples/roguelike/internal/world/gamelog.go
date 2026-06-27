@@ -134,6 +134,9 @@ func newDeathWatcher(p *player.Player, log *GameLog) *DeathWatcher {
 func (w *DeathWatcher) Update(float64) {
 	if !w.announced && w.player.IsDead() {
 		w.announced = true
-		w.log.Push("You died", core.LogPersonal)
+		// Single-player: only the victim (you), so no global line.
+		core.AnnounceDeath(w.player.Username(), func(text string) {
+			w.log.Push(text, core.LogPersonal)
+		}, nil)
 	}
 }

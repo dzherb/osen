@@ -151,29 +151,59 @@ func (s *Server) gameLoop() {
 // detected via udpClient.dead so a corpse (which stays in the tree) is announced
 // once, not every tick.
 func (s *Server) announceDeaths() {
-	var dead []string
+	var dead []*udpClient
 
 	s.mu.Lock()
 
 	for _, c := range s.clients {
 		if c.player.IsDead() && !c.dead {
 			c.dead = true
-			dead = append(dead, c.player.Username())
+			dead = append(dead, c)
 		}
 	}
 
 	s.mu.Unlock()
 
-	for _, name := range dead {
-		s.logAll(fmt.Sprintf("%s died", name), core.LogGlobal)
+	// Same rule as single-player (core.AnnounceDeath): the victim gets the personal
+	// "You died", everyone else the global line. Here the sinks are network sends,
+	// and the victim is simply not sent the global -- nothing for the client to
+	// skip. This is the one place that knows each player's addr.
+	for _, c := range dead {
+		core.AnnounceDeath(c.player.Username(),
+			func(text string) { s.logTo(c.addr, text, core.LogPersonal) },
+			func(text string) { s.logExcept(c.addr, text, core.LogGlobal) })
 	}
 }
 
-// logAll broadcasts a global game-log line to every connected client. A personal
-// line is the same Msg with core.LogPersonal sent to one addr (WriteToUDP), so
-// only that player sees it -- the recipient-scope seam.
+// logAll broadcasts a game-log line to every connected client.
 func (s *Server) logAll(text string, kind core.LogKind) {
-	s.sendToAll([]Msg{{T: msgLog, Text: text, LogKind: uint8(kind)}})
+	s.sendToAll(logFrame(text, kind))
+}
+
+// logTo sends a game-log line to one client (e.g. a personal "You died").
+func (s *Server) logTo(addr *net.UDPAddr, text string, kind core.LogKind) {
+	_, _ = s.conn.WriteToUDP(encodeFrame(logFrame(text, kind)), addr)
+}
+
+// logExcept broadcasts a game-log line to every client but one -- the seam that
+// gives the addressed player a personal line in place of the global one.
+func (s *Server) logExcept(addr *net.UDPAddr, text string, kind core.LogKind) {
+	data := encodeFrame(logFrame(text, kind))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, c := range s.clients {
+		if c.addr.String() == addr.String() {
+			continue
+		}
+
+		_, _ = s.conn.WriteToUDP(data, c.addr)
+	}
+}
+
+func logFrame(text string, kind core.LogKind) []Msg {
+	return []Msg{{T: msgLog, Text: text, LogKind: uint8(kind)}}
 }
 
 // drainJoins attaches newly joined players in the gameLoop so it can't race Simulate.
