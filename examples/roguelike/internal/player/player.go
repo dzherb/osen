@@ -328,6 +328,14 @@ func (p *Player) NetworkSnapshot() engine.Snapshot {
 // local player skips this (its position is predicted); see ApplyNetHealth.
 func (p *Player) ApplyNetworkSnapshot(s engine.Snapshot) {
 	p.Transform().Position = s.Pos
+
+	// Track the synced (interpolated) facing so a walking teammate's sprite turns
+	// -- without this the walk animation is stuck in the default direction, since
+	// ClientApplySwing only updates facing on an attack.
+	if f := (engine.Vector2{X: s.Extra["fx"], Y: s.Extra["fy"]}); f != (engine.Vector2{}) {
+		p.facing = f
+	}
+
 	p.ApplyNetHealth(int(s.Extra["hp"]), s.Extra["state"] > 0.5)
 }
 
