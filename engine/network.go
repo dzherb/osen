@@ -27,6 +27,11 @@ type Snapshot struct {
 	// specific to a node type, so concrete types don't need a bespoke wire
 	// format each. Still no `any`: these are always plain float64s.
 	Extra map[string]float64
+	// Strings carries free-form text fields (a display name, ...). Same idea as
+	// Extra for the rare non-numeric value; never interpolated -- the latest
+	// wins. Keeps the wire fully self-describing so a new synced field is just a
+	// new map key, never a codec change.
+	Strings map[string]string
 }
 
 // Synchronizable is, like Collidable, an optional capability -- most nodes
@@ -118,7 +123,12 @@ func (b *SnapshotBuffer) Sample(renderTime float64) (Snapshot, bool) {
 }
 
 func lerpSnapshot(a, c Snapshot, t float64) Snapshot {
-	out := Snapshot{Kind: c.Kind, Pos: a.Pos.Lerp(c.Pos, t), Rot: a.Rot + (c.Rot-a.Rot)*t}
+	out := Snapshot{
+		Kind:    c.Kind,
+		Pos:     a.Pos.Lerp(c.Pos, t),
+		Rot:     a.Rot + (c.Rot-a.Rot)*t,
+		Strings: c.Strings,
+	}
 	if len(c.Extra) > 0 {
 		out.Extra = make(map[string]float64, len(c.Extra))
 		for k, cv := range c.Extra {

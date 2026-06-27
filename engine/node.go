@@ -21,6 +21,12 @@ func newNodeID() NodeID {
 // package -- which is exactly the intended extension point (see InitNode).
 type Node interface {
 	ID() NodeID
+	// NetworkID is the node's identity on the wire, the same on the server and
+	// every client for one logical node, so a snapshot can reference another node
+	// (e.g. its parent) unambiguously across machines. ID stays a purely local
+	// counter; NetworkID is the shared one. See BaseNode.NetworkID.
+	NetworkID() NodeID
+	SetNetworkID(NodeID)
 	Name() string
 	SetName(string)
 
@@ -74,6 +80,7 @@ type BaseNode struct {
 	self Node // see InitNode: enables BaseNode methods to call the *overridden* hooks
 
 	id     NodeID
+	netID  NodeID // shared cross-machine id; 0 until set (then NetworkID falls back to id)
 	name   string
 	parent Node
 
@@ -110,7 +117,21 @@ func InitNode[T Node](n T) T {
 	return n
 }
 
-func (b *BaseNode) ID() NodeID       { return b.id }
+func (b *BaseNode) ID() NodeID { return b.id }
+
+// NetworkID is the wire identity: the local ID on the authoritative side (the
+// server is the source of truth) and, on a client, the server's id stamped onto
+// the rebuilt node via SetNetworkID -- so both ends name the node the same way.
+func (b *BaseNode) NetworkID() NodeID {
+	if b.netID != 0 {
+		return b.netID
+	}
+
+	return b.id
+}
+
+func (b *BaseNode) SetNetworkID(id NodeID) { b.netID = id }
+
 func (b *BaseNode) Name() string     { return b.name }
 func (b *BaseNode) SetName(n string) { b.name = n }
 func (b *BaseNode) Parent() Node     { return b.parent }
