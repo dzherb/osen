@@ -4,6 +4,8 @@ import (
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
+
+	"osen/engine"
 )
 
 // SolidImage is a size x size square filled with c -- the workhorse for the
@@ -13,6 +15,22 @@ func SolidImage(size int, c color.Color) *ebiten.Image {
 	img.Fill(c)
 
 	return img
+}
+
+// AttachSprite adds a sprite to n, or does nothing and returns nil on a
+// headless server (no graphics context). makeImg is only called off the server,
+// so it can touch the GPU freely. This is the one place the Headless check for
+// sprite creation lives -- entity constructors call it instead of repeating
+// `if !Headless { AddChild(NewSprite(...)) }`.
+func AttachSprite(n engine.Node, makeImg func() *ebiten.Image) *engine.Sprite {
+	if Headless {
+		return nil
+	}
+
+	s := engine.NewSprite(makeImg())
+	n.AddChild(s)
+
+	return s
 }
 
 // Dim scales an RGBA's brightness by f (alpha unchanged) -- used for enemy

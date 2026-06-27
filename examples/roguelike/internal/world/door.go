@@ -32,9 +32,7 @@ func NewDoor(localPos engine.Vector2, target *Room, entryLocal engine.Vector2) *
 	d.Transform().Position = localPos
 	d.SetName("Door")
 
-	if !core.Headless {
-		d.AddChild(engine.NewSprite(doorImage()))
-	}
+	core.AttachSprite(d, doorImage)
 
 	return d
 }

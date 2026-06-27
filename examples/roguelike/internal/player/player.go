@@ -89,10 +89,9 @@ func New() *Player {
 	})
 	p.SetServer() // authoritative (server / single-player); NewNet flips to remote
 
-	if !core.Headless {
-		p.sprite = engine.NewSprite(core.SolidImage(playerSize, playerColor))
-		p.AddChild(p.sprite)
-	}
+	p.sprite = core.AttachSprite(p, func() *ebiten.Image {
+		return core.SolidImage(playerSize, playerColor)
+	})
 
 	p.fsm.Start(p, statePlayerAlive)
 	p.SetName("Player")
