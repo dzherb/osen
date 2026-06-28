@@ -22,6 +22,13 @@ func NewCameraRig(cam *engine.Camera, p *player.Player) *CameraRig {
 	r := engine.InitNode(&CameraRig{cam: cam, player: p})
 	r.SetName("CameraRig")
 
+	// UpdateTree walks children in z order, so a high z makes the rig update AFTER
+	// the player (which sits at its DepthZ). That way the velocity step the rig adds
+	// below is *this* frame's intent, not last frame's -- otherwise on the stop frame
+	// it would still add the old full-speed step and overshoot, snapping back next
+	// frame. ZOverlay clears any entity's DepthZ.
+	r.SetZIndex(core.ZOverlay)
+
 	return r
 }
 
@@ -57,7 +64,13 @@ func (r *CameraRig) Update(dt float64) {
 		origin = room.Transform().Position
 	}
 
-	pos := r.player.Center() // frame the body, not the feet collision box
+	// Frame the body, not the feet box. The player is a physics body: SP
+	// integrates its position AFTER this update pass, so Center() is still last
+	// frame's spot -- add this frame's velocity step so the camera frames where the
+	// body will actually draw. Without it the body rides a velocity-step ahead of
+	// centre while moving and snaps back the moment you stop. (On the co-op client
+	// Velocity stays zero and the position is already current, so this is a no-op.)
+	pos := r.player.Center().Add(r.player.Velocity.Scale(dt))
 
 	r.cam.Position = engine.Vector2{
 		X: core.ClampF(pos.X, origin.X+half.X, origin.X+RoomW-half.X),
