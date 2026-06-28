@@ -73,7 +73,7 @@ func (h *Hitbox) Mask() uint32 {
 		return 0
 	}
 
-	return LayerEnemy | LayerPlayer // damages enemies; shoves teammates
+	return LayerEnemy | LayerPlayerHurt // damages enemies; shoves teammates (via their torso hurtbox)
 }
 
 // Update resolves hits only on the authoritative copy; every copy (server, SP,
@@ -83,7 +83,10 @@ func (h *Hitbox) Mask() uint32 {
 func (h *Hitbox) Update(dt float64) {
 	if h.IsServer() {
 		for _, c := range h.JustEntered() {
-			if c == h.owner {
+			// Skip the wielder and, now that swings land on a player's torso
+			// hurtbox (a child) rather than the player node itself, the wielder's
+			// own hurtbox -- otherwise a swing would shove its owner.
+			if c == h.owner || c.Parent() == h.owner {
 				continue
 			}
 

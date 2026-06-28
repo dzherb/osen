@@ -57,7 +57,7 @@ func (r *CameraRig) Update(dt float64) {
 		origin = room.Transform().Position
 	}
 
-	pos := r.player.Transform().Position
+	pos := r.player.Center() // frame the body, not the feet collision box
 
 	r.cam.Position = engine.Vector2{
 		X: core.ClampF(pos.X, origin.X+half.X, origin.X+RoomW-half.X),

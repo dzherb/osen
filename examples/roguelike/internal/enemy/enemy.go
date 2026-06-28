@@ -20,7 +20,7 @@ import (
 const (
 	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
 	contactDamage    = 1
-	contactRange     = 28  // center distance for a touch (> playerHalf+enemyHalf)
+	contactRange     = 28  // touch radius around the player's AimPoint (its torso)
 	contactKnockback = 280 // beats player speed briefly so a touch shoves the player
 	enemySize        = 22
 
@@ -157,6 +157,13 @@ func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
 }
 
 func (e *Enemy) Update(dt float64) {
+	// Top-down depth for the living; a corpse keeps ZCorpse (set on death). Gated
+	// on the view state, not IsDead -- a client enemy's HP isn't synced, only its
+	// state, so IsDead is unreliable there.
+	if e.viewState() != viewDead {
+		e.SetZIndex(core.DepthZ(e.Transform().Position.Y))
+	}
+
 	if e.IsRemote() {
 		e.updateView() // client: just reflect the server's state, no AI
 
@@ -184,10 +191,16 @@ func (e *Enemy) ApplyNetworkSnapshot(s engine.Snapshot) {
 	e.netState = int(math.Round(s.Extra["state"]))
 }
 
-// viewState collapses the enemy's state to the three the view cares about
-// (0 wander, 1 alert, 2 dead). On the server it reads the FSM; on a client it
-// reads the synced netState. This is what crosses the wire as the snapshot
-// "state", so colour transfers without sending the whole FSM.
+// The three states the view (and depth sort) collapse to; this is what crosses
+// the wire as the snapshot "state", so colour transfers without the whole FSM.
+const (
+	viewWander = 0
+	viewAlert  = 1
+	viewDead   = 2
+)
+
+// viewState collapses the enemy's state to one of the view states above. On the
+// server it reads the FSM; on a client it reads the synced netState.
 func (e *Enemy) viewState() int {
 	if e.IsRemote() {
 		return e.netState
@@ -195,11 +208,11 @@ func (e *Enemy) viewState() int {
 
 	switch e.fsm.Current() {
 	case stateEnemyDead:
-		return 2
+		return viewDead
 	case stateEnemyWander:
-		return 0
+		return viewWander
 	default:
-		return 1
+		return viewAlert
 	}
 }
 
@@ -219,10 +232,10 @@ func (e *Enemy) updateView() {
 	e.shownState = vs
 
 	switch vs {
-	case 2:
+	case viewDead:
 		e.sprite.Image = e.imgDead
 		e.SetZIndex(core.ZCorpse) // client corpses sink behind living bodies too
-	case 0:
+	case viewWander:
 		e.sprite.Image = e.imgIdle
 	default:
 		e.sprite.Image = e.imgAlert

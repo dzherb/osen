@@ -168,7 +168,7 @@ func (chaserChase) Update(e *Enemy, _ float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.Transform().Position.Sub(e.Transform().Position)
+	to := target.AimPoint().Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
 
 	if to.Length() < contactRange {
@@ -193,7 +193,7 @@ func (dasherChase) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.Transform().Position.Sub(e.Transform().Position)
+	to := target.AimPoint().Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
 
 	if to.Length() < contactRange {
@@ -226,7 +226,7 @@ func (dasherAim) Update(e *Enemy, dt float64) core.State[*Enemy] {
 
 	// Smooth brake: decay the chase momentum toward zero instead of snapping.
 	e.Velocity = e.Velocity.Scale(dasherBrake).Add(e.kbVel)
-	e.dashDir = core.Normalize(target.Transform().Position.Sub(e.Transform().Position))
+	e.dashDir = core.Normalize(target.AimPoint().Sub(e.Transform().Position))
 
 	e.stateTimer -= dt
 	if e.stateTimer <= 0 {
@@ -249,7 +249,7 @@ func (dasherCharge) Update(e *Enemy, dt float64) core.State[*Enemy] {
 	e.Velocity = e.dashDir.Scale(dasherDashSpeed).Add(e.kbVel)
 
 	if target := nearestPlayerInRoom(e); target != nil {
-		to := target.Transform().Position.Sub(e.Transform().Position)
+		to := target.AimPoint().Sub(e.Transform().Position)
 		if to.Length() < contactRange {
 			target.TakeHit(dasherDashDamage, core.Normalize(to).Scale(dasherDashKnock))
 		}
@@ -301,7 +301,7 @@ func (shooterTrack) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.Transform().Position.Sub(e.Transform().Position)
+	to := target.AimPoint().Sub(e.Transform().Position)
 	dir := core.Normalize(to)
 
 	switch dist := to.Length(); {

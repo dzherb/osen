@@ -32,8 +32,20 @@ const (
 	// the feet box) to seat the feet on the origin.
 	spriteYOffset = -(spriteH/2 - footprintH/2)
 
-	walkFPS     = 8.0 // walk-cycle frames per second
-	walkMoveEps = 0.4 // per-frame position delta (world px) that counts as moving
+	// Torso hurtbox: where shots land and enemies aim. A tall box anchored at the
+	// feet (origin) and rising to the chest -- so a ground-level shot still grazes
+	// its base while it covers the body, and its centre (where enemies aim) is the
+	// lower torso, only mildly raised so ground enemies still reach it. Everything
+	// lives on the one ground plane (world Y), so the box can't float off it.
+	hurtW       = 22.0
+	hurtH       = 44.0
+	hurtOffsetY = -hurtH / 2 // box bottom sits on the feet origin; centre at the waist
+
+	walkFPS     = 8.0  // walk-cycle frames per second
+	walkMoveEps = 0.4  // per-frame position delta (world px) that counts as moving
+	walkCoyote  = 0.12 // seconds "moving" sticks after the last advance (bridges the
+	// gaps between a predicted player's sparse knockback jumps, ~tick rate, and
+	// keeps an ordinary walk from stuttering on a sub-threshold frame).
 
 	blinkHz  = 4.0  // flashes per second while invulnerable
 	blinkMin = 0.35 // dimmest opacity during a flash
@@ -144,9 +156,11 @@ type Player struct {
 	sprite   *engine.Sprite // kept to flash opacity (i-frames) and swap walk frames
 
 	// Walk animation: the shared frame table plus this player's cycle position.
-	// animPos is last frame's position, so on-screen movement drives walk vs idle.
+	// animPos is last frame's position, so on-screen movement drives walk vs idle;
+	// animMove is the coyote timer that keeps it "moving" across sample gaps.
 	frames   map[facing4][3]*ebiten.Image
 	animPos  engine.Vector2
+	animMove float64
 	animAcc  float64
 	animStep int
 
@@ -188,6 +202,8 @@ func New() *Player {
 		st.Position = engine.Vector2{Y: spriteYOffset}
 	}
 
+	p.AddChild(newHurtbox(p))
+
 	p.fsm.Start(p, statePlayerAlive)
 	p.SetName("Player")
 
@@ -209,6 +225,18 @@ func NewNet(local bool) *Player {
 	}
 
 	return p
+}
+
+// Center is the player's visual mid-body in world space (the node origin is the
+// feet). The camera frames this so the character sits centred, not its feet.
+func (p *Player) Center() engine.Vector2 {
+	return p.Transform().Position.Add(engine.Vector2{Y: spriteYOffset})
+}
+
+// AimPoint is the torso point enemies target and measure contact against, so
+// they home on the body rather than the feet collision box.
+func (p *Player) AimPoint() engine.Vector2 {
+	return p.Transform().Position.Add(engine.Vector2{Y: hurtOffsetY})
 }
 
 // SetInput points the controller at a custom intent source (the server feeds
@@ -272,6 +300,10 @@ func (p *Player) Update(dt float64) {
 		if p.IsDead() {
 			p.SetZIndex(core.ZCorpse)
 		}
+	}
+
+	if !p.IsDead() {
+		p.SetZIndex(core.DepthZ(p.Transform().Position.Y)) // top-down depth
 	}
 
 	p.animate(dt)
@@ -489,7 +521,13 @@ func (p *Player) attack() {
 		p,
 		p.IsServer(),
 	)
-	hb.Transform().Position = p.facing.Scale(p.Stats.AttackReach)
+	// Swing from the torso, not the feet origin: raise the local spawn to the
+	// hurtbox height, then reach out along facing. (hb is a child of the player.)
+	hb.Transform().Position = engine.Vector2{
+		Y: hurtOffsetY,
+	}.Add(
+		p.facing.Scale(p.Stats.AttackReach),
+	)
 
 	p.QueueAddChild(hb)
 }
@@ -505,11 +543,21 @@ func (p *Player) animate(dt float64) {
 
 	set := p.frames[facingToDir(p.facing)]
 
+	// Coyote-timed "moving": a frame that advances refreshes the timer; otherwise
+	// it bleeds down. A locally-predicted player only sees knockback as one jump
+	// per snapshot (sparser than the render rate), so without this the victim of a
+	// hit would flicker back to idle between jumps, and an ordinary walk would
+	// stutter whenever a single frame's delta dipped under the threshold.
 	pos := p.Transform().Position
-	moving := !p.IsDead() && pos.Sub(p.animPos).Length() > walkMoveEps
+	if pos.Sub(p.animPos).Length() > walkMoveEps {
+		p.animMove = walkCoyote
+	} else {
+		p.animMove -= dt
+	}
+
 	p.animPos = pos
 
-	if !moving {
+	if p.IsDead() || p.animMove <= 0 {
 		p.animAcc = 0
 		p.animStep = 0
 		p.sprite.Image = set[0] // idle pose for the current facing
@@ -542,3 +590,45 @@ func (p *Player) updateBlink() {
 	wave := 0.5 * (1 + math.Sin(elapsed*blinkHz*2*math.Pi))
 	p.sprite.Alpha = blinkMin + (1-blinkMin)*wave
 }
+
+// hurtbox is the player's torso hit area: a detect-only Collidable child raised
+// onto the body, so enemy shots damage the chest rather than passing over the
+// little feet box. It carries no health of its own -- a hit routes straight to
+// the owning player. Separate from the player Body because a Collidable has one
+// Shape, and the body's is the feet (walls, doors, enemy push-out).
+type hurtbox struct {
+	engine.BaseNode
+
+	owner *Player
+}
+
+func newHurtbox(owner *Player) *hurtbox {
+	h := engine.InitNode(&hurtbox{owner: owner})
+	h.Transform().Position = engine.Vector2{Y: hurtOffsetY}
+	h.SetName("Hurtbox")
+
+	return h
+}
+
+func (h *hurtbox) Shape() engine.Shape {
+	return engine.RectShape{HalfWidth: hurtW / 2, HalfHeight: hurtH / 2}
+}
+
+// Layer drops to 0 with the owner's death, so a corpse stops taking shots --
+// mirroring Player.Layer.
+func (h *hurtbox) Layer() uint32 {
+	if h.owner.IsDead() {
+		return 0
+	}
+
+	return core.LayerPlayerHurt
+}
+
+func (h *hurtbox) Mask() uint32 { return 0 } // detect-only: shots mask it, it masks nothing
+
+// TakeHit forwards a shot's damage to the owning player (core.Hittable).
+func (h *hurtbox) TakeHit(dmg int, knockback engine.Vector2) { h.owner.TakeHit(dmg, knockback) }
+
+// Shove forwards a teammate's swing (co-op PvP, no damage) to the owning player
+// (core.Shovable), so a melee hit lands on the torso like every other hit.
+func (h *hurtbox) Shove(impulse engine.Vector2) { h.owner.Shove(impulse) }

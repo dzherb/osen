@@ -10,20 +10,35 @@ package core
 // share these bits, but Resolve only acts on RigidBody nodes -- so a Hitbox on
 // LayerPlayerHit is detected against enemies yet never physically pushes them.
 const (
-	LayerWall      uint32 = 1 << 0 // static room borders
-	LayerPlayer    uint32 = 1 << 1 // player bodies (stop at walls)
-	LayerEnemy     uint32 = 1 << 2 // enemy bodies (stop at walls)
-	LayerPlayerHit uint32 = 1 << 3 // a player's swing area (detect-only)
-	LayerDoor      uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
-	LayerEnemyShot uint32 = 1 << 5 // enemy projectile (hits players and walls)
+	LayerWall       uint32 = 1 << 0 // static room borders
+	LayerPlayer     uint32 = 1 << 1 // player bodies, at the feet (walls, doors, enemy push)
+	LayerEnemy      uint32 = 1 << 2 // enemy bodies (stop at walls)
+	LayerPlayerHit  uint32 = 1 << 3 // a player's swing area (detect-only)
+	LayerDoor       uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
+	LayerEnemyShot  uint32 = 1 << 5 // enemy projectile (hits players and walls)
+	LayerPlayerHurt uint32 = 1 << 6 // a player's torso hurtbox: what shots damage (detect-only)
 )
 
-// Draw layering. Entities (player, enemies) live at scene level so z-index
-// orders them together: rooms (environment) draw first, then corpses, then
-// living bodies on top. Corpses must outrank the room subtree, so ZRoom < ZCorpse.
+// Draw layering. Living entities (players, enemies, projectiles) draw in world-Y
+// order via DepthZ, so one lower on screen overlaps one higher -- top-down depth.
+// Rooms and corpses sit in fixed bands BELOW every living entity (DepthZ is kept
+// well above these by depthBase). Corpses must outrank the room, so ZRoom < ZCorpse.
 const (
 	ZRoom   = -10 // room environment subtree (floor/walls/doors): behind entities
 	ZCorpse = -5  // dead bodies: behind living entities, above the environment
-	ZShot   = 1   // enemy projectile: above living entities
-	ZBlood  = 1   // blood particles: above living entities
+	ZBlood  = 1   // blood: a child of its enemy, so this only orders it above the body sprite
 )
+
+// depthBase lifts DepthZ clear of the fixed bands above. Rooms sit at negative
+// world Y (the floor grows up/left from the origin -- the start room is cell 0,0
+// and a door leads to 0,-1), so a raw int(Y) would go negative and sort a living
+// entity BELOW its room, hiding it behind the floor. The base just has to clear
+// the lowest room; it cancels between two entities, so it never affects their
+// relative order.
+const depthBase = 1 << 20
+
+// DepthZ is the draw order for a dynamic entity: its world Y (biased positive),
+// so a lower entity draws in front. Recompute each frame from the entity's
+// position (see the per-entity Update). ponytail: int(Y) is the whole trick --
+// one sort key, no buckets; entities on the same row keep stable insertion order.
+func DepthZ(y float64) int { return depthBase + int(y) }

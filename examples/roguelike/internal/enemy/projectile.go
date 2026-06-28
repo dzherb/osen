@@ -7,7 +7,6 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
-	"osen/examples/roguelike/internal/player"
 )
 
 const (
@@ -36,7 +35,7 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 	p := engine.InitNode(&Projectile{vel: vel, life: shotLife})
 	p.SetServer()
 	p.Transform().Position = pos
-	p.SetZIndex(core.ZShot)
+	p.SetZIndex(core.DepthZ(pos.Y))
 	p.SetName("Projectile")
 
 	core.AttachSprite(p, projectileImage)
@@ -69,7 +68,7 @@ func (p *Projectile) Mask() uint32 {
 		return 0
 	}
 
-	return core.LayerPlayer | core.LayerWall
+	return core.LayerPlayerHurt | core.LayerWall // hit the torso hurtbox, not the feet
 }
 
 // --- Synchronizable ---------------------------------------------------------
@@ -80,12 +79,16 @@ func (p *Projectile) NetworkSnapshot() engine.Snapshot {
 func (p *Projectile) ApplyNetworkSnapshot(s engine.Snapshot) { p.Transform().Position = s.Pos }
 
 func (p *Projectile) Update(dt float64) {
+	p.SetZIndex(core.DepthZ(p.Transform().Position.Y)) // top-down depth (server + client)
+
 	if p.IsRemote() {
 		return // client copy: position from interpolation only
 	}
 
 	for _, c := range p.JustEntered() {
-		if target, ok := c.(*player.Player); ok {
+		// A player's torso hurtbox (the only LayerPlayerHurt collidable) is a
+		// core.Hittable that routes the hit to its player; walls just stop the shot.
+		if target, ok := c.(core.Hittable); ok {
 			target.TakeHit(shotDamage, core.Normalize(p.vel).Scale(shotKnockback))
 			p.QueueFree()
 
