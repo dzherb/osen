@@ -60,6 +60,12 @@ Breaking changes: add `!` after the type/scope and explain in the body.
 
 ## Tests
 
+**Always cover new functionality and bug fixes with tests.** A feature ships
+with tests for its behaviour; a bug fix ships with a test that fails before the
+fix and passes after (so the regression can't come back). No new logic — and no
+fix — lands untested unless it's genuinely untestable headless (ebiten
+draw/input), in which case rely on the example integration run and say so.
+
 Tests live alongside sources in `engine/` as `package engine` (white-box —
 access to unexported helpers like `refreshTransforms`). Uses
 `github.com/stretchr/testify` (`assert` + `require`).
