@@ -17,15 +17,21 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/netcode"
+	"osen/examples/roguelike/internal/player"
 	"osen/examples/roguelike/internal/world"
 )
 
-const defaultAddr = "localhost:7777"
+const (
+	defaultAddr  = "localhost:7777"
+	defaultWorld = "world" // world name when none is given (flag default / empty menu entry)
+)
 
 func main() {
 	mode := flag.String("mode", "menu", "menu|sp|server|client")
 	addr := flag.String("addr", defaultAddr, "host:port")
+	worldName := flag.String("world", defaultWorld, "name of the world to host/play")
 
 	flag.Parse()
 
@@ -39,7 +45,7 @@ func main() {
 
 	if *mode == "server" {
 		// Headless: no window, no app wrapper, just the authoritative sim.
-		if err := netcode.RunServer(*addr); err != nil {
+		if err := netcode.RunServer(*addr, *worldName); err != nil {
 			log.Fatal(err)
 		}
 
@@ -51,7 +57,7 @@ func main() {
 		log.Fatal("mode must be menu, sp, server or client")
 	}
 
-	if err := runApp(*addr, start); err != nil {
+	if err := runApp(*addr, *worldName, start); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -97,8 +103,8 @@ func (a *app) killServer() {
 
 // runApp opens the window and runs the one ebiten loop, starting on the chosen
 // sub-game. The menu and the in-game "Main Menu" item swap a.cur during the loop.
-func runApp(addr string, start startMode) error {
-	ebiten.SetWindowSize(world.ViewW, world.ViewH)
+func runApp(addr, worldName string, start startMode) error {
+	ebiten.SetWindowSize(level.ViewW, level.ViewH)
 	ebiten.SetWindowTitle("osen roguelike")
 
 	a := &app{addr: addr}
@@ -107,7 +113,7 @@ func runApp(addr string, start startMode) error {
 	case startMenu:
 		a.cur = &mainMenu{app: a}
 	case startSP:
-		a.cur = buildSP(a)
+		a.cur = buildSP(a, worldName)
 	case startClient:
 		g, err := netcode.BuildClient(addr, a.toMenu)
 		if err != nil {
@@ -129,13 +135,13 @@ func runApp(addr string, start startMode) error {
 // fighting over core.Headless -- a process-global -- and over ebiten init. It's
 // SIGKILLed when the host window closes; fine until the server has state worth
 // saving on shutdown.
-func startServer(addr string) (*exec.Cmd, error) {
+func startServer(addr, worldName string) (*exec.Cmd, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 
-	srv := exec.Command(exe, "-mode=server", "-addr="+addr)
+	srv := exec.Command(exe, "-mode=server", "-addr="+addr, "-world="+worldName)
 	srv.Stdout, srv.Stderr = os.Stdout, os.Stderr
 
 	if err := srv.Start(); err != nil {
@@ -146,25 +152,62 @@ func startServer(addr string) (*exec.Cmd, error) {
 }
 
 // buildSP constructs the single-player engine without starting an ebiten loop, so
-// the app can swap it in.
-func buildSP(a *app) *engine.Engine {
-	eng := engine.NewEngine(world.ViewW, world.ViewH)
+// the app can swap it in. The world holds the local hero; the player is spawned
+// from it (newLocalPlayer) so its identity survives a restart.
+func buildSP(a *app, worldName string) *engine.Engine {
+	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Physics = &engine.PhysicsWorld{}
-	eng.Camera = engine.NewCamera(world.ViewW, world.ViewH)
+	eng.Camera = engine.NewCamera(level.ViewW, level.ViewH)
+
+	w := world.NewWorld(worldName)
+	pid := core.LoadOrCreatePlayerID()
+	p, isNew := newLocalPlayer(w, pid)
 
 	// The game log lives in Persistent so it survives a restart (and, later,
 	// level changes within a session).
-	gameLog := world.NewGameLog()
+	gameLog := level.NewGameLog()
+
+	enterWorld := func(lp *player.Player) {
+		eng.Scenes.Goto(level.NewFloor(eng.Camera, gameLog, lp))
+	}
+
+	// First entry into this world: name the hero in a client-only creation scene
+	// (an empty backdrop for now; the appearance constructor lands here later)
+	// before the player ever spawns on the map. Submitting drops you into the floor.
+	nameEntry := level.NewNameEntry(func(name string) {
+		world.NameHero(w, pid, p, name)
+		enterWorld(p)
+	})
+
+	menu := level.NewPauseMenu(eng, true, func() {
+		lp, _ := newLocalPlayer(w, pid)
+		enterWorld(lp)
+	}, a.toMenu)
+	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(gameLog)
-	eng.Scenes.Persistent.AddChild(world.NewPauseMenu(eng, true, func() {
-		eng.Scenes.Goto(world.NewFloor(eng.Camera, gameLog))
-	}, a.toMenu))
+	eng.Scenes.Persistent.AddChild(nameEntry)
+	eng.Scenes.Persistent.AddChild(menu)
 
-	eng.Scenes.Goto(world.NewFloor(eng.Camera, gameLog))
+	if isNew {
+		eng.Scenes.Goto(engine.NewScene()) // empty creation backdrop until named
+		nameEntry.Open()
+	} else {
+		enterWorld(p)
+	}
 
 	return eng
+}
+
+// newLocalPlayer spawns the single-player local player, binds it to its hero in w
+// (so its name and later its meta persist across a restart), and reports whether
+// the hero is new (first entry -> prompt for a name).
+func newLocalPlayer(w *world.World, pid core.PlayerID) (*player.Player, bool) {
+	p := player.New()
+	isNew := world.AdoptHero(w, pid, p)
+
+	return p, isNew
 }
 
 // bindGameplay binds the movement/attack actions (used by SP and the co-op

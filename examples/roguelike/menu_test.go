@@ -11,11 +11,13 @@ import (
 func TestMenuActivate(t *testing.T) {
 	t.Parallel()
 
-	// Root "Play" -> pick single-player.
+	// Root "Play" -> world-name entry, remembering to start single-player.
 	m := &mainMenu{page: 0, sel: 0}
 	m.activate()
-	assert.True(t, m.picked)
-	assert.Equal(t, choicePlay, m.choice)
+	assert.False(t, m.picked)
+	assert.Equal(t, 3, m.page)
+	assert.Equal(t, choicePlay, m.worldNext)
+	assert.Equal(t, 0, m.worldBack)
 
 	// Root "Play Co-op" -> open submenu, no pick yet.
 	m = &mainMenu{page: 0, sel: 1}
@@ -23,11 +25,13 @@ func TestMenuActivate(t *testing.T) {
 	assert.False(t, m.picked)
 	assert.Equal(t, 1, m.page)
 
-	// Submenu "Host" / "Join" -> terminal picks.
+	// Submenu "Host" -> world-name entry, remembering to host.
 	m = &mainMenu{page: 1, sel: 0}
 	m.activate()
-	assert.True(t, m.picked)
-	assert.Equal(t, choiceHost, m.choice)
+	assert.False(t, m.picked)
+	assert.Equal(t, 3, m.page)
+	assert.Equal(t, choiceHost, m.worldNext)
+	assert.Equal(t, 1, m.worldBack)
 
 	// Submenu "Join" -> open the address entry page, no pick yet.
 	m = &mainMenu{page: 1, sel: 1}
@@ -44,4 +48,8 @@ func TestMenuActivate(t *testing.T) {
 	// items() length matches each page's option count.
 	assert.Len(t, (&mainMenu{page: 0}).items(), 3)
 	assert.Len(t, (&mainMenu{page: 1}).items(), 3)
+
+	// world() falls back to the default when the name field is empty.
+	assert.Equal(t, defaultWorld, (&mainMenu{}).world())
+	assert.Equal(t, "dungeon2", (&mainMenu{worldName: "dungeon2"}).world())
 }
