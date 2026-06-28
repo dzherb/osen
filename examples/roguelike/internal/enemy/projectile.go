@@ -15,6 +15,7 @@ const (
 	shotKnockback = 160
 	shotLife      = 3.0 // seconds before it expires
 	shotSize      = 10
+	shotLift      = 26 // world units the shot "floats" above the floor, for reflections
 )
 
 var shotColor = color.RGBA{R: 205, G: 120, B: 235, A: 255} //nolint:gochecknoglobals
@@ -27,8 +28,9 @@ type Projectile struct {
 	engine.CollisionState
 	core.NetRole
 
-	vel  engine.Vector2
-	life float64
+	vel    engine.Vector2
+	life   float64
+	sprite *engine.Sprite // nil on a headless server; kept for puddle reflection
 }
 
 func newProjectile(pos, vel engine.Vector2) *Projectile {
@@ -38,7 +40,7 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 	p.SetZIndex(core.DepthZ(pos.Y))
 	p.SetName("Projectile")
 
-	core.AttachSprite(p, projectileImage)
+	p.sprite = core.AttachSprite(p, projectileImage)
 
 	return p
 }
@@ -50,6 +52,19 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 func NewNetProjectile() *Projectile {
 	return newProjectile(engine.Vector2{}, engine.Vector2{})
 }
+
+// ReflectImage implements core.Reflective; ReflectLift mirrors the shot about a
+// ground line below it (shotLift), so its puddle reflection floats apart from
+// the bullet instead of sitting under it. nil sprite on a headless server.
+func (p *Projectile) ReflectImage() (*ebiten.Image, engine.Transform, float64) {
+	if p.sprite == nil {
+		return nil, engine.Transform{}, 0
+	}
+
+	return p.sprite.Image, p.sprite.GlobalTransform(), p.sprite.Alpha
+}
+
+func (p *Projectile) ReflectLift() float64 { return shotLift }
 
 func (p *Projectile) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: shotSize / 2, HalfHeight: shotSize / 2}

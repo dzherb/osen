@@ -113,6 +113,16 @@ func New(k Kind) *Enemy {
 	return e
 }
 
+// ReflectImage implements core.Reflective: the enemy's current sprite, its world
+// transform, and opacity, so puddles mirror it. nil on a headless server.
+func (e *Enemy) ReflectImage() (*ebiten.Image, engine.Transform, float64) {
+	if e.sprite == nil {
+		return nil, engine.Transform{}, 0
+	}
+
+	return e.sprite.Image, e.sprite.GlobalTransform(), e.sprite.Alpha
+}
+
 func (e *Enemy) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
 }

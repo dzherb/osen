@@ -254,6 +254,17 @@ func NewNet(local bool) *Player {
 	return p
 }
 
+// ReflectImage implements core.Reflective: the player's current walk frame, the
+// sprite's world transform, and its opacity (so i-frame flashes dim the mirror
+// too). nil on a headless server, which has no sprite.
+func (p *Player) ReflectImage() (*ebiten.Image, engine.Transform, float64) {
+	if p.sprite == nil {
+		return nil, engine.Transform{}, 0
+	}
+
+	return p.sprite.Image, p.sprite.GlobalTransform(), p.sprite.Alpha
+}
+
 // Center is the player's visual mid-body in world space (the node origin is the
 // feet). The camera frames this so the character sits centred, not its feet.
 func (p *Player) Center() engine.Vector2 {

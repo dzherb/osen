@@ -50,6 +50,12 @@ func NewRoom(c cell) *Room {
 
 	if !core.Headless {
 		r.AddChild(floor()) // visual only; walls below carry the collision
+
+		for _, pos := range puddleSpots() {
+			pd := NewPuddle()
+			pd.Transform().Position = pos
+			r.AddChild(pd)
+		}
 	}
 
 	for _, w := range borderWalls() {
@@ -64,6 +70,15 @@ func roomWorldOrigin(c cell) engine.Vector2 {
 	return engine.Vector2{
 		X: float64(c.gx) * (RoomW + roomGap),
 		Y: float64(c.gy) * (RoomH + roomGap),
+	}
+}
+
+// puddleSpots are a couple of reflective puddles per room, for testing the
+// effect. ponytail: fixed positions; real per-room decoration is a later phase.
+func puddleSpots() []engine.Vector2 {
+	return []engine.Vector2{
+		{X: RoomW / 2, Y: RoomH/2 + 60},
+		{X: RoomW/2 - 280, Y: RoomH/2 - 140},
 	}
 }
 
