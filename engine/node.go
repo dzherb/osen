@@ -142,6 +142,10 @@ func (b *BaseNode) GlobalTransform() Transform { return b.globalCache }
 
 func (b *BaseNode) ZIndex() int { return b.zIndex }
 func (b *BaseNode) SetZIndex(z int) {
+	if b.zIndex == z {
+		return
+	}
+
 	b.zIndex = z
 	if b.parent != nil {
 		b.parent.base().zDirty = true
