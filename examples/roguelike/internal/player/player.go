@@ -80,7 +80,7 @@ const (
 // walkSeq is the step cycle: idle, step, idle, other-step -- reads as a natural
 // two-step walk passing through the neutral pose between strides. Indexes into a
 // direction's [idle, walk1, walk2] frame triple.
-var walkSeq = [4]int{0, 1, 0, 2} //nolint:gochecknoglobals
+var walkSeq = [4]int{1, 0, 2, 0} //nolint:gochecknoglobals
 
 // playerFrames are the 12 sprites (4 dirs x idle/walk1/walk2), decoded once and
 // shared by every Player. Loaded lazily, only when a sprite is actually built --
@@ -158,11 +158,20 @@ type Player struct {
 	// Walk animation: the shared frame table plus this player's cycle position.
 	// animPos is last frame's position, so on-screen movement drives walk vs idle;
 	// animMove is the coyote timer that keeps it "moving" across sample gaps.
-	frames   map[facing4][3]*ebiten.Image
-	animPos  engine.Vector2
-	animMove float64
-	animAcc  float64
-	animStep int
+	frames     map[facing4][3]*ebiten.Image
+	animPos    engine.Vector2
+	animSeeded bool // animPos primed; first frame's spawn jump must not read as walking
+	animMove   float64
+
+	// The locally-controlled client player gates its walk on a real reason to move
+	// -- held input (ClientControl) or a server-reported knockback (SetKnockback)
+	// -- so the prediction settling to the server after you stop doesn't flicker a
+	// step. (A wall is handled for free: blocked => no position delta => idle.)
+	inputDriven bool
+	inputMoving bool
+	knockback   bool
+	animAcc     float64
+	animStep    int
 
 	room   engine.Node // which room the player is in (drives the camera); world.*Room
 	doorCD float64     // cooldown after a transition, so doors don't immediately re-fire
@@ -184,7 +193,7 @@ func New() *Player {
 		Stats:    DefaultStats,
 		Health:   core.NewHealth(DefaultStats.MaxHP),
 		username: randomUsername(),
-		facing:   engine.Vector2{X: 1},
+		facing:   engine.Vector2{Y: 1}, // face down (toward camera) until aimed
 		inputFn:  keyboardInput,
 	})
 	p.SetServer() // authoritative (server / single-player); NewNet flips to remote
@@ -341,6 +350,11 @@ func (p *Player) NetworkSnapshot() engine.Snapshot {
 
 	hp := max(p.HP, 0)
 
+	kb := 0.0
+	if p.kbVel.Length() > 1 { // in knockback: lets the client animate the slide
+		kb = 1
+	}
+
 	return engine.Snapshot{
 		Kind: core.KindPlayer,
 		Pos:  p.Transform().Position,
@@ -351,6 +365,7 @@ func (p *Player) NetworkSnapshot() engine.Snapshot {
 			"fx":    p.facing.X,
 			"fy":    p.facing.Y,
 			"atk":   float64(p.atkSeq),
+			"kb":    kb,
 		},
 		Strings: map[string]string{"name": p.username},
 	}
@@ -392,6 +407,11 @@ func (p *Player) ApplyNetHealth(hp int, invuln bool) {
 // rides your body (remote -> the spawned hitbox is visual only). Movement itself
 // is handled by prediction, not here.
 func (p *Player) ClientControl(dir engine.Vector2, attack bool, dt float64) {
+	// Walk animation follows real input, not the predicted position (which a
+	// snapshot can rebase after you stop).
+	p.inputDriven = true
+	p.inputMoving = dir != (engine.Vector2{})
+
 	if dir != (engine.Vector2{}) {
 		p.facing = dir
 	}
@@ -479,6 +499,14 @@ func (playerAlive) Update(p *Player, dt float64) core.State[*Player] {
 	p.kbVel = p.kbVel.Scale(core.KnockbackDecay)
 	p.Velocity = dir.Scale(p.Stats.Speed).Add(p.kbVel)
 
+	// Drive the walk animation off real intent here too (this is the SP / server
+	// path -- the co-op client uses ClientControl + SetKnockback). Without it the
+	// position-delta fallback keeps cycling frames for the coyote window after you
+	// release the key. (Harmless on the headless server: it builds no sprite.)
+	p.inputDriven = true
+	p.inputMoving = dir != (engine.Vector2{})
+	p.knockback = p.kbVel.Length() > 1
+
 	if p.attackCD <= 0 && attack {
 		p.attack()
 	}
@@ -505,6 +533,15 @@ func (playerDead) Enter(p *Player) {
 }
 
 func (playerDead) Update(*Player, float64) core.State[*Player] { return statePlayerDead }
+
+// SetKnockback flags the local client player as currently being knocked back
+// (server-reported), so movingForAnim animates the knockback slide even though
+// you aren't holding a direction.
+func (p *Player) SetKnockback(v bool) { p.knockback = v }
+
+// InKnockback reports the server-reported knockback flag, so the client can tell
+// an input-less-but-moving body (being knocked) from a truly idle one.
+func (p *Player) InKnockback() bool { return p.knockback }
 
 // attack spawns a Hitbox parented to the player, so the swing rides the player's
 // transform and tracks them while moving. The offset is local (in the player's
@@ -543,21 +580,7 @@ func (p *Player) animate(dt float64) {
 
 	set := p.frames[facingToDir(p.facing)]
 
-	// Coyote-timed "moving": a frame that advances refreshes the timer; otherwise
-	// it bleeds down. A locally-predicted player only sees knockback as one jump
-	// per snapshot (sparser than the render rate), so without this the victim of a
-	// hit would flicker back to idle between jumps, and an ordinary walk would
-	// stutter whenever a single frame's delta dipped under the threshold.
-	pos := p.Transform().Position
-	if pos.Sub(p.animPos).Length() > walkMoveEps {
-		p.animMove = walkCoyote
-	} else {
-		p.animMove -= dt
-	}
-
-	p.animPos = pos
-
-	if p.IsDead() || p.animMove <= 0 {
+	if p.IsDead() || !p.movingForAnim(dt) {
 		p.animAcc = 0
 		p.animStep = 0
 		p.sprite.Image = set[0] // idle pose for the current facing
@@ -570,6 +593,40 @@ func (p *Player) animate(dt float64) {
 	p.animAcc -= float64(steps)
 	p.animStep = (p.animStep + steps) % len(walkSeq)
 	p.sprite.Image = set[walkSeq[p.animStep]]
+}
+
+// movingForAnim reports whether the walk cycle should run this frame, off an
+// on-screen position delta with a coyote timer -- a frame that advances refreshes
+// it, otherwise it bleeds down. The coyote bridges sparse knockback jumps
+// (snapshots arrive slower than the render rate) and keeps an ordinary walk from
+// stuttering on a sub-threshold frame.
+//
+// The locally-controlled client player adds a gate: it walks only when there's a
+// real reason to (held input or a server-reported knockback). Otherwise the
+// prediction sliding to catch up to the server after you stop would read as a
+// step and flicker. A wall needs no special case -- blocked means no position
+// delta, so moved is already false.
+func (p *Player) movingForAnim(dt float64) bool {
+	pos := p.Transform().Position
+	if !p.animSeeded {
+		p.animSeeded = true
+		p.animPos = pos // first frame: don't count the spawn placement as a step
+	}
+
+	if pos.Sub(p.animPos).Length() > walkMoveEps {
+		p.animMove = walkCoyote
+	} else {
+		p.animMove -= dt
+	}
+
+	p.animPos = pos
+
+	moved := p.animMove > 0
+	if p.inputDriven {
+		return moved && (p.inputMoving || p.knockback)
+	}
+
+	return moved
 }
 
 // updateBlink flashes the player's sprite opacity while i-frames are active, then
