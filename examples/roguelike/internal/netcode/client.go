@@ -141,6 +141,14 @@ func (g *ClientGame) stepLocal(dt float64) {
 	cmd := g.predict.Push(command{dx: dx, dy: dy, dt: dt})
 	g.local.Transform().Position = g.predict.Position()
 
+	// Resolve the prediction against solid statics (walls, and any future
+	// rock/crate), matching the server -- otherwise the predicted body slides into
+	// a wall each frame and the next snapshot snaps it back (jitter at the wall).
+	// Re-seed so the predictor's replay/Push continue from the corrected position.
+	if engine.ResolveStatic(g.Scenes.Root, g.local) {
+		g.predict.Seed(g.local.Transform().Position)
+	}
+
 	// Swing locally for an immediate, body-following visual (server still does
 	// the real hit). Same rule as single-player, run on the client.
 	g.local.ClientControl(core.Normalize(engine.Vector2{X: dx, Y: dy}), attack, dt)
