@@ -1,0 +1,93 @@
+// Package world is the top-level container -- a save, held in memory for now. It
+// owns the heroes (persistent player profiles, keyed by their stable PlayerID)
+// and will own the active reality (city or forest level) as those land.
+// ponytail: RAM only; a Load/Save to disk is the next layer, not built yet.
+package world
+
+import (
+	"strings"
+	"sync"
+
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/player"
+)
+
+// MaxNameLen caps a chosen hero name (also bounds an untrusted name off the wire).
+const MaxNameLen = 16
+
+// Hero is a player's persistent profile: who the character is across runs,
+// deaths and reconnects. Tiny for now (id + name); the appearance constructor and
+// meta-progression hang here later.
+type Hero struct {
+	ID   core.PlayerID
+	Name string
+}
+
+// World is one save: a name plus its heroes. The active level (city or forest)
+// will be owned here too once realities exist.
+type World struct {
+	Name string
+
+	mu     sync.Mutex // HeroFor runs on the server's read-loop goroutine
+	heroes map[core.PlayerID]*Hero
+}
+
+func NewWorld(name string) *World {
+	return &World{Name: name, heroes: map[core.PlayerID]*Hero{}}
+}
+
+// HeroFor returns the hero for id and whether it was created just now (a fresh
+// hero -- the player is entering this world for the first time). A new hero's
+// Name is filled by AdoptHero from the spawned player.
+func (w *World) HeroFor(id core.PlayerID) (*Hero, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	h := w.heroes[id]
+	if h == nil {
+		h = &Hero{ID: id}
+		w.heroes[id] = h
+
+		return h, true
+	}
+
+	return h, false
+}
+
+// AdoptHero links a freshly spawned player to its hero and reports whether the
+// hero is new. A new hero is left nameless -- the player is prompted to create
+// one on connect (NameHero commits it), so no throwaway name leaks to teammates
+// or the log. A returning hero restores its saved name onto the player.
+func AdoptHero(w *World, id core.PlayerID, p *player.Player) bool {
+	h, isNew := w.HeroFor(id)
+	if isNew {
+		p.SetUsername("") // drop New()'s random default until the player picks one
+	} else {
+		p.SetUsername(h.Name)
+	}
+
+	p.SetHeroID(id)
+
+	return isNew
+}
+
+// NameHero commits the name the player chose for their hero: it saves it on the
+// hero (so it sticks across reconnects) and applies it to the live player (so the
+// next snapshot carries it to teammates). An empty/whitespace name falls back to a
+// random one, so a hero is never left nameless. Returns the final name.
+func NameHero(w *World, id core.PlayerID, p *player.Player, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = player.RandomUsername()
+	}
+
+	if len(name) > MaxNameLen {
+		name = name[:MaxNameLen]
+	}
+
+	h, _ := w.HeroFor(id)
+	h.Name = name
+	p.SetUsername(name)
+
+	return name
+}

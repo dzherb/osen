@@ -1,4 +1,4 @@
-package world
+package level
 
 import (
 	"math"
@@ -129,17 +129,17 @@ func startSpawn(rooms map[cell]*Room) engine.Vector2 {
 	return rooms[cell{}].Transform().Position.Add(engine.Vector2{X: RoomW / 2, Y: RoomH / 2})
 }
 
-// NewFloor builds the whole single-player floor: rooms, doors, enemies, the
-// player, and the camera/HUD/minimap bound to it. The game log is passed in (it
-// lives in the Persistent bucket so it survives a restart), and a DeathWatcher
-// is wired to push the death line to it.
-func NewFloor(cam *engine.Camera, gameLog *GameLog) engine.Node {
+// NewFloor builds the whole single-player floor: rooms, doors, enemies, and the
+// camera/HUD/minimap bound to the local player. The player is passed in (built
+// and hero-adopted by the caller) so its persistent identity survives a restart;
+// the game log is passed in for the same reason, and a DeathWatcher pushes the
+// death line to it.
+func NewFloor(cam *engine.Camera, gameLog *GameLog, p *player.Player) engine.Node {
 	cam.Zoom = 1 // reset any zoom carried over from before a restart
 
 	scene, rooms, cells, rng := buildRoomScene(time.Now().UnixNano(), true)
 	spawnEnemies(scene, rooms, rng)
 
-	p := player.New()
 	p.SetRoom(rooms[cell{}])
 	p.Transform().Position = startSpawn(rooms)
 	scene.AddChild(p)
