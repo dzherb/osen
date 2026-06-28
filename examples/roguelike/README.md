@@ -13,10 +13,24 @@ make run-roguelike-server   # headless co-op server
 make run-roguelike-client   # co-op client (connect to a server)
 ```
 
-Or directly: `go run ./examples/roguelike/ -mode=sp|server|client [-addr=host:port]`.
+Or directly: `go run ./examples/roguelike/ -mode=menu|sp|server|client [-addr=host:port] [-world=name]`.
 
-For co-op: start one server, then two or more clients. Your player is the blue
-square, peers are green.
+From the **main menu**: pick **Play** (single-player) or **Play Co-op → Host /
+Join**. Play and Host then ask for a **world name** (the save to create/host).
+The **first time you enter a world** (single-player or co-op) you're prompted to
+name your hero; the name sticks for that world (and, in co-op, across
+reconnects). Your player is the blue square, peers are green.
+
+### Testing several clients on one machine
+
+A client's identity is a `PlayerID` stored once per machine (in
+`os.UserConfigDir()/osen-roguelike/playerid`), so two clients on the same box
+would share one hero. Override it per process to get distinct players:
+
+```
+OSEN_PLAYER_ID=alice go run ./examples/roguelike/ -mode=client
+OSEN_PLAYER_ID=bob   go run ./examples/roguelike/ -mode=client
+```
 
 **Controls:** WASD / arrows move · `J` or LMB attack · `Q`/`E` zoom · `Esc`
 pause menu (with a Settings page: key rebinding, fullscreen, resolution) · `F3`
@@ -30,59 +44,56 @@ debug overlay.
   charges in a straight line), **shooter** (keeps range, fires projectiles).
   Dead bodies become corpses; blood particles on hits.
 - **Co-op:** the whole game runs over the network. The server simulates the real
-  gameplay (the same `game.Player` / `Enemy` / floor as single-player) and is
-  authoritative; clients render it — your player is predicted + reconciled, every
-  other entity (teammates, enemies, projectiles) is interpolated. The floor
-  layout is shared via a seed in the welcome, so every client lays out the same
-  rooms. Players can **hit and knock each other back, but deal no damage**
-  (friendly shove). Same pause menu (settings/exit, but never freezes the game)
-  and F3 debug as single-player. Blood stays a client-only cosmetic.
+  gameplay (the same `player.Player` / `enemy.Enemy` / floor as single-player)
+  and is authoritative; clients render it — your player is predicted +
+  reconciled, every other entity (teammates, enemies, projectiles) is
+  interpolated. The floor layout is shared via a seed in the welcome. Players can
+  **hit and knock each other back, but deal no damage** (friendly shove). Same
+  pause menu and F3 debug as single-player. Blood stays a client-only cosmetic.
+- **World & identity:** a **world** is a save (in memory for now) holding the
+  **heroes** — one persistent profile per player, keyed by a stable `PlayerID`
+  the client issues itself on first launch. The server maps a joining client to
+  its hero, so a hero's name (and, later, appearance and meta-progression)
+  survives reconnects. New heroes are named on first connect.
 
 ## Layout
 
-Gameplay lives in the `game` package (engine nodes); the co-op transport lives
-alongside `main` in this directory.
+```
+internal/
+  core/    — engine-only base: collision layers + z, Health (i-frames), Hitbox,
+             Damageable/Hittable/Shovable, NetRole mixin, Machine[T]/State fsm,
+             Collect/Root helpers, draw helpers, Kind* tags, Headless flag,
+             PlayerID + LoadOrCreatePlayerID (self-issued client identity)
+  player/  — Player node (alive/dead FSM, net methods, HeroID), Stats (upgrades
+             mutate it), hearts HUD, input axes, random name pool
+  enemy/   — Enemy chassis + data-driven Kind table (chaser/dasher/shooter),
+             projectile, blood particles
+  level/   — the playfield: Room (walls/floor), floor generation
+             (NewFloor / Build{Server,Client}Floor / roomTracker), Door,
+             CameraRig, Minimap, GameLog, water puddles, PauseMenu, NameEntry
+  world/   — the save container: World (heroes map) + Hero + AdoptHero
+  netcode/ — codec (binary, self-contained per UDP datagram), inputPredictor +
+             stepPlayer, ClientRegistry, headless Server, ebiten ClientGame
+main.go    — flags + mode dispatch, input bindings, single-player setup
+menu.go    — main menu (Play / Co-op / world-name entry)
+```
 
-### `game/` — gameplay (single-player + the shared world)
-
-| File | What |
-|------|------|
-| `fsm.go` | generic `Machine[T]` / `State[T]` — the reusable state-machine mixin |
-| `combat.go` | collision layers, `Health` (i-frames), `Hitbox`, `Damageable`, draw z-layers, `fillRect` |
-| `player.go` | `Player` (FSM alive/dead), hearts HUD, i-frame blink |
-| `enemy.go` | `Enemy` chassis + kinds (chaser/dasher/shooter) and their FSM states |
-| `projectile.go` | shooter bullets (`layerEnemyShot`) |
-| `blood.go` | blood particles |
-| `room.go` | `Room` (environment subtree), walls, checkerboard floor, `CameraRig` |
-| `floor.go` | floor generation; `NewFloor` (SP) + `BuildServerFloor` / `BuildClientFloor` (co-op, seed-shared layout) + `roomTracker` |
-| `door.go` | room-transition trigger zones (`active` off on the client) |
-| `minimap.go` | minimap HUD |
-| `menu.go` | pause menu + Settings (controls / video) |
-| `coop.go` | `Headless` flag, exported collision/speed constants, entity `Kind*` tags |
-| `netreg.go` | `ClientRegistry()` — the one place mapping each kind tag to its client constructor, so the codec/server stay kind-agnostic |
+Import graph (no cycles): `core ← player ← enemy ← level ← world ← netcode`;
+`main` → everything. Entities talk to `core` only through interfaces
+(`Damageable`, …), so splitting them never forms a cycle.
 
 Entities are net-role-aware: `AuthorityServer` (server / single-player) runs the
-real logic; `AuthorityRemote` (client) renders from snapshots — `Player.auth`,
-`Enemy.auth`, `Projectile.auth` gate this, with `New*` for the server/SP node and
-`NewNet*` for the drawn-only client copy. The kind a node reports in
-`NetworkSnapshot` is the only identifier; the codec and server stay kind-agnostic
-(kind is an opaque string on the wire), so adding an entity is its constructors +
-a `Kind` tag + one line in `ClientRegistry()` (`netreg.go`) — never the
-transport. (No `init`/global registry: `gochecknoinits` is on in the linter.) The melee swing is **not** a networked
+real logic; `AuthorityRemote` (client) renders from snapshots — `core.NetRole`
+gates this, with `New*` for the server/SP node and `NewNet*` for the drawn-only
+client copy. The kind a node reports in `NetworkSnapshot` is the only identifier;
+the codec and server stay kind-agnostic (kind is an opaque string on the wire),
+so adding an entity is its constructors + a `Kind` tag + one line in
+`netcode.ClientRegistry()` — never the transport. (No `init`/global registry:
+`gochecknoinits` is on in the linter.) The melee swing is **not** a networked
 entity: each machine spawns the `Hitbox` as a child of the swinging player (so it
 rides the body, exactly like single-player) — locally from input for your own
 player, and from a synced attack counter (`Player.atkSeq`) for teammates. Only
-the server's swing resolves hits (`Hitbox.auth`); a client swing is visual only.
-
-### co-op net layer (`package main`)
-
-| File | What |
-|------|------|
-| `main.go` | `-mode` entry point, input bindings, single-player setup |
-| `codec.go` (`codec_test.go`) | binary wire format, self-contained per UDP datagram; kind-agnostic (kind is an opaque string), so adding an entity never touches it |
-| `netcode.go` | `inputPredictor` (client prediction + reconciliation), `stepPlayer` movement rule |
-| `server.go` | headless authoritative server (UDP, addr-demux, tick, broadcast + despawn diff); `netInput` feeds the wire into `game.Player` |
-| `client.go` | ebiten client (join, build floor from seed, predict local player, spawn + interpolate everything else) |
+the server's swing resolves hits; a client swing is visual only.
 
 ## Key design decisions
 
@@ -90,50 +101,53 @@ the server's swing resolves hits (`Hitbox.auth`); a client swing is visual only.
   (headless-capable); entity state is flat numeric fields. Single-player is the
   same code with `AuthorityServer` locally, so co-op layers on without rewriting
   gameplay.
+- **World vs. level.** A `world.World` is the save (heroes + future realities);
+  the `level` package is the playfield it puts you in. Both the forest dungeon
+  and the planned city are levels inside a world. Identity is split too: a
+  persistent `Hero` (in the save) vs. the runtime `Player` node spawned from it —
+  `AdoptHero` links them on join, the player carries its `HeroID`.
+- **Self-issued identity, no auth.** The client mints a random `PlayerID`
+  (`crypto/rand`, no UUID dep) and stores it; whoever holds it is that player.
+  Fine for co-op among friends; add a server-issued secret if it ever goes
+  public. `OSEN_PLAYER_ID` overrides it for local multi-client testing.
 - **Floor / multiplayer model.** Every room lives in the tree at once at a
-  distinct world offset; the engine simulates the whole floor each tick, so a
-  server can update rooms with players in them with no special logic. Rooms stay
-  isolated purely by being far apart in world space. "Current room" is a
-  client-side camera concern (`player.room`); entities (player + enemies) sit at
-  scene level in world space so z-index orders them together (corpses behind
-  living bodies).
-- **State machines for entities.** `Machine[T]` drives player (alive/dead) and
-  enemies (idle / per-kind aggression / dead). States are gameplay-only;
-  rendering (sprite/color) is a separate view layer that reads `fsm.Current()`,
-  so the FSM never touches graphics and is a no-op on a headless server.
-- **Headless server.** `game.Headless = true` makes the world constructors skip
+  distinct world offset; the engine simulates the whole floor each tick, so the
+  server updates rooms with players in them with no special logic. "Current room"
+  is a client-side camera concern; entities sit at scene level in world space so
+  z-index orders them together (corpses behind living bodies).
+- **State machines for entities.** `core.Machine[T]` drives player (alive/dead)
+  and enemies (idle / per-kind aggression / dead). States are gameplay-only;
+  rendering reads `fsm.Current()`, so the FSM never touches graphics and no-ops
+  on a headless server.
+- **Headless server.** `core.Headless = true` makes the world constructors skip
   ebiten sprite/image creation, so the same nodes build the world on a server
-  with no graphics context. The view layer already no-ops on a nil sprite.
+  with no graphics context.
 - **Authoritative server, one player type.** The server runs the real
-  `game.Player` (fed input off the wire instead of the keyboard, via
-  `SetInput`), so enemy AI, doors, and combat work unchanged — there is no
-  parallel "server player". Clients render: the local player is predicted +
-  reconciled, everyone else is interpolated. Each entity carries an `auth` field
-  so the same type simulates on the server and is drawn-only on the client.
+  `player.Player` (fed input off the wire via `SetInput`), so enemy AI, doors,
+  and combat work unchanged — there is no parallel "server player".
 - **Generic broadcast + despawn.** The server walks the tree each tick and
-  snapshots every `AuthorityServer` `Synchronizable` (players, enemies,
-  projectiles) — no per-type code. A despawn is sent for any id that was
-  broadcast last tick but is gone now (a projectile that hit, a player who left).
-  Corpses stay in the tree (dead state), so they don't despawn.
-- **Swings are spawned, not synced.** The melee hitbox is a child of the player
-  on every machine (rides the transform like single-player), triggered locally
-  for your own player and by a synced attack counter for teammates — so it
-  follows the body instead of floating where it spawned.
+  snapshots every `AuthorityServer` `Synchronizable` — no per-type code. A
+  despawn is sent for any id broadcast last tick but gone now. Corpses stay in
+  the tree (dead state), so they don't despawn.
 - **Wire codec** is binary and self-contained per datagram (a stream codec like
   gob desyncs on UDP loss/reorder). One uniform snap layout for every entity; the
-  kind rides as an opaque length-prefixed string, so the transport knows nothing
-  about gameplay types and a new entity never touches `codec.go`.
+  kind rides as an opaque length-prefixed string, so a new entity never touches
+  `codec.go`.
 
 Known limitation: client prediction ignores walls, so the local player
 rubber-bands slightly against a wall until the next server snapshot corrects it.
 
 ponytail trade-offs worth knowing: enemy state crosses the wire as a single
 lerped code (a one-frame colour flicker is possible at a transition); a teammate's
-swing appears ~interp-delay + RTT late (authoritative pulse, no mispredict), while
-your own swing is immediate; a dead local player can jitter if you hold a movement
-key (predicted move vs. frozen server, corrected each snapshot).
+swing appears ~interp-delay + RTT late, while your own swing is immediate; a dead
+local player can jitter if you hold a movement key.
 
-## Not done yet (single-player)
+## Not done yet
 
-Room clearing / locked doors, special rooms (shop, boss), ASCII room-template
-interiors, items / pickups, progression between floors.
+- **World:** saving to disk (everything is in RAM, so worlds don't persist or
+  show up to "select"), the appearance constructor (heroes have a name only),
+  the two realities (a **city** hub for meta-progression vs. the **forest** run,
+  and city↔forest transitions / ghost spectating).
+- **Single-player gameplay:** room clearing / locked doors, special rooms (shop,
+  boss), ASCII room-template interiors, items / pickups, progression between
+  floors.
