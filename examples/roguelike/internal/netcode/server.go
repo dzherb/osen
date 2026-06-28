@@ -134,11 +134,15 @@ func (s *Server) gameLoop() {
 	ticker := time.NewTicker(time.Second / tickRate)
 	defer ticker.Stop()
 
-	last := time.Now()
-	for now := range ticker.C {
-		dt := now.Sub(last).Seconds()
-		last = now
+	// Fixed timestep: the client predicts at a regular cadence (one command per
+	// frame, dt = 1/TPS), so the server must integrate each tick by the matching
+	// fixed step. Using the real (jittery) elapsed time here makes the server's
+	// distance per tick wander from what the client predicted, and every snapshot
+	// then rubber-bands the local player. A long pause makes the sim briefly run in
+	// slow motion instead of teleporting -- the right trade for a predicted client.
+	const dt = 1.0 / tickRate
 
+	for now := range ticker.C {
 		s.drainJoins()
 		s.eng.Simulate(dt)
 		s.announceDeaths()

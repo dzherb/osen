@@ -139,7 +139,18 @@ func (g *ClientGame) stepLocal(dt float64) {
 	}
 
 	cmd := g.predict.Push(command{dx: dx, dy: dy, dt: dt})
-	g.local.Transform().Position = g.predict.Position()
+
+	// While stopped (no input and not being knocked), hold the body exactly where
+	// it is: tiny reconcile corrections would otherwise creep it backward against a
+	// still background -- very visible. Only snap if the server has genuinely
+	// repositioned it. While moving, use the smoothed position (the ease blends into
+	// motion).
+	stopped := dx == 0 && dy == 0 && !g.local.IsDead() && !g.local.InKnockback()
+	if stopped && g.predict.Position().Sub(g.local.Transform().Position).Length() <= holdSnap {
+		g.predict.Seed(g.local.Transform().Position) // keep prediction on the held spot
+	} else {
+		g.local.Transform().Position = g.predict.RenderPosition()
+	}
 
 	// Resolve the prediction against solid statics (walls, and any future
 	// rock/crate), matching the server -- otherwise the predicted body slides into
@@ -257,9 +268,12 @@ func (g *ClientGame) reconcileLocal(msg Msg) {
 		return
 	}
 
+	// Only update the predictor here; stepLocal owns the body transform every frame
+	// (right after this drain), so it can hold a stopped body still instead of
+	// letting a correction move it.
 	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, uint64(msg.Extra["ack"]))
-	g.local.Transform().Position = g.predict.Position()
 	g.local.ApplyNetHealth(int(msg.Extra["hp"]), msg.Extra["state"] != 0)
+	g.local.SetKnockback(msg.Extra["kb"] != 0)
 }
 
 // spawnRemote builds a node for a kind the registry knows, stamps it with the

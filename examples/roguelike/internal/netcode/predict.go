@@ -39,28 +39,59 @@ type command struct {
 	dt     float64
 }
 
+// Reconcile error smoothing. A correction is absorbed into smoothErr (a decaying
+// visual offset) so the rendered body -- and the camera that follows it -- ease to
+// the authoritative position instead of snapping. Prediction itself stays on the
+// true pos, so this is purely cosmetic. A correction larger than smoothSnap (a
+// teleport: respawn, room transition) skips smoothing and snaps.
+const (
+	smoothDecay = 0.8  // per-frame bleed of the visual error (~0.15s to fade at 60fps)
+	smoothSnap  = 48.0 // px: corrections above this snap rather than slide across screen
+
+	// holdSnap is how far the server may pull a *stopped* body before the client
+	// gives up holding it still and snaps. Below it, a stopped body is frozen so
+	// sub-pixel reconcile corrections can't creep it backward; above it (a real
+	// reposition) it snaps to the truth.
+	holdSnap = 6.0
+)
+
 // inputPredictor buffers the inputs it predicts with, integrates each one
 // immediately for a zero-latency position, and corrects against server snapshots
 // by replaying the not-yet-acked inputs. The entity supplies the movement rule
 // (step) and feeds inputs through Push.
 type inputPredictor struct {
-	pos     engine.Vector2
-	step    func(engine.Vector2, command) engine.Vector2
-	seq     uint64
-	pending []command
-	lastAck uint64
+	pos       engine.Vector2
+	smoothErr engine.Vector2 // decaying offset: renderPos - pos, hides reconcile snaps
+	step      func(engine.Vector2, command) engine.Vector2
+	seq       uint64
+	pending   []command
+	lastAck   uint64
 }
 
 func newInputPredictor(step func(engine.Vector2, command) engine.Vector2) inputPredictor {
 	return inputPredictor{step: step}
 }
 
-func (p *inputPredictor) Seed(pos engine.Vector2)  { p.pos = pos }
+// Seed hard-sets the position (spawn, wall push-out): no smoothing, the body is
+// exactly here.
+func (p *inputPredictor) Seed(pos engine.Vector2) {
+	p.pos = pos
+	p.smoothErr = engine.Vector2{}
+}
+
+// Position is the true predicted position -- the base for replay and what the
+// body collides with.
 func (p *inputPredictor) Position() engine.Vector2 { return p.pos }
+
+// RenderPosition is where to draw the body: the true position plus the decaying
+// reconcile error, so corrections ease in rather than jerk the camera.
+func (p *inputPredictor) RenderPosition() engine.Vector2 { return p.pos.Add(p.smoothErr) }
 
 // Push stamps the next seq on cmd, integrates it immediately, buffers it for
 // replay, and returns it stamped to send to the server.
 func (p *inputPredictor) Push(cmd command) command {
+	p.smoothErr = p.smoothErr.Scale(smoothDecay) // bleed last correction toward zero
+
 	p.seq++
 	cmd.seq = p.seq
 	p.pending = append(p.pending, cmd)
@@ -99,5 +130,14 @@ func (p *inputPredictor) Reconcile(serverPos engine.Vector2, ack uint64) {
 		pos = p.step(pos, c)
 	}
 
+	// Keep the rendered position continuous across the correction: the new error
+	// is (where we were drawing) - (where we now are), which Push then bleeds off.
+	// A big correction (teleport) snaps instead of sliding across the screen.
+	render := p.RenderPosition()
 	p.pos = pos
+	p.smoothErr = render.Sub(pos)
+
+	if p.smoothErr.Length() > smoothSnap {
+		p.smoothErr = engine.Vector2{}
+	}
 }
