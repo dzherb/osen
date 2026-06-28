@@ -131,6 +131,24 @@ func facingToDir(v engine.Vector2) facing4 {
 	return faceDown
 }
 
+// cardinalUnit snaps a facing vector to the unit vector of its art direction, so
+// a diagonal aim swings straight along one axis -- matching the 4-direction
+// sprites (and a future swing animation) instead of cutting a diagonal.
+func cardinalUnit(v engine.Vector2) engine.Vector2 {
+	switch facingToDir(v) {
+	case faceLeft:
+		return engine.Vector2{X: -1}
+	case faceRight:
+		return engine.Vector2{X: 1}
+	case faceUp:
+		return engine.Vector2{Y: -1}
+	case faceDown:
+		return engine.Vector2{Y: 1}
+	default:
+		return engine.Vector2{Y: 1}
+	}
+}
+
 // Player is a kinematic top-down actor: it embeds RigidBody so PhysicsWorld
 // moves it by velocity and stops it at walls, CollisionState (drives PvP
 // knockback via swing hitboxes), Health, and core.NetRole. It is
@@ -551,10 +569,14 @@ func (p *Player) attack() {
 	p.attackCD = p.Stats.AttackCD
 	p.atkSeq++ // tells clients to spawn the matching visual swing
 
+	// Swing strictly along one of the four art directions, never a diagonal, so
+	// the hitbox lines up with the directional sprite (and a future swing anim).
+	aim := cardinalUnit(p.facing)
+
 	// Server swing resolves hits; a client swing is visual only.
 	hb := core.NewHitbox(
 		p.Stats.AttackDamage,
-		p.facing.Scale(p.Stats.HitKnockback),
+		aim.Scale(p.Stats.HitKnockback),
 		p,
 		p.IsServer(),
 	)
@@ -563,7 +585,7 @@ func (p *Player) attack() {
 	hb.Transform().Position = engine.Vector2{
 		Y: hurtOffsetY,
 	}.Add(
-		p.facing.Scale(p.Stats.AttackReach),
+		aim.Scale(p.Stats.AttackReach),
 	)
 
 	p.QueueAddChild(hb)
