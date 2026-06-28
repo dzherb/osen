@@ -102,7 +102,7 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 			op.GeoM.Translate(cx, cy)
 			op.GeoM.Scale(1, -1)          // flip vertically...
 			op.GeoM.Translate(0, 2*feetY) // ...about the feet line
-			op.ColorScale.ScaleAlpha(float32(rf.Alpha * reflectFade * p.Alpha))
+			op.ColorScale.ScaleAlpha(float32(rf.Alpha))
 			p.buf.DrawImage(rf.Image, op)
 		})
 	})
@@ -119,6 +119,7 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 		"Time": float32(p.t),
 		"Amp":  float32(wobbleAmp),
 		"Freq": float32(wobbleFreq),
+		"Fade": float32(reflectFade * p.Alpha),
 	}
 	sop.Blend = ebiten.BlendSourceOver
 	sop.GeoM.Translate(-p.w/2, -p.h/2)
@@ -190,10 +191,11 @@ package main
 var Time float
 var Amp float
 var Freq float
+var Fade float
 
 func Fragment(_ vec4, src vec2, _ vec4) vec4 {
 	off := sin(Time*` + wobbleSpeedStr + `+src.y*Freq) * Amp
-	return imageSrc0At(src + vec2(off, 0.0))
+	return imageSrc0At(src + vec2(off, 0.0)) * Fade
 }
 `
 
