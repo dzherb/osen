@@ -27,6 +27,18 @@ func (d *dummy) TakeHit(_ int, kb engine.Vector2) {
 	d.lastKB = kb
 }
 
+func TestResist(t *testing.T) {
+	t.Parallel()
+
+	impulse := engine.Vector2{X: 100, Y: 0}
+
+	// mass 1 = unchanged; mass 2 = halved; mass <= 0 = unchanged (div-by-zero guard).
+	assert.Equal(t, impulse, Resist(impulse, 1))
+	assert.Equal(t, engine.Vector2{X: 50}, Resist(impulse, 2))
+	assert.Equal(t, impulse, Resist(impulse, 0))
+	assert.Equal(t, impulse, Resist(impulse, -3))
+}
+
 func TestHealthIFrames(t *testing.T) {
 	t.Parallel()
 

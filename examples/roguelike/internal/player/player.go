@@ -303,7 +303,7 @@ func (p *Player) Mask() uint32 {
 // TakeHit satisfies core.Hittable. Contact damage routes here from Enemy.Update.
 func (p *Player) TakeHit(dmg int, knockback engine.Vector2) {
 	if p.Hurt(dmg, p.Stats.IFrames) {
-		p.kbVel = knockback
+		p.kbVel = core.Resist(knockback, p.Stats.Mass)
 	}
 }
 
@@ -311,7 +311,7 @@ func (p *Player) TakeHit(dmg int, knockback engine.Vector2) {
 // i-frames -- the player-vs-player hit in co-op. You can knock a teammate around
 // but not hurt them. (Skipping i-frames also means it never shields them from an
 // enemy.)
-func (p *Player) Shove(impulse engine.Vector2) { p.kbVel = impulse }
+func (p *Player) Shove(impulse engine.Vector2) { p.kbVel = core.Resist(impulse, p.Stats.Mass) }
 
 func (p *Player) Update(dt float64) {
 	if p.IsServer() {

@@ -27,19 +27,23 @@ type Kind struct {
 var (
 	Chaser = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindChaser,
-		Stats: Stats{MaxHP: 6, Speed: 85},
+		Stats: Stats{MaxHP: 6, Speed: 85, Mass: 1},
 		Color: color.RGBA{R: 220, G: 70, B: 70, A: 255},
 		Aggro: stateChaserChase,
 	}
 	Dasher = Kind{ //nolint:gochecknoglobals
-		Tag:   core.KindDasher,
-		Stats: Stats{MaxHP: 5, Speed: 55}, // chases slower than a chaser
+		Tag: core.KindDasher,
+		Stats: Stats{
+			MaxHP: 5,
+			Speed: 55,
+			Mass:  1.8,
+		}, // chases slower than a chaser; heavy, hard to budge
 		Color: color.RGBA{R: 235, G: 140, B: 45, A: 255},
 		Aggro: stateDasherChase,
 	}
 	Shooter = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindShooter,
-		Stats: Stats{MaxHP: 4, Speed: 55},
+		Stats: Stats{MaxHP: 4, Speed: 55, Mass: 0.7}, // frail; a swing sends it flying
 		Color: color.RGBA{R: 170, G: 95, B: 215, A: 255},
 		Aggro: stateShooterTrack,
 	}

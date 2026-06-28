@@ -12,6 +12,9 @@ type Stats struct {
 	AttackReach  float64 // how far ahead of the player the swing spawns
 	AttackCD     float64 // seconds between swings
 	HitKnockback float64 // impulse magnitude applied to whatever a swing hits
+	// Mass is knockback resistance: incoming impulse is divided by it (a
+	// prokachable stat). 1 = baseline, higher = sturdier.
+	Mass float64
 }
 
 // DefaultStats is the baseline a fresh Player starts from.
@@ -23,4 +26,5 @@ var DefaultStats = Stats{ //nolint:gochecknoglobals
 	AttackReach:  26,
 	AttackCD:     0.3,
 	HitKnockback: 620,
+	Mass:         1,
 }

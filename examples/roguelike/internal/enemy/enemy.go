@@ -46,6 +46,9 @@ const (
 type Stats struct {
 	MaxHP int
 	Speed float64
+	// Mass is knockback resistance: a hit's impulse is divided by it.
+	// 1 = baseline, higher = budges less.
+	Mass float64
 }
 
 // Enemy is the shared chassis for every kind: a kinematic RigidBody with Health
@@ -146,7 +149,7 @@ func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
 		return
 	}
 
-	e.kbVel = knockback
+	e.kbVel = core.Resist(knockback, e.Stats.Mass)
 
 	// Hang the blood off the enemy itself so the spray rides the body while the
 	// knockback slides it. In single-player it just renders; in co-op it's a
