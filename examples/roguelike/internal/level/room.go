@@ -2,7 +2,7 @@
 // camera rig, and the minimap, plus the floor generator and the scene builders
 // for single-player, server, and client. It imports core, player, and enemy;
 // nothing imports world (it sits at the top of the entity stack).
-package world
+package level
 
 import (
 	"image/color"
