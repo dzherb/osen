@@ -10,6 +10,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/player"
 	"osen/examples/roguelike/internal/world"
 )
@@ -56,6 +57,7 @@ type udpClient struct {
 	input    *netInput
 	lastSeen atomic.Int64 // unix nanos; read-loop writes, gameLoop reads
 	dead     bool         // death already announced to the log (gameLoop only)
+	newHero  bool         // hero was created on this join -> welcome asks for a name
 }
 
 // Server runs the floor headless over one UDP socket: a read loop demultiplexes
@@ -67,7 +69,8 @@ type Server struct {
 	eng   *engine.Engine
 	conn  *net.UDPConn
 	addCh chan *player.Player
-	seed  int64 // floor layout seed, shared with every client in the welcome
+	world *world.World // the save: holds the heroes joined clients map to
+	seed  int64        // floor layout seed, shared with every client in the welcome
 
 	mu      sync.Mutex
 	clients map[string]*udpClient
@@ -76,8 +79,9 @@ type Server struct {
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
 }
 
-// RunServer starts the authoritative headless co-op server on addr (blocks).
-func RunServer(addr string) error {
+// RunServer starts the authoritative headless co-op server on addr (blocks),
+// hosting the named world.
+func RunServer(addr, worldName string) error {
 	uaddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return err
@@ -94,15 +98,16 @@ func RunServer(addr string) error {
 
 	seed := time.Now().UnixNano()
 
-	eng := engine.NewEngine(world.ViewW, world.ViewH)
+	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Physics = &engine.PhysicsWorld{} // zero gravity: integrate velocity + wall push-out
 
-	eng.Scenes.Goto(world.BuildServerFloor(seed))
+	eng.Scenes.Goto(level.BuildServerFloor(seed))
 
 	s := &Server{
 		eng:       eng,
 		conn:      conn,
 		addCh:     make(chan *player.Player, 16),
+		world:     world.NewWorld(worldName),
 		seed:      seed,
 		clients:   make(map[string]*udpClient),
 		lastIDs:   make(map[uint64]bool),
@@ -117,7 +122,7 @@ func RunServer(addr string) error {
 }
 
 func spawnPos() engine.Vector2 {
-	return engine.Vector2{X: world.RoomW / 2, Y: world.RoomH / 2}
+	return engine.Vector2{X: level.RoomW / 2, Y: level.RoomH / 2}
 }
 
 // newServerPlayer builds an authoritative player fed by network input.
@@ -243,7 +248,12 @@ func (s *Server) timeoutClients(now time.Time) {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
 		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
-		s.logAll(fmt.Sprintf("%s left", c.player.Username()), core.LogGlobal)
+
+		// Only announce a leave for a player who was announced joining -- a hero
+		// that disconnected mid-naming was never named, so it leaves silently.
+		if name := c.player.Username(); name != "" {
+			s.logAll(fmt.Sprintf("%s left", name), core.LogGlobal)
+		}
 	}
 }
 
@@ -372,10 +382,14 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 	for _, m := range msgs {
 		switch m.T {
 		case msgJoin:
-			c = s.join(key, addr, c)
+			c = s.join(key, addr, c, core.PlayerID(m.PlayerID))
 		case msgInput:
 			if c != nil {
 				c.input.set(m)
+			}
+		case msgSetName:
+			if c != nil {
+				s.setName(c, m.Name)
 			}
 		}
 	}
@@ -386,28 +400,53 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 }
 
 // join creates a player for a new addr and (re)sends the welcome. Resending is
-// idempotent: a lost welcome is fixed by the client's next join retry.
-func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient) *udpClient {
+// idempotent: a lost welcome is fixed by the client's next join retry. The
+// player's identity comes from the world's hero for pid (its saved name, once
+// names persist).
+func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.PlayerID) *udpClient {
 	if c == nil {
 		p, in := newServerPlayer(spawnPos())
-		c = &udpClient{addr: addr, player: p, input: in}
+		isNew := world.AdoptHero(s.world, pid, p)
+		c = &udpClient{addr: addr, player: p, input: in, newHero: isNew}
 		c.lastSeen.Store(time.Now().UnixNano())
 
 		s.mu.Lock()
 		s.clients[key] = c
 		s.mu.Unlock()
 
-		s.addCh <- p
+		log.Printf("player %d joined (%s)", p.ID(), addr)
 
-		log.Printf("player %d (%s) joined (%s)", p.ID(), p.Username(), addr)
-		s.logAll(fmt.Sprintf("%s joined", p.Username()), core.LogGlobal)
+		// A new hero is held out of the world until it finishes creation (setName):
+		// not spawned into the tree, not announced -- so teammates don't see a
+		// nameless square while the player is naming. A returning hero enters now.
+		if !isNew {
+			s.addCh <- p
+
+			s.logAll(fmt.Sprintf("%s joined", p.Username()), core.LogGlobal)
+		}
 	}
 
 	pos := spawnPos()
 	welcome := encodeFrame([]Msg{{
 		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y, Seed: s.seed,
+		New: c.newHero,
 	}})
 	_, _ = s.conn.WriteToUDP(welcome, addr)
 
 	return c
+}
+
+// setName commits the player's chosen hero name. For a new hero this is the
+// moment they finish creation and actually enter the world: the player is spawned
+// into the tree now, and the deferred "joined" line goes out with the real name.
+func (s *Server) setName(c *udpClient, name string) {
+	final := world.NameHero(s.world, c.player.HeroID(), c.player, name)
+
+	if c.newHero {
+		c.newHero = false
+
+		s.addCh <- c.player // creation done: spawn into the world now
+
+		s.logAll(fmt.Sprintf("%s joined", final), core.LogGlobal)
+	}
 }

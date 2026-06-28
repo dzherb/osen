@@ -10,8 +10,8 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/player"
-	"osen/examples/roguelike/internal/world"
 )
 
 // joinRetry is how often the client re-sends a join until a welcome arrives (UDP
@@ -27,14 +27,19 @@ type ClientGame struct {
 	*engine.Engine
 
 	reg       *engine.SpawnRegistry
+	playerID  string // this client's persistent id, sent on join (maps to a Hero)
 	localID   uint64
-	joined    atomic.Bool
+	joined    atomic.Bool    // welcome received (dedups retries)
+	entered   atomic.Bool    // world built + local player spawned (after creation/naming)
+	seed      int64          // floor seed from the welcome, kept until we enter the world
+	spawn     engine.Vector2 // local player spawn from the welcome
 	spawned   map[uint64]engine.Node
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
 	predict   inputPredictor
-	log       *world.GameLog   // server log lines (joins/deaths) render here
-	menu      *world.PauseMenu // gameplay input is blocked while it's open
+	log       *level.GameLog   // server log lines (joins/deaths) render here
+	menu      *level.PauseMenu // gameplay input is blocked while it's open
+	nameEntry *level.NameEntry // first-connect hero-naming prompt
 	conn      net.Conn
 	inCh      chan Msg
 	outCh     chan Msg
@@ -56,21 +61,21 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 		return nil, err
 	}
 
-	eng := engine.NewEngine(world.ViewW, world.ViewH)
+	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
-	eng.Camera = engine.NewCamera(world.ViewW, world.ViewH)
+	eng.Camera = engine.NewCamera(level.ViewW, level.ViewH)
 	eng.Scenes.Goto(engine.NewScene()) // empty until the welcome builds the floor
 
 	// Same pause menu + F3 debug as single-player, but pausable=false: a client
 	// can't freeze the authoritative server, so the menu opens for settings/exit
 	// without stopping the game. Restart is a no-op in co-op (the server owns the
 	// world); wire a reconnect if it's ever wanted.
-	menu := world.NewPauseMenu(eng, false, func() {}, toMenu)
+	menu := level.NewPauseMenu(eng, false, func() {}, toMenu)
 
 	// Both overlays live in Persistent: the menu spans scenes, and the game log
 	// must persist across floors *and* exist before the welcome (the server sends
 	// the "joined" line before the welcome, so a per-floor log would miss it).
-	gameLog := world.NewGameLog()
+	gameLog := level.NewGameLog()
 
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(menu)
@@ -79,6 +84,7 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 	g := &ClientGame{
 		Engine:    eng,
 		reg:       ClientRegistry(),
+		playerID:  string(core.LoadOrCreatePlayerID()),
 		spawned:   make(map[uint64]engine.Node),
 		despawned: make(map[uint64]float64),
 		predict:   newInputPredictor(stepPlayer),
@@ -88,6 +94,21 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 		inCh:      make(chan Msg, 256),
 		outCh:     make(chan Msg, 64),
 	}
+
+	// The naming prompt is the client-only character-creation scene shown to a new
+	// hero before it spawns into the world. Submitting ships the name to the server
+	// (which then spawns the authoritative player) and builds the local world.
+	// ponytail: setname has no ack/retry -- negligible loss on localhost/LAN.
+	g.nameEntry = level.NewNameEntry(func(name string) {
+		select {
+		case g.outCh <- Msg{T: msgSetName, Name: name}:
+		default:
+		}
+
+		g.buildWorld(g.seed, g.spawn)
+	})
+	g.nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
+	eng.Scenes.Persistent.AddChild(g.nameEntry)
 
 	go g.writeLoop()
 	go g.readLoop()
@@ -133,7 +154,7 @@ func (g *ClientGame) stepLocal(dt float64) {
 	// A corpse takes no input: gating it here freezes the prediction at the death
 	// spot instead of letting a held key keep dead-reckoning the body away from
 	// the server's frozen position.
-	if !g.menu.IsOpen() && !g.local.IsDead() {
+	if !g.menu.IsOpen() && !g.nameEntry.IsOpen() && !g.local.IsDead() {
 		dx, dy = player.MoveAxes()
 		attack = engine.IsActionJustPressed("attack")
 	}
@@ -180,9 +201,15 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		log.Printf("joined as player %d", msg.YourID)
 		g.localID = msg.YourID
 		g.joined.Store(true)
-		g.buildWorld(msg.Seed, engine.Vector2{X: msg.X, Y: msg.Y})
+		g.seed, g.spawn = msg.Seed, engine.Vector2{X: msg.X, Y: msg.Y}
+
+		if msg.New {
+			g.nameEntry.Open() // create the hero first; buildWorld waits for the name
+		} else {
+			g.buildWorld(g.seed, g.spawn)
+		}
 	case msgSnap:
-		if g.joined.Load() { // ignore until we know our own id
+		if g.entered.Load() { // ignore until we're actually in the world
 			g.applySnapshot(msg)
 		}
 	case msgDespawn:
@@ -195,19 +222,22 @@ func (g *ClientGame) handleMsg(msg Msg) {
 }
 
 // buildWorld lays out the floor from the server's seed and spawns the local
-// player into it, all on the welcome.
+// player into it. For a returning hero this runs on the welcome; for a new one it
+// waits until the name is chosen (so the player only appears on the map after
+// creation). entered gates snapshots and stops the join keepalive.
 func (g *ClientGame) buildWorld(seed int64, spawn engine.Vector2) {
 	g.local = player.NewNet(true)
 	g.local.SetNetworkID(
 		engine.NodeID(g.localID),
 	) // share the server's id, so others can parent to us
 
-	scene := world.BuildClientFloor(seed, g.Camera, g.local)
+	scene := level.BuildClientFloor(seed, g.Camera, g.local)
 	g.local.Transform().Position = spawn
 	g.predict.Seed(spawn)
 
 	g.Scenes.Goto(scene)
 	g.spawned[g.localID] = g.local
+	g.entered.Store(true)
 }
 
 func (g *ClientGame) applySnapshot(msg Msg) {
@@ -374,7 +404,10 @@ func (g *ClientGame) recentlyDespawned(id uint64) bool {
 	return ok && g.Now()-at <= despawnMemory
 }
 
-// writeLoop sends inputs once joined, re-sending a join until then.
+// writeLoop sends inputs once in the world, re-sending a join until then. The
+// retry keeps pinging through character creation too (a new hero sends no input
+// while naming), so it doubles as the keepalive that stops the server timing out
+// a player who is still being created.
 func (g *ClientGame) writeLoop() {
 	join := time.NewTicker(joinRetry)
 	defer join.Stop()
@@ -388,8 +421,8 @@ func (g *ClientGame) writeLoop() {
 
 			_, _ = g.conn.Write(encodeFrame([]Msg{msg}))
 		case <-join.C:
-			if !g.joined.Load() {
-				_, _ = g.conn.Write(encodeFrame([]Msg{{T: msgJoin}}))
+			if !g.entered.Load() {
+				_, _ = g.conn.Write(encodeFrame([]Msg{{T: msgJoin, PlayerID: g.playerID}}))
 			}
 		}
 	}

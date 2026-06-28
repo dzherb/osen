@@ -22,6 +22,7 @@ const (
 	pktDespawn                 // server->client: an entity left
 	pktInput                   // client->server: movement + attack intent
 	pktLog                     // server->client: a game-log line
+	pktSetName                 // client->server: choose this hero's name
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 	msgDespawn = "despawn"
 	msgInput   = "input"
 	msgLog     = "log"
+	msgSetName = "setname"
 )
 
 var errShortPacket = errors.New("net: truncated packet")
@@ -44,6 +46,9 @@ type Msg struct {
 	T        string
 	ID       uint64  // entity network id (snap/despawn)
 	ParentID uint64  // snap: network id of the parent node (0 = scene root)
+	PlayerID string  // join: the client's persistent player id (maps to a Hero)
+	Name     string  // setname: the hero name chosen by the player
+	New      bool    // welcome: true when this is a fresh hero (prompt for a name)
 	YourID   uint64  // welcome: the id of your own player
 	Kind     string  // snap: entity kind
 	X, Y     float64 // position (snap/welcome), relative to the parent
@@ -72,14 +77,21 @@ func encodeFrame(msgs []Msg) []byte {
 func appendMsg(b []byte, m Msg) []byte {
 	switch m.T {
 	case msgJoin:
-		return append(b, pktJoin)
+		b = append(b, pktJoin)
+
+		return appendStr(b, m.PlayerID)
 	case msgWelcome:
 		b = append(b, pktWelcome)
 		b = appendU64(b, m.YourID)
 		b = appendF64(b, m.X)
 		b = appendF64(b, m.Y)
+		b = appendU64(b, uint64(m.Seed))
 
-		return appendU64(b, uint64(m.Seed))
+		return append(b, boolByte(m.New))
+	case msgSetName:
+		b = append(b, pktSetName)
+
+		return appendStr(b, m.Name)
 	case msgSnap:
 		return appendSnap(b, m)
 	case msgDespawn:
@@ -129,11 +141,16 @@ func decodeFrame(data []byte) ([]Msg, error) {
 		switch tag := c.u8(); tag {
 		case pktJoin:
 			m.T = msgJoin
+			m.PlayerID = c.str()
 		case pktWelcome:
 			m.T = msgWelcome
 			m.YourID = c.u64()
 			m.X, m.Y = c.f64(), c.f64()
 			m.Seed = int64(c.u64())
+			m.New = c.u8() != 0
+		case pktSetName:
+			m.T = msgSetName
+			m.Name = c.str()
 		case pktSnap:
 			m = decodeSnap(&c)
 		case pktDespawn:
