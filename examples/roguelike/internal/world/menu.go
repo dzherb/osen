@@ -14,7 +14,13 @@ import (
 
 const menuLineH = 22 // vertical spacing between menu items
 
-var menuItems = []string{"Resume", "Settings", "Restart", "Exit"} //nolint:gochecknoglobals
+var menuItems = []string{
+	"Resume",
+	"Settings",
+	"Restart",
+	"Main Menu",
+	"Exit",
+} //nolint:gochecknoglobals
 
 // rebindable lists the gameplay actions the settings screen can remap, paired
 // with a display label. ponytail: keyboard-only rebind to a single key (the
@@ -74,6 +80,7 @@ type PauseMenu struct {
 	eng      *engine.Engine
 	pausable bool
 	restart  func()
+	toMenu   func() // return to the main menu (kills the host server if any)
 
 	mode      menuMode
 	selected  int
@@ -81,8 +88,8 @@ type PauseMenu struct {
 	resIndex  int    // index into resolutions; 0 == the 640x480 startup size
 }
 
-func NewPauseMenu(eng *engine.Engine, pausable bool, restart func()) *PauseMenu {
-	m := engine.InitNode(&PauseMenu{eng: eng, pausable: pausable, restart: restart})
+func NewPauseMenu(eng *engine.Engine, pausable bool, restart, toMenu func()) *PauseMenu {
+	m := engine.InitNode(&PauseMenu{eng: eng, pausable: pausable, restart: restart, toMenu: toMenu})
 	m.SetName("PauseMenu")
 
 	return m
@@ -226,7 +233,10 @@ func (m *PauseMenu) activateMain() {
 	case 2: // Restart
 		m.restart()
 		m.setMode(menuClosed)
-	case 3: // Exit
+	case 3: // Main Menu
+		m.setMode(menuClosed)
+		m.toMenu()
+	case 4: // Exit
 		os.Exit(0) // ponytail: hard exit; the engine has no quit hook. Fine for a demo.
 	}
 }

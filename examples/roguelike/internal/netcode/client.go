@@ -40,17 +40,20 @@ type ClientGame struct {
 	outCh     chan Msg
 }
 
-// RunClient connects to a co-op server at addr and runs the ebiten client
-// (blocks). Key bindings are expected to be set by the caller.
-func RunClient(addr string) error {
+// BuildClient connects to a co-op server at addr and returns the client game
+// with its read/write goroutines running, but does not start an ebiten loop (the
+// caller drives it; ebiten allows only one RunGame per process). toMenu is the
+// pause menu's "Main Menu" action. Key bindings are expected to be set by the
+// caller.
+func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 	raddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	conn, err := net.DialUDP("udp", nil, raddr)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	eng := engine.NewEngine(world.ViewW, world.ViewH)
@@ -62,7 +65,7 @@ func RunClient(addr string) error {
 	// can't freeze the authoritative server, so the menu opens for settings/exit
 	// without stopping the game. Restart is a no-op in co-op (the server owns the
 	// world); wire a reconnect if it's ever wanted.
-	menu := world.NewPauseMenu(eng, false, func() {})
+	menu := world.NewPauseMenu(eng, false, func() {}, toMenu)
 
 	// Both overlays live in Persistent: the menu spans scenes, and the game log
 	// must persist across floors *and* exist before the welcome (the server sends
@@ -89,12 +92,9 @@ func RunClient(addr string) error {
 	go g.writeLoop()
 	go g.readLoop()
 
-	// Run the ClientGame (its Update drains messages first), not the embedded
-	// Engine, which would bypass that override.
-	ebiten.SetWindowSize(world.ViewW, world.ViewH)
 	ebiten.SetWindowTitle("osen roguelike — co-op client")
 
-	return ebiten.RunGame(g)
+	return g, nil
 }
 
 func (g *ClientGame) Update() error {
