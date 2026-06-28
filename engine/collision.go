@@ -99,8 +99,15 @@ func (c *CollisionShape) Shape() Shape { return c.Sh }
 // transform and returns the bounding box of the result, so rotation doesn't
 // produce an incorrect (too-small) box.
 func worldAABB(c Collidable) Rect {
-	local := c.Shape().AABB()
-	gt := c.GlobalTransform()
+	return transformedAABB(c.Shape().AABB(), c.GlobalTransform())
+}
+
+// transformedAABB maps a shape's local AABB through gt and returns the bounding
+// box of the result (so rotation doesn't produce a too-small box). Split out so a
+// caller with a not-yet-swept transform -- client-side prediction, before
+// refreshTransforms -- can box a body from its local Transform rather than the
+// stale globalCache (see ResolveStatic).
+func transformedAABB(local Rect, gt Transform) Rect {
 	corners := [4]Vector2{
 		{X: local.Min.X, Y: local.Min.Y},
 		{X: local.Max.X, Y: local.Min.Y},

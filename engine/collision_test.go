@@ -149,3 +149,39 @@ func TestPickingJustPressed(t *testing.T) {
 	assert.True(t, cs.JustReleased())
 	assert.False(t, cs.IsPressed())
 }
+
+// TestResolveStatic checks the scoped client-prediction push-out: one body is
+// moved out of an overlapping static along the least-penetration axis, and a
+// body already clear isn't moved.
+func TestResolveStatic(t *testing.T) {
+	t.Parallel()
+
+	root := NewGroup()
+
+	wall := NewStaticBody(RectShape{HalfWidth: 50, HalfHeight: 50})
+	wall.Transform().Position = Vector2{X: 100}
+
+	body := NewBody(RectShape{HalfWidth: 10, HalfHeight: 10})
+	body.Transform().Position = Vector2{X: 55} // overlaps the wall by 15 in X
+
+	root.AddChild(wall)
+	root.AddChild(body)
+	refreshTransforms(root, NewTransform())
+
+	assert.True(t, ResolveStatic(root, body))
+	assert.InDelta(
+		t,
+		40.0,
+		body.Transform().Position.X,
+		1e-9,
+	) // right edge now on the wall's left face
+	assert.InDelta(
+		t,
+		0.0,
+		body.Transform().Position.Y,
+		1e-9,
+	) // pushed on X only (least penetration)
+
+	refreshTransforms(root, NewTransform())
+	assert.False(t, ResolveStatic(root, body)) // just touching, no overlap: no move
+}

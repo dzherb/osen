@@ -133,6 +133,42 @@ func (p *PhysicsWorld) Resolve(root Node) bool {
 	return moved
 }
 
+// ResolveStatic pushes a single body out of every static body it overlaps, by
+// the same layer/mask rule as Resolve but scoped to that one body, and reading
+// its *local* Transform so it works before the frame's transform sweep. It exists
+// for client-side prediction: correct only the locally-controlled body against
+// solid statics -- walls, and any future rock/crate -- while everything else stays
+// interpolated. A full Resolve on the client would instead shove the interpolated
+// remote bodies off their authoritative positions. The body must be a direct
+// scene child (the Body convention). Returns true if it moved the body.
+func ResolveStatic(root Node, body Collidable) bool {
+	box := transformedAABB(body.Shape().AABB(), *body.Transform())
+	moved := false
+
+	walk(root, func(n Node) {
+		s, ok := n.(physicsBody)
+		if !ok || !s.rigidBody().Static {
+			return
+		}
+
+		if body.Layer()&s.Mask() == 0 && s.Layer()&body.Mask() == 0 {
+			return
+		}
+
+		mtv := aabbMTV(box, worldAABB(s))
+		if mtv == (Vector2{}) {
+			return
+		}
+
+		t := body.Transform()
+		t.Position = t.Position.Add(mtv)
+		box = transformedAABB(body.Shape().AABB(), *t) // re-box so the next static sees the move
+		moved = true
+	})
+
+	return moved
+}
+
 // separate applies the minimum translation vector mtv (which moves a off b):
 // a static partner takes the full push onto the other; two dynamic bodies split
 // it. Velocity into the contact axis is zeroed so bodies rest instead of
