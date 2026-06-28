@@ -29,10 +29,11 @@ func TestMenuActivate(t *testing.T) {
 	assert.True(t, m.picked)
 	assert.Equal(t, choiceHost, m.choice)
 
+	// Submenu "Join" -> open the address entry page, no pick yet.
 	m = &mainMenu{page: 1, sel: 1}
 	m.activate()
-	assert.True(t, m.picked)
-	assert.Equal(t, choiceJoin, m.choice)
+	assert.False(t, m.picked)
+	assert.Equal(t, 2, m.page)
 
 	// Submenu "Back" -> return to root, no pick.
 	m = &mainMenu{page: 1, sel: 2}

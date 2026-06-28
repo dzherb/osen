@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -28,13 +29,19 @@ const (
 type mainMenu struct {
 	app *app
 
-	page   int // 0 = root, 1 = co-op submenu
+	page   int // 0 = root, 1 = co-op submenu, 2 = join address entry
 	sel    int
 	choice mainChoice
 	picked bool
+
+	addr string // typed join address; empty means use the default
 }
 
 func (m *mainMenu) Update() error {
+	if m.page == 2 {
+		return m.updateAddr()
+	}
+
 	items := m.items()
 
 	switch {
@@ -71,6 +78,24 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	y := h/2 - 48
 
 	engine.DrawText(screen, "OSEN ROGUELIKE", engine.TextOptions{X: x, Y: y - menuLineH*2})
+
+	if m.page == 2 {
+		engine.DrawText(screen, "Server address:", engine.TextOptions{X: x, Y: y})
+		engine.DrawText(screen, "> "+m.addr+"_", engine.TextOptions{
+			X: x, Y: y + menuLineH, Color: color.White,
+		})
+		engine.DrawText(
+			screen,
+			"Enter to join ("+m.app.addr+"), Esc to cancel",
+			engine.TextOptions{
+				X:     x,
+				Y:     y + menuLineH*3,
+				Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+			},
+		)
+
+		return
+	}
 
 	for i, item := range m.items() {
 		clr := color.Color(color.RGBA{R: 190, G: 190, B: 190, A: 255})
@@ -117,10 +142,34 @@ func (m *mainMenu) activate() {
 	case 0:
 		m.choice, m.picked = choiceHost, true
 	case 1:
-		m.choice, m.picked = choiceJoin, true
+		m.page = 2 // ask for the address before joining
 	case 2:
 		m.page, m.sel = 0, 0
 	}
+}
+
+// updateAddr runs the join address text field: type to edit, Backspace deletes,
+// Enter joins (empty = default address), Esc returns to the co-op submenu.
+func (m *mainMenu) updateAddr() error {
+	if engine.IsActionJustPressed("pause") {
+		m.page, m.sel, m.addr = 1, 1, ""
+
+		return nil
+	}
+
+	if engine.IsActionJustPressed("ui_accept") {
+		m.choice, m.picked = choiceJoin, true
+
+		return m.launch()
+	}
+
+	if inpututil.IsKeyJustPressed(ebiten.KeyBackspace) && m.addr != "" {
+		m.addr = m.addr[:len(m.addr)-1]
+	}
+
+	m.addr += string(ebiten.AppendInputChars(nil))
+
+	return nil
 }
 
 // launch builds the picked mode and swaps it in as the running game (Exit quits
@@ -147,7 +196,12 @@ func (m *mainMenu) launch() error {
 		m.app.server = srv
 		m.app.cur = g
 	case choiceJoin:
-		g, err := netcode.BuildClient(m.app.addr, m.app.toMenu)
+		addr := m.addr
+		if addr == "" {
+			addr = m.app.addr
+		}
+
+		g, err := netcode.BuildClient(addr, m.app.toMenu)
 		if err != nil {
 			return err
 		}
