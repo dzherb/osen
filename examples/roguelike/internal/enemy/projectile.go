@@ -53,18 +53,21 @@ func NewNetProjectile() *Projectile {
 	return newProjectile(engine.Vector2{}, engine.Vector2{})
 }
 
-// ReflectImage implements core.Reflective; ReflectLift mirrors the shot about a
+// EachReflection implements core.Reflective. Lift mirrors the shot about a
 // ground line below it (shotLift), so its puddle reflection floats apart from
-// the bullet instead of sitting under it. nil sprite on a headless server.
-func (p *Projectile) ReflectImage() (*ebiten.Image, engine.Transform, float64) {
+// the bullet instead of sitting under it. No-op on a headless server.
+func (p *Projectile) EachReflection(emit func(core.Reflection)) {
 	if p.sprite == nil {
-		return nil, engine.Transform{}, 0
+		return
 	}
 
-	return p.sprite.Image, p.sprite.GlobalTransform(), p.sprite.Alpha
+	emit(core.Reflection{
+		Image:     p.sprite.Image,
+		Transform: p.sprite.GlobalTransform(),
+		Alpha:     p.sprite.Alpha,
+		Lift:      shotLift,
+	})
 }
-
-func (p *Projectile) ReflectLift() float64 { return shotLift }
 
 func (p *Projectile) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: shotSize / 2, HalfHeight: shotSize / 2}

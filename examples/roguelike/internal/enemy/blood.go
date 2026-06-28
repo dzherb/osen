@@ -19,6 +19,7 @@ const (
 	bloodSpeedMax = 320
 	bloodSpread   = 1.4  // total cone (radians) around the hit direction
 	bloodDamp     = 0.88 // per-frame velocity decay
+	bloodLift     = 8    // world units the spray floats above the floor, for reflections
 )
 
 var bloodColor = color.RGBA{R: 200, G: 25, B: 25, A: 255} //nolint:gochecknoglobals
@@ -119,6 +120,34 @@ func (b *BloodBurst) Draw(screen *ebiten.Image) {
 		op.GeoM.Translate(gt.Position.X+p.off.X*gt.Scale.X, gt.Position.Y+p.off.Y*gt.Scale.Y)
 		op.ColorScale.ScaleAlpha(float32(p.life / bloodLife)) // fade out over life
 		screen.DrawImage(img, op)
+	}
+}
+
+// EachReflection implements core.Reflective: one mirror piece per live fleck,
+// at the same screen position Draw places it (burst origin + scaled offset),
+// fading with its life. No-op on a headless server (no particles built).
+func (b *BloodBurst) EachReflection(emit func(core.Reflection)) {
+	gt := b.GlobalTransform()
+	img := bloodImage()
+
+	for i := range b.particles {
+		p := &b.particles[i]
+		if p.life <= 0 {
+			continue
+		}
+
+		emit(core.Reflection{
+			Image: img,
+			Transform: engine.Transform{
+				Position: engine.Vector2{
+					X: gt.Position.X + p.off.X*gt.Scale.X,
+					Y: gt.Position.Y + p.off.Y*gt.Scale.Y,
+				},
+				Scale: gt.Scale,
+			},
+			Alpha: p.life / bloodLife,
+			Lift:  bloodLift,
+		})
 	}
 }
 

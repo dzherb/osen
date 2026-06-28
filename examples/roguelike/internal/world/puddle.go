@@ -78,38 +78,33 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 	base.ColorScale.ScaleAlpha(float32(p.Alpha))
 	screen.DrawImage(p.img, base)
 
-	// Layer 2: mirror every Reflective into the buffer (puddle-local space).
+	// Layer 2: mirror every Reflective into the buffer (puddle-local space). An
+	// entity emits one piece (its sprite) or many (a blood burst's flecks).
 	p.buf.Clear()
 	eachReflective(rootOf(p), func(r core.Reflective) {
-		img, sgt, alpha := r.ReflectImage()
-		if img == nil || alpha <= 0 {
-			return
-		}
+		r.EachReflection(func(rf core.Reflection) {
+			if rf.Image == nil || rf.Alpha <= 0 {
+				return
+			}
 
-		ib := img.Bounds()
-		iw, ih := float64(ib.Dx()), float64(ib.Dy())
+			ib := rf.Image.Bounds()
+			iw, ih := float64(ib.Dx()), float64(ib.Dy())
+			sgt := rf.Transform
+			cx, cy, feetY := reflectPlace(pgt, sgt, p.w, p.h, ih, rf.Lift)
 
-		// Flying things (projectiles) mirror about a ground line below the
-		// sprite, not its bottom edge, so the reflection reads as detached.
-		lift := 0.0
-		if l, ok := r.(core.ReflectLifter); ok {
-			lift = l.ReflectLift()
-		}
-
-		cx, cy, feetY := reflectPlace(pgt, sgt, p.w, p.h, ih, lift)
-
-		// Draw at the sprite's scale RELATIVE to the puddle: both carry the
-		// shared camera zoom during draw, so dividing cancels it -- the composite
-		// (geomFrom(pgt)) reapplies zoom once, matching the real sprite.
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Translate(-iw/2, -ih/2)
-		op.GeoM.Scale(sgt.Scale.X/pgt.Scale.X, sgt.Scale.Y/pgt.Scale.Y)
-		op.GeoM.Rotate(sgt.Rotation - pgt.Rotation)
-		op.GeoM.Translate(cx, cy)
-		op.GeoM.Scale(1, -1)          // flip vertically...
-		op.GeoM.Translate(0, 2*feetY) // ...about the feet line
-		op.ColorScale.ScaleAlpha(float32(alpha * reflectFade * p.Alpha))
-		p.buf.DrawImage(img, op)
+			// Draw at the sprite's scale RELATIVE to the puddle: both carry the
+			// shared camera zoom during draw, so dividing cancels it -- the
+			// composite (geomFrom(pgt)) reapplies zoom once, matching the sprite.
+			op := &ebiten.DrawImageOptions{}
+			op.GeoM.Translate(-iw/2, -ih/2)
+			op.GeoM.Scale(sgt.Scale.X/pgt.Scale.X, sgt.Scale.Y/pgt.Scale.Y)
+			op.GeoM.Rotate(sgt.Rotation - pgt.Rotation)
+			op.GeoM.Translate(cx, cy)
+			op.GeoM.Scale(1, -1)          // flip vertically...
+			op.GeoM.Translate(0, 2*feetY) // ...about the feet line
+			op.ColorScale.ScaleAlpha(float32(rf.Alpha * reflectFade * p.Alpha))
+			p.buf.DrawImage(rf.Image, op)
+		})
 	})
 
 	// Clip the reflections to the puddle's shape: keep buffer pixels only where

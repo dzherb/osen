@@ -254,15 +254,19 @@ func NewNet(local bool) *Player {
 	return p
 }
 
-// ReflectImage implements core.Reflective: the player's current walk frame, the
-// sprite's world transform, and its opacity (so i-frame flashes dim the mirror
-// too). nil on a headless server, which has no sprite.
-func (p *Player) ReflectImage() (*ebiten.Image, engine.Transform, float64) {
+// EachReflection implements core.Reflective: the player's current walk frame at
+// the sprite's world transform and opacity (so i-frame flashes dim the mirror
+// too). No-op on a headless server, which has no sprite.
+func (p *Player) EachReflection(emit func(core.Reflection)) {
 	if p.sprite == nil {
-		return nil, engine.Transform{}, 0
+		return
 	}
 
-	return p.sprite.Image, p.sprite.GlobalTransform(), p.sprite.Alpha
+	emit(core.Reflection{
+		Image:     p.sprite.Image,
+		Transform: p.sprite.GlobalTransform(),
+		Alpha:     p.sprite.Alpha,
+	})
 }
 
 // Center is the player's visual mid-body in world space (the node origin is the
