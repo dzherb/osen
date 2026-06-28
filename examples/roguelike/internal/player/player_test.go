@@ -12,12 +12,9 @@ import (
 // TestHitboxShovesPlayerNoDamage covers the co-op PvP rule: a player's swing
 // knocks another player back (position moves) but deals no damage, and never
 // hits its own wielder.
-// Not parallel: it toggles the Headless global, so it must run alone.
+// Not parallel: the whole package runs headless (see TestMain), which the
+// engine sim mutates global state under.
 func TestHitboxShovesPlayerNoDamage(t *testing.T) { //nolint:paralleltest
-	core.Headless = true // build players without ebiten sprites
-
-	defer func() { core.Headless = false }()
-
 	eng := engine.NewEngine(1024, 768)
 	eng.Physics = &engine.PhysicsWorld{} // so the shove actually moves the body
 
