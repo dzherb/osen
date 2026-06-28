@@ -29,6 +29,11 @@ const (
 	ZBlood  = 1   // blood: a child of its enemy, so this only orders it above the body sprite
 )
 
+// ZOverlay sits above every DepthZ entity, for screen-space UI attached inside
+// the scene (HUD, minimap) -- otherwise a living entity's DepthZ (~depthBase) far
+// outranks a default-z overlay and the player draws on top of the HUD.
+const ZOverlay = 1 << 30
+
 // depthBase lifts DepthZ clear of the fixed bands above. Rooms sit at negative
 // world Y (the floor grows up/left from the origin -- the start room is cell 0,0
 // and a door leads to 0,-1), so a raw int(Y) would go negative and sort a living

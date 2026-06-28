@@ -34,6 +34,7 @@ type HUD struct {
 func NewHUD(p *Player) *HUD {
 	h := engine.InitNode(&HUD{player: p})
 	h.SetName("HUD")
+	h.SetZIndex(core.ZOverlay) // above every entity's DepthZ, so the player can't draw over it
 
 	return h
 }

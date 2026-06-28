@@ -37,6 +37,7 @@ type Minimap struct {
 func NewMinimap(cells map[cell]bool, p *player.Player) *Minimap {
 	m := engine.InitNode(&Minimap{cells: cells, player: p})
 	m.SetName("Minimap")
+	m.SetZIndex(core.ZOverlay) // above every entity's DepthZ, like the HUD
 
 	first := true
 	maxGX, maxGY := 0, 0
