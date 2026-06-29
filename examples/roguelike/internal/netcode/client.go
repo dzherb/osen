@@ -68,9 +68,8 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 
 	// Same pause menu + F3 debug as single-player, but pausable=false: a client
 	// can't freeze the authoritative server, so the menu opens for settings/exit
-	// without stopping the game. Restart is a no-op in co-op (the server owns the
-	// world); wire a reconnect if it's ever wanted.
-	menu := level.NewPauseMenu(eng, false, func() {}, toMenu)
+	// without stopping the game.
+	menu := level.NewPauseMenu(eng, false, toMenu)
 
 	// Both overlays live in Persistent: the menu spans scenes, and the game log
 	// must persist across floors *and* exist before the welcome (the server sends

@@ -17,7 +17,6 @@ const menuLineH = 22 // vertical spacing between menu items
 var menuItems = []string{
 	"Resume",
 	"Settings",
-	"Restart",
 	"Main Menu",
 	"Exit",
 } //nolint:gochecknoglobals
@@ -79,7 +78,6 @@ type PauseMenu struct {
 
 	eng      *engine.Engine
 	pausable bool
-	restart  func()
 	toMenu   func() // return to the main menu (kills the host server if any)
 
 	mode      menuMode
@@ -88,8 +86,8 @@ type PauseMenu struct {
 	resIndex  int    // index into resolutions; 0 == the 640x480 startup size
 }
 
-func NewPauseMenu(eng *engine.Engine, pausable bool, restart, toMenu func()) *PauseMenu {
-	m := engine.InitNode(&PauseMenu{eng: eng, pausable: pausable, restart: restart, toMenu: toMenu})
+func NewPauseMenu(eng *engine.Engine, pausable bool, toMenu func()) *PauseMenu {
+	m := engine.InitNode(&PauseMenu{eng: eng, pausable: pausable, toMenu: toMenu})
 	m.SetName("PauseMenu")
 
 	return m
@@ -230,13 +228,10 @@ func (m *PauseMenu) activateMain() {
 		m.setMode(menuClosed)
 	case 1: // Settings
 		m.setMode(menuSettings)
-	case 2: // Restart
-		m.restart()
-		m.setMode(menuClosed)
-	case 3: // Main Menu
+	case 2: // Main Menu
 		m.setMode(menuClosed)
 		m.toMenu()
-	case 4: // Exit
+	case 3: // Exit
 		os.Exit(0) // ponytail: hard exit; the engine has no quit hook. Fine for a demo.
 	}
 }
