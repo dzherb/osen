@@ -23,6 +23,7 @@ const (
 	pktInput                   // client->server: movement + attack intent
 	pktLog                     // server->client: a game-log line
 	pktSetName                 // client->server: choose this hero's name
+	pktReality                 // server->client: switch to a reality (city/forest)
 )
 
 const (
@@ -33,6 +34,7 @@ const (
 	msgInput   = "input"
 	msgLog     = "log"
 	msgSetName = "setname"
+	msgReality = "reality"
 )
 
 var errShortPacket = errors.New("net: truncated packet")
@@ -49,6 +51,7 @@ type Msg struct {
 	PlayerID string  // join: the client's persistent player id (maps to a Hero)
 	Name     string  // setname: the hero name chosen by the player
 	New      bool    // welcome: true when this is a fresh hero (prompt for a name)
+	Reality  uint8   // welcome/reality: which place is active (core.Reality)
 	YourID   uint64  // welcome: the id of your own player
 	Kind     string  // snap: entity kind
 	X, Y     float64 // position (snap/welcome), relative to the parent
@@ -86,8 +89,14 @@ func appendMsg(b []byte, m Msg) []byte {
 		b = appendF64(b, m.X)
 		b = appendF64(b, m.Y)
 		b = appendU64(b, uint64(m.Seed))
+		b = append(b, boolByte(m.New))
 
-		return append(b, boolByte(m.New))
+		return append(b, m.Reality)
+	case msgReality:
+		b = append(b, pktReality)
+		b = append(b, m.Reality)
+
+		return appendU64(b, uint64(m.Seed))
 	case msgSetName:
 		b = append(b, pktSetName)
 
@@ -136,37 +145,9 @@ func decodeFrame(data []byte) ([]Msg, error) {
 	var msgs []Msg
 
 	for c.more() {
-		var m Msg
-
-		switch tag := c.u8(); tag {
-		case pktJoin:
-			m.T = msgJoin
-			m.PlayerID = c.str()
-		case pktWelcome:
-			m.T = msgWelcome
-			m.YourID = c.u64()
-			m.X, m.Y = c.f64(), c.f64()
-			m.Seed = int64(c.u64())
-			m.New = c.u8() != 0
-		case pktSetName:
-			m.T = msgSetName
-			m.Name = c.str()
-		case pktSnap:
-			m = decodeSnap(&c)
-		case pktDespawn:
-			m.T = msgDespawn
-			m.ID = c.u64()
-		case pktInput:
-			m.T = msgInput
-			m.Seq = c.u64()
-			m.DX, m.DY = c.f64(), c.f64()
-			m.Attack = c.u8() != 0
-		case pktLog:
-			m.T = msgLog
-			m.Text = c.str()
-			m.LogKind = c.u8()
-		default:
-			return nil, fmt.Errorf("net: unknown packet tag %d", tag)
+		m, err := decodeMsg(&c)
+		if err != nil {
+			return nil, err
 		}
 
 		if c.err {
@@ -177,6 +158,50 @@ func decodeFrame(data []byte) ([]Msg, error) {
 	}
 
 	return msgs, nil
+}
+
+// decodeMsg reads one message body (the mirror of appendMsg). Split out so
+// decodeFrame stays small and the codec's per-tag fields live in one switch.
+func decodeMsg(c *cursor) (Msg, error) {
+	var m Msg
+
+	switch tag := c.u8(); tag {
+	case pktJoin:
+		m.T = msgJoin
+		m.PlayerID = c.str()
+	case pktWelcome:
+		m.T = msgWelcome
+		m.YourID = c.u64()
+		m.X, m.Y = c.f64(), c.f64()
+		m.Seed = int64(c.u64())
+		m.New = c.u8() != 0
+		m.Reality = c.u8()
+	case pktReality:
+		m.T = msgReality
+		m.Reality = c.u8()
+		m.Seed = int64(c.u64())
+	case pktSetName:
+		m.T = msgSetName
+		m.Name = c.str()
+	case pktSnap:
+		m = decodeSnap(c)
+	case pktDespawn:
+		m.T = msgDespawn
+		m.ID = c.u64()
+	case pktInput:
+		m.T = msgInput
+		m.Seq = c.u64()
+		m.DX, m.DY = c.f64(), c.f64()
+		m.Attack = c.u8() != 0
+	case pktLog:
+		m.T = msgLog
+		m.Text = c.str()
+		m.LogKind = c.u8()
+	default:
+		return m, fmt.Errorf("net: unknown packet tag %d", tag)
+	}
+
+	return m, nil
 }
 
 // decodeSnap reads the self-describing snap body (everything after the tag).

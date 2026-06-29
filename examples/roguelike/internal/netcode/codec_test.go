@@ -14,7 +14,8 @@ func TestCodecRoundTrip(t *testing.T) {
 	// kind-agnostic (kind is an opaque string), so arbitrary tags round-trip.
 	in := []Msg{
 		{T: msgJoin, PlayerID: "a1b2c3d4"},
-		{T: msgWelcome, YourID: 7, X: 100, Y: 200, Seed: -123456789, New: true},
+		{T: msgWelcome, YourID: 7, X: 100, Y: 200, Seed: -123456789, New: true, Reality: 1},
+		{T: msgReality, Reality: 1, Seed: 42},
 		{T: msgSetName, Name: "Lyra"},
 		{
 			T: msgSnap, ID: 7, Kind: "player", X: 1.5, Y: -2.5, Rot: 0.25,
