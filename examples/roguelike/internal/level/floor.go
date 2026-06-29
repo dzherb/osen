@@ -3,7 +3,6 @@ package level
 import (
 	"math"
 	"math/rand"
-	"time"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/enemy"
@@ -121,68 +120,6 @@ func spawnEnemies(scene *engine.Scene, rooms map[cell]*Room, rng *rand.Rand) {
 			scene.AddChild(e)
 		}
 	}
-}
-
-// startSpawn is the world-space center of the start room -- where every player
-// (single-player or joining a server) appears.
-func startSpawn(rooms map[cell]*Room) engine.Vector2 {
-	return rooms[cell{}].Transform().Position.Add(engine.Vector2{X: RoomW / 2, Y: RoomH / 2})
-}
-
-// NewFloor builds the whole single-player floor: rooms, doors, enemies, and the
-// camera/HUD/minimap bound to the local player. The player is passed in (built
-// and hero-adopted by the caller) so its persistent identity survives a restart;
-// the game log is passed in for the same reason, and a DeathWatcher pushes the
-// death line to it.
-func NewFloor(cam *engine.Camera, gameLog *GameLog, p *player.Player) engine.Node {
-	cam.Zoom = 1 // reset any zoom carried over from before a restart
-
-	scene, rooms, cells, rng := buildRoomScene(time.Now().UnixNano(), true)
-	spawnEnemies(scene, rooms, rng)
-
-	p.SetRoom(rooms[cell{}])
-	p.Transform().Position = startSpawn(rooms)
-	scene.AddChild(p)
-
-	scene.AddChild(NewCameraRig(cam, p))
-	scene.AddChild(player.NewHUD(p))
-	scene.AddChild(NewMinimap(cells, p))
-	scene.AddChild(newDeathWatcher(p, gameLog))
-
-	return scene
-}
-
-// BuildServerFloor builds the authoritative headless floor from seed: rooms,
-// active doors, and enemies. Players are added on join. No camera/HUD/minimap --
-// the server has no graphics. Call with core.Headless = true.
-func BuildServerFloor(seed int64) *engine.Scene {
-	scene, rooms, _, rng := buildRoomScene(seed, true)
-	spawnEnemies(scene, rooms, rng)
-
-	return scene
-}
-
-// BuildClientFloor builds the client's visual floor from the server's seed
-// (rooms only, inert doors) and wires the camera rig, HUD, and minimap to the
-// local player. A roomTracker keeps the local player's current room in sync from
-// its world position, so the camera and minimap work without running door logic.
-// The game log is not built here -- it lives in the Persistent bucket so it spans
-// floors; the client owns it and pushes server log lines to it.
-func BuildClientFloor(seed int64, cam *engine.Camera, local *player.Player) *engine.Scene {
-	cam.Zoom = 1
-
-	scene, rooms, cells, _ := buildRoomScene(seed, false)
-
-	local.SetRoom(rooms[cell{}])
-	local.Transform().Position = startSpawn(rooms)
-	scene.AddChild(local)
-
-	scene.AddChild(NewCameraRig(cam, local))
-	scene.AddChild(player.NewHUD(local))
-	scene.AddChild(NewMinimap(cells, local))
-	scene.AddChild(newRoomTracker(rooms, local))
-
-	return scene
 }
 
 // roomTracker assigns the local player's current room from its world position

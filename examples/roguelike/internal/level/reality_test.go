@@ -30,7 +30,7 @@ func newDirector(t *testing.T) (*engine.Engine, *player.Player, *RealityDirector
 	eng.Scenes.Persistent.SetZIndex(1000)
 
 	p := player.New()
-	d := NewRealityDirector(eng, NewGameLog(), p)
+	d := NewRealityDirector(eng, NewSinglePlayerHost(eng.Camera, NewGameLog(), p))
 	eng.Scenes.Persistent.AddChild(d)
 
 	return eng, p, d
@@ -69,7 +69,7 @@ func TestRealityGateNeedsEveryone(t *testing.T) {
 
 	// Player nowhere near the gate: nothing should happen.
 	for range 8 {
-		p.Transform().Position = citySpawn(p.Room().(*Room))
+		p.Transform().Position = SpawnPos()
 
 		eng.Simulate(1.0 / 60)
 	}
@@ -82,7 +82,7 @@ func TestRealityWipeReturnsToCity(t *testing.T) {
 
 	eng, p, d := newDirector(t)
 	d.EnterCity()
-	d.enterForest()
+	d.switchTo(core.Forest)
 	require.Equal(t, core.Forest, d.reality)
 
 	p.HP = 0 // wipe
@@ -98,4 +98,24 @@ func TestRealityWipeReturnsToCity(t *testing.T) {
 
 	assert.Equal(t, core.City, d.reality, "party wipe -> back to the city")
 	assert.False(t, p.IsDead(), "revived on arrival in the city")
+}
+
+func TestBuildAuthoritativeReality(t *testing.T) {
+	t.Parallel()
+
+	players := []*player.Player{player.New(), player.New()}
+
+	city, gate := BuildAuthoritativeReality(core.City, 0, players)
+	assert.NotNil(t, gate, "the city has a forest gate")
+	assert.Len(
+		t,
+		core.Collect(city, func(*player.Player) bool { return true }),
+		2,
+		"both players placed",
+	)
+
+	forest, gate := BuildAuthoritativeReality(core.Forest, 123, players[:1])
+	assert.Nil(t, gate, "the forest has no gate")
+	assert.Equal(t, SpawnPos(), players[0].Transform().Position, "placed at the spawn")
+	assert.Len(t, core.Collect(forest, func(*player.Player) bool { return true }), 1)
 }

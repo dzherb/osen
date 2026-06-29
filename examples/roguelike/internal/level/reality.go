@@ -2,6 +2,8 @@ package level
 
 import (
 	"image/color"
+	"math/rand"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -14,13 +16,13 @@ const gateSize = 110 // bigger than a room door: everyone has to stand on it tog
 
 var gateColor = color.RGBA{R: 90, G: 200, B: 120, A: 255} //nolint:gochecknoglobals
 
-// forestGate is the city's exit to a forest run. Like a Door it's a player-only
+// ForestGate is the city's exit to a forest run. Like a Door it's a player-only
 // trigger that never pushes, but instead of moving one player it watches for
-// EVERY alive player standing on it at once, then reports allPresent. The
-// RealityDirector reads that flag and performs the scene switch, so the Goto
+// EVERY alive player standing on it at once, then reports AllPresent. The
+// RealityDirector polls that flag and performs the scene switch, so the Goto
 // happens from outside this scene's own update traversal. Inert on a client
 // (active off), where the server drives transitions.
-type forestGate struct {
+type ForestGate struct {
 	engine.BaseNode
 	engine.CollisionState
 
@@ -28,8 +30,8 @@ type forestGate struct {
 	allPresent bool
 }
 
-func newForestGate(localPos engine.Vector2, active bool) *forestGate {
-	g := engine.InitNode(&forestGate{active: active})
+func newForestGate(localPos engine.Vector2, active bool) *ForestGate {
+	g := engine.InitNode(&ForestGate{active: active})
 	g.Transform().Position = localPos
 	g.SetName("ForestGate")
 
@@ -38,21 +40,25 @@ func newForestGate(localPos engine.Vector2, active bool) *forestGate {
 	return g
 }
 
-func (g *forestGate) Shape() engine.Shape {
+func (g *ForestGate) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: gateSize / 2, HalfHeight: gateSize / 2}
 }
-func (g *forestGate) Layer() uint32 { return core.LayerDoor }
-func (g *forestGate) Mask() uint32  { return core.LayerPlayer }
+func (g *ForestGate) Layer() uint32 { return core.LayerDoor }
+func (g *ForestGate) Mask() uint32  { return core.LayerPlayer }
 
-func (g *forestGate) Update(float64) {
+func (g *ForestGate) Update(float64) {
 	if g.active {
 		g.allPresent = g.everyoneOn()
 	}
 }
 
+// AllPresent reports whether every alive player is currently standing on the gate
+// (computed each tick while active).
+func (g *ForestGate) AllPresent() bool { return g.allPresent }
+
 // everyoneOn is true when there is at least one alive player and all of them are
 // currently overlapping the gate -- the "gather at the exit together" rule.
-func (g *forestGate) everyoneOn() bool {
+func (g *ForestGate) everyoneOn() bool {
 	alive := core.Collect(core.Root(g), func(p *player.Player) bool { return !p.IsDead() })
 	if len(alive) == 0 {
 		return false
@@ -85,100 +91,216 @@ func gateImage() *ebiten.Image {
 	return gateImg
 }
 
-// cityScene builds the single-player city hub: one room, the forest gate, the
-// player at the spawn, and the camera + HUD. No minimap -- that's a forest-only
-// readout. Returns the gate so the director can poll it.
-func cityScene(cam *engine.Camera, p *player.Player) (*engine.Scene, *forestGate) {
-	cam.Zoom = 1
+// SpawnPos is the world point a player appears at in either reality: both the
+// city and a forest's start room sit at the grid origin, centered here.
+func SpawnPos() engine.Vector2 {
+	return engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
+}
 
+// --- Shared scene building --------------------------------------------------
+//
+// buildReality, placePlayer, and attachView are the primitives every mode shares
+// so single-player, the co-op server, and the co-op client lay a reality out the
+// same way. authoritative gates the parts a client receives over the network
+// instead of building locally: enemies, working doors, and a live forest gate.
+
+func buildReality(r core.Reality, seed int64, authoritative bool) (
+	scene *engine.Scene,
+	start *Room,
+	gate *ForestGate,
+	cells map[cell]bool,
+	rooms map[cell]*Room,
+) {
+	if r == core.City {
+		scene, start, gate = cityEnv(authoritative)
+
+		return scene, start, gate, nil, nil
+	}
+
+	var rng *rand.Rand
+
+	scene, rooms, cells, rng = buildRoomScene(seed, authoritative)
+	if authoritative {
+		spawnEnemies(scene, rooms, rng)
+	}
+
+	return scene, rooms[cell{}], nil, cells, rooms
+}
+
+// cityEnv builds the city environment: the room plus the forest gate (active on
+// the authority, inert on a client).
+func cityEnv(gateActive bool) (*engine.Scene, *Room, *ForestGate) {
 	scene := engine.NewScene()
 	room := newCityRoom()
 	scene.AddChild(room)
 
-	gate := newForestGate(engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220}, true)
+	gate := newForestGate(engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220}, gateActive)
 	room.AddChild(gate)
 
-	p.SetRoom(room)
-	p.Transform().Position = citySpawn(room)
+	return scene, room, gate
+}
+
+// placePlayer drops p into scene at the start room's spawn (and tags that room
+// for the camera clamp). View nodes are wired separately.
+func placePlayer(scene *engine.Scene, start *Room, p *player.Player) {
+	p.SetRoom(start)
+	p.Transform().Position = start.Transform().Position.Add(SpawnPos())
 	scene.AddChild(p)
+}
+
+// attachView wires a local player's camera rig, HUD, and (in the forest) the
+// minimap. Single-player and the client use it; the headless server does not.
+func attachView(
+	scene *engine.Scene,
+	cam *engine.Camera,
+	p *player.Player,
+	r core.Reality,
+	cells map[cell]bool,
+) {
+	cam.Zoom = 1
 
 	scene.AddChild(NewCameraRig(cam, p))
 	scene.AddChild(player.NewHUD(p))
 
+	if r == core.Forest {
+		scene.AddChild(NewMinimap(cells, p))
+	}
+}
+
+// BuildAuthoritativeReality builds the headless server scene for reality r and
+// drops the given players in at the spawn. No view (the server draws nothing).
+func BuildAuthoritativeReality(
+	r core.Reality, seed int64, players []*player.Player,
+) (*engine.Scene, *ForestGate) {
+	scene, start, gate, _, _ := buildReality(r, seed, true)
+	for _, p := range players {
+		placePlayer(scene, start, p)
+	}
+
 	return scene, gate
 }
 
-// citySpawn is the world-space point every player appears at in the city (its
-// center) -- the landing spot after a forest wipe.
-func citySpawn(room *Room) engine.Vector2 {
-	return room.Transform().Position.Add(engine.Vector2{X: RoomW / 2, Y: RoomH / 2})
+// BuildClientReality builds the client's view of reality r from the server's
+// seed: inert environment (the server owns enemies/doors/gate) plus the local
+// player with its camera/HUD, and -- in the forest -- the minimap and a room
+// tracker (the client derives its room geometrically since its doors are inert).
+func BuildClientReality(
+	r core.Reality,
+	seed int64,
+	cam *engine.Camera,
+	local *player.Player,
+) *engine.Scene {
+	scene, start, _, cells, rooms := buildReality(r, seed, false)
+	placePlayer(scene, start, local)
+	attachView(scene, cam, local, r, cells)
+
+	if r == core.Forest {
+		scene.AddChild(newRoomTracker(rooms, local))
+	}
+
+	return scene
 }
 
-// RealityDirector owns the city<->forest transitions for single-player. It lives
-// in the Persistent bucket so it survives scene swaps and so its Update runs
-// after the current scene's (Persistent sits at a higher z), letting it reparent
-// the player and Goto a new scene safely from outside the scene's own traversal.
-// The transitions are written as authoritative rules (collect players, check a
-// condition, switch) so the co-op server can reuse the same logic.
+// --- Director ---------------------------------------------------------------
+
+// RealityHost abstracts what a RealityDirector needs that differs between
+// single-player and the co-op server: who travels between realities, how a
+// reality's scene is built (with a local view in single-player, headless on the
+// server), where game-log lines go, and what to do after a switch (the server
+// broadcasts it). The director owns the rules, so SP and co-op behave the same.
+type RealityHost interface {
+	Players() []*player.Player
+	BuildScene(r core.Reality, seed int64, players []*player.Player) (*engine.Scene, *ForestGate)
+	Log(text string)
+	OnSwitch(r core.Reality, seed int64)
+}
+
+// RealityDirector owns the city<->forest cycle for any authority (single-player
+// or the co-op server). It lives in the Persistent bucket so it survives scene
+// swaps and updates after the current scene (Persistent sits at a higher z),
+// letting it reparent players and Goto from outside the scene's own traversal.
 type RealityDirector struct {
 	engine.BaseNode
 
-	eng     *engine.Engine
-	gameLog *GameLog
-	player  *player.Player
+	eng  *engine.Engine
+	host RealityHost
 
+	started bool
 	reality core.Reality
-	gate    *forestGate
+	gate    *ForestGate
+	seed    int64
 }
 
-func NewRealityDirector(eng *engine.Engine, gameLog *GameLog, p *player.Player) *RealityDirector {
-	d := engine.InitNode(&RealityDirector{eng: eng, gameLog: gameLog, player: p})
+func NewRealityDirector(eng *engine.Engine, host RealityHost) *RealityDirector {
+	d := engine.InitNode(&RealityDirector{eng: eng, host: host})
 	d.SetName("RealityDirector")
 
 	return d
 }
 
-// EnterCity drops the player into the city hub, reviving them first (this is also
-// where a forest wipe lands). Call once after character creation to start there.
-func (d *RealityDirector) EnterCity() {
-	d.detachPlayer()
-	d.player.Revive()
+// Reality and Seed expose the active place (the co-op server reads them for the
+// welcome and the reality re-broadcast).
+func (d *RealityDirector) Reality() core.Reality { return d.reality }
+func (d *RealityDirector) Seed() int64           { return d.seed }
 
-	scene, gate := cityScene(d.eng.Camera, d.player)
-	d.gate = gate
-	d.reality = core.City
-	d.eng.Scenes.Goto(scene)
-}
+// EnterCity starts (or restarts) the cycle in the city hub. Call once after
+// character creation; a forest wipe also lands here.
+func (d *RealityDirector) EnterCity() { d.switchTo(core.City) }
 
 func (d *RealityDirector) Update(float64) {
 	switch d.reality {
 	case core.City:
-		if d.gate != nil && d.gate.allPresent {
-			d.enterForest()
+		if d.gate != nil && d.gate.AllPresent() {
+			d.switchTo(core.Forest)
 		}
 	case core.Forest:
 		if d.allDead() {
-			d.gameLog.Push("The party has fallen. Back to the city.", core.LogGlobal)
-			d.EnterCity()
+			d.switchTo(core.City)
 		}
 	}
 }
 
-// enterForest generates a fresh forest run and drops the player at its start.
-func (d *RealityDirector) enterForest() {
-	d.detachPlayer()
+// switchTo carries the party into reality r: detach players from the old scene,
+// revive them when arriving in the city, build the new scene with them in it,
+// announce the change, and install it. The same path runs for single-player and
+// the server -- only the host differs.
+func (d *RealityDirector) switchTo(r core.Reality) {
+	players := d.host.Players()
+	for _, p := range players {
+		if par := p.Parent(); par != nil {
+			par.RemoveChild(p)
+		}
 
-	d.gate = nil
-	d.reality = core.Forest
-	d.eng.Scenes.Goto(NewFloor(d.eng.Camera, d.gameLog, d.player))
+		if r == core.City {
+			p.Revive()
+		}
+	}
+
+	if r == core.Forest {
+		d.seed = time.Now().UnixNano()
+	}
+
+	scene, gate := d.host.BuildScene(r, d.seed, players)
+	d.gate, d.reality = gate, r
+
+	if d.started { // no line for the very first city entry (start / after creation)
+		d.host.Log(transitionLine(r))
+	}
+
+	d.started = true
+
+	d.eng.Scenes.Goto(scene)
+	d.host.OnSwitch(r, d.seed)
 }
 
-// detachPlayer unhooks the player from its current scene so a Goto (which frees
-// that scene) doesn't take the player with it -- the next builder re-adds it.
-func (d *RealityDirector) detachPlayer() {
-	if par := d.player.Parent(); par != nil {
-		par.RemoveChild(d.player)
+// transitionLine is the game-log line for arriving in r, shared by SP and co-op.
+// Only city<->forest exist, so the destination names it.
+func transitionLine(r core.Reality) string {
+	if r == core.City {
+		return "The party has fallen. Back to the city."
 	}
+
+	return "Into the forest!"
 }
 
 // allDead reports whether every player in the current scene is dead (and there is
@@ -197,3 +319,38 @@ func (d *RealityDirector) allDead() bool {
 
 	return true
 }
+
+// SinglePlayerHost drives a RealityDirector for single-player: one local player,
+// scenes built with the camera/HUD/minimap, log lines into the on-screen game
+// log, and no post-switch broadcast.
+type SinglePlayerHost struct {
+	cam     *engine.Camera
+	gameLog *GameLog
+	player  *player.Player
+}
+
+func NewSinglePlayerHost(cam *engine.Camera, gameLog *GameLog, p *player.Player) *SinglePlayerHost {
+	return &SinglePlayerHost{cam: cam, gameLog: gameLog, player: p}
+}
+
+func (h *SinglePlayerHost) Players() []*player.Player { return []*player.Player{h.player} }
+
+func (h *SinglePlayerHost) BuildScene(
+	r core.Reality, seed int64, players []*player.Player,
+) (*engine.Scene, *ForestGate) {
+	scene, start, gate, cells, _ := buildReality(r, seed, true)
+	for _, p := range players {
+		placePlayer(scene, start, p)
+	}
+
+	attachView(scene, h.cam, h.player, r, cells)
+
+	if r == core.Forest { // co-op gets death lines from the server's announce instead
+		scene.AddChild(newDeathWatcher(h.player, h.gameLog))
+	}
+
+	return scene, gate
+}
+
+func (h *SinglePlayerHost) Log(text string)              { h.gameLog.Push(text, core.LogGlobal) }
+func (h *SinglePlayerHost) OnSwitch(core.Reality, int64) {}

@@ -168,8 +168,9 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	gameLog := level.NewGameLog()
 
 	// The director owns city<->forest transitions and survives scene swaps, so it
-	// lives in Persistent too. Players always start in the city.
-	director := level.NewRealityDirector(eng, gameLog, p)
+	// lives in Persistent too. Players always start in the city. The same director
+	// runs the co-op server -- only the host differs.
+	director := level.NewRealityDirector(eng, level.NewSinglePlayerHost(eng.Camera, gameLog, p))
 
 	// First entry into this world: name the hero in a client-only creation scene
 	// (an empty backdrop for now; the appearance constructor lands here later)
