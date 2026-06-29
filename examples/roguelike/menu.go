@@ -2,6 +2,7 @@ package main
 
 import (
 	"image/color"
+	"log"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -9,9 +10,16 @@ import (
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/level"
+	"osen/examples/roguelike/internal/netcode"
 )
 
 const menuLineH = 22 // vertical spacing between menu items
+
+// Row prefixes: the selected row gets an arrow, the rest are indented to match.
+const (
+	prefixIdle = "   "
+	prefixSel  = " > "
+)
 
 type mainChoice int
 
@@ -28,12 +36,17 @@ const (
 type mainMenu struct {
 	app *app
 
-	page   int // 0 = root, 1 = co-op submenu, 2 = join address entry, 3 = world name
+	page   int // 0 root, 1 co-op submenu, 2 LAN list, 3 world name, 4 manual address
 	sel    int
 	choice mainChoice
 	picked bool
 
-	addr core.TextField // typed join address; empty means use the default
+	addr core.TextField // typed join address (page 4); empty means use the default
+
+	disc        *netcode.Discovery  // LAN scan, live only while the LAN list page is open
+	discStarted bool                // scan launch attempted (once per visit to the page)
+	servers     []netcode.LANServer // last poll of discovered servers
+	joinSel     int                 // 0..len(servers)-1 = a server, len = the "manual entry" option
 
 	worldName core.TextField // typed world name (page 3); empty means the default
 	worldNext mainChoice     // what to launch after naming the world (Play or Host)
@@ -46,7 +59,11 @@ func (m *mainMenu) Update() error {
 	}
 
 	if m.page == 2 {
-		return m.updateAddr()
+		return m.updateJoin()
+	}
+
+	if m.page == 4 {
+		return m.updateManual()
 	}
 
 	items := m.items()
@@ -105,30 +122,24 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	}
 
 	if m.page == 2 {
-		engine.DrawText(screen, i18n.T("menu.server_address"), engine.TextOptions{X: x, Y: y})
-		engine.DrawText(screen, "> "+m.addr.Render(), engine.TextOptions{
-			X: x, Y: y + menuLineH, Color: color.White,
-		})
-		engine.DrawText(
-			screen,
-			i18n.Tf("menu.join_hint", m.app.addr),
-			engine.TextOptions{
-				X:     x,
-				Y:     y + menuLineH*3,
-				Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
-			},
-		)
+		m.drawJoin(screen, x, y)
+
+		return
+	}
+
+	if m.page == 4 {
+		m.drawManual(screen, x, y)
 
 		return
 	}
 
 	for i, item := range m.items() {
 		clr := color.Color(color.RGBA{R: 190, G: 190, B: 190, A: 255})
-		prefix := "   "
+		prefix := prefixIdle
 
 		if i == m.sel {
 			clr = color.White
-			prefix = " > "
+			prefix = prefixSel
 		}
 
 		engine.DrawText(screen, prefix+item, engine.TextOptions{
@@ -167,7 +178,7 @@ func (m *mainMenu) activate() {
 	case 0:
 		m.toWorldName(choiceHost, 1) // name the world, then host it
 	case 1:
-		m.page = 2 // ask for the address before joining
+		m.page, m.joinSel, m.discStarted = 2, 0, false // open the join page (LAN list + manual)
 	case 2:
 		m.page, m.sel = 0, 0
 	}
@@ -189,11 +200,56 @@ func (m *mainMenu) world() string {
 	return m.worldName.Text
 }
 
-// updateAddr runs the join address text field: type to edit, Backspace deletes,
-// Enter joins (empty = default address), Esc returns to the co-op submenu.
-func (m *mainMenu) updateAddr() error {
+// updateJoin runs the LAN list page: a live list of discovered servers, with a
+// final "enter address manually" option that opens the typed-address page. Up/down
+// pick a row, Enter joins the selected server (or opens manual entry), Esc returns
+// to the co-op submenu.
+func (m *mainMenu) updateJoin() error {
+	m.startDiscovery() // first frame on this page: launch the scan (once)
+
+	if m.disc != nil {
+		m.servers = m.disc.Servers()
+	}
+
+	manual := len(m.servers) // the "manual entry" option sits after the discovered servers
+
 	if engine.IsActionJustPressed("pause") {
+		m.leaveJoin()
 		m.page, m.sel = 1, 1
+
+		return nil
+	}
+
+	switch {
+	case engine.IsActionJustPressed("menu_up"):
+		m.joinSel = (m.joinSel - 1 + manual + 1) % (manual + 1)
+	case engine.IsActionJustPressed("menu_down"):
+		m.joinSel = (m.joinSel + 1) % (manual + 1)
+	}
+
+	if engine.IsActionJustPressed("ui_accept") {
+		if m.joinSel < manual {
+			m.addr.Text = m.servers[m.joinSel].Addr // join the picked server
+			m.stopDiscovery()
+			m.choice, m.picked = choiceJoin, true
+
+			return m.launch()
+		}
+
+		// "Enter address manually": stop scanning and open the typed-address page.
+		m.stopDiscovery()
+		m.page, m.addr.Text = 4, ""
+	}
+
+	return nil
+}
+
+// updateManual runs the typed join-address page (reached from the LAN list's
+// "enter address manually" option): type to edit, Enter joins, Esc returns to the
+// LAN list and restarts the scan.
+func (m *mainMenu) updateManual() error {
+	if engine.IsActionJustPressed("pause") {
+		m.page, m.joinSel, m.discStarted = 2, 0, false
 		m.addr.Text = ""
 
 		return nil
@@ -208,6 +264,98 @@ func (m *mainMenu) updateAddr() error {
 	m.addr.Update()
 
 	return nil
+}
+
+// startDiscovery launches the LAN scan the first frame the join page is shown.
+// One attempt per visit: if the socket can't open, the manual row still works.
+func (m *mainMenu) startDiscovery() {
+	if m.discStarted {
+		return
+	}
+
+	m.discStarted = true
+
+	d, err := netcode.NewDiscovery()
+	if err != nil {
+		log.Println("LAN discovery off:", err)
+
+		return
+	}
+
+	m.disc = d
+}
+
+func (m *mainMenu) stopDiscovery() {
+	if m.disc != nil {
+		m.disc.Close()
+		m.disc = nil
+	}
+}
+
+// leaveJoin stops the scan and clears the page state on the way back to the menu.
+func (m *mainMenu) leaveJoin() {
+	m.stopDiscovery()
+	m.servers = nil
+	m.addr.Text = ""
+}
+
+// drawJoin renders the join page: the discovered LAN servers (or a "searching"
+// note while none are known) above the manual-address row, with the selected
+// row highlighted.
+func (m *mainMenu) drawJoin(screen *ebiten.Image, x, y float64) {
+	grey := color.RGBA{R: 190, G: 190, B: 190, A: 255}
+	dim := color.RGBA{R: 140, G: 140, B: 140, A: 255}
+
+	engine.DrawText(screen, i18n.T("menu.lan_title"), engine.TextOptions{X: x, Y: y})
+
+	row := y + menuLineH
+
+	if len(m.servers) == 0 {
+		engine.DrawText(
+			screen,
+			i18n.T("menu.lan_searching"),
+			engine.TextOptions{X: x, Y: row, Color: dim},
+		)
+	}
+
+	for i, srv := range m.servers {
+		label := srv.World
+		if srv.Hero != "" {
+			label += " — " + srv.Hero
+		}
+
+		clr, prefix := color.Color(grey), prefixIdle
+		if i == m.joinSel {
+			clr, prefix = color.White, prefixSel
+		}
+
+		engine.DrawText(screen, prefix+label, engine.TextOptions{X: x, Y: row, Color: clr})
+		row += menuLineH
+	}
+
+	// The "enter address manually" option, one line below the list: a navigation
+	// row (it opens the typed-address page), not an inline field.
+	clr, prefix := color.Color(grey), prefixIdle
+	if m.joinSel == len(m.servers) {
+		clr, prefix = color.White, prefixSel
+	}
+
+	engine.DrawText(screen, prefix+i18n.T("menu.lan_manual"),
+		engine.TextOptions{X: x, Y: row + menuLineH, Color: clr})
+
+	engine.DrawText(screen, i18n.T("menu.lan_hint"),
+		engine.TextOptions{X: x, Y: row + menuLineH*3, Color: dim})
+}
+
+// drawManual renders the typed join-address page (the old single-field entry).
+func (m *mainMenu) drawManual(screen *ebiten.Image, x, y float64) {
+	engine.DrawText(screen, i18n.T("menu.server_address"), engine.TextOptions{X: x, Y: y})
+	engine.DrawText(screen, "> "+m.addr.Render(), engine.TextOptions{
+		X: x, Y: y + menuLineH, Color: color.White,
+	})
+	engine.DrawText(screen, i18n.Tf("menu.join_hint", m.app.addr), engine.TextOptions{
+		X: x, Y: y + menuLineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+	})
 }
 
 // updateWorldName runs the world-name text field: type to edit, Enter starts the

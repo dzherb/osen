@@ -13,6 +13,10 @@
   "menu.world_hint": "Enter — начать (%s), Esc — отмена",
   "menu.server_address": "Адрес сервера:",
   "menu.join_hint": "Enter — подключиться (%s), Esc — отмена",
+  "menu.lan_title": "Игры в вашей сети:",
+  "menu.lan_searching": "поиск...",
+  "menu.lan_manual": "Ввести адрес вручную...",
+  "menu.lan_hint": "Enter — выбрать, Esc — отмена",
 
   "pause.title": "ПАУЗА",
   "pause.resume": "Продолжить",

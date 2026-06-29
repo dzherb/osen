@@ -83,8 +83,9 @@ type Server struct {
 	commands *level.CommandSet // slash-commands; gated by world.CommandsEnabled
 	cmdCh    chan pendingCmd   // commands queued by the read loop, run on the gameLoop
 
-	mu      sync.Mutex
-	clients map[string]*udpClient
+	mu       sync.Mutex
+	clients  map[string]*udpClient
+	hostHero core.PlayerID // first hero to join: whose world this is, shown in LAN discovery
 
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
@@ -110,7 +111,11 @@ func RunServer(addr, worldName string) error {
 		return err
 	}
 
-	conn, err := net.ListenUDP("udp", uaddr)
+	// Bind all interfaces on the port, not just the resolved host: a "localhost"
+	// addr would bind loopback only, but LAN discovery advertises our routable IP,
+	// so a teammate dialing that IP must reach us. ponytail: bind a specific
+	// interface here if a host ever needs to.
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: uaddr.Port})
 	if err != nil {
 		return err
 	}
@@ -145,6 +150,7 @@ func RunServer(addr, worldName string) error {
 	s.director.EnterCity()
 
 	go s.readLoop()
+	go s.serveDiscovery(conn.LocalAddr().(*net.UDPAddr).Port) // answer LAN discovery probes
 
 	s.gameLoop() // blocks forever
 
@@ -569,6 +575,11 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		c.lastSeen.Store(time.Now().UnixNano())
 
 		s.mu.Lock()
+
+		if s.hostHero == "" {
+			s.hostHero = pid // first to join is the host (it dials in before discovery can find it)
+		}
+
 		s.clients[key] = c
 		s.mu.Unlock()
 

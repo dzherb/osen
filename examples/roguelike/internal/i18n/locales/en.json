@@ -13,6 +13,10 @@
   "menu.world_hint": "Enter to start (%s), Esc to cancel",
   "menu.server_address": "Server address:",
   "menu.join_hint": "Enter to join (%s), Esc to cancel",
+  "menu.lan_title": "Games on your network:",
+  "menu.lan_searching": "searching...",
+  "menu.lan_manual": "Enter address manually...",
+  "menu.lan_hint": "Enter to select, Esc to cancel",
 
   "pause.title": "PAUSED",
   "pause.resume": "Resume",
