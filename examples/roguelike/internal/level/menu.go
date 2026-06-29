@@ -1,7 +1,6 @@
 package level
 
 import (
-	"fmt"
 	"image/color"
 	"os"
 
@@ -10,28 +9,33 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 )
 
 const menuLineH = 22 // vertical spacing between menu items
 
-var menuItems = []string{
-	"Resume",
-	"Settings",
-	"Main Menu",
-	"Exit",
-} //nolint:gochecknoglobals
+// menuItems is a func, not a global slice, so the language can change at
+// runtime (settings screen) without the labels staying frozen at init.
+func menuItems() []string {
+	return []string{
+		i18n.T("pause.resume"),
+		i18n.T("pause.settings"),
+		i18n.T("pause.main_menu"),
+		i18n.T("pause.exit"),
+	}
+}
 
 // rebindable lists the gameplay actions the settings screen can remap, paired
 // with a display label. ponytail: keyboard-only rebind to a single key (the
 // engine still supports gamepad/mouse, just not editable here yet).
 var rebindable = []struct { //nolint:gochecknoglobals
-	action, label string
+	action, labelKey string
 }{
-	{"move_up", "Move Up"},
-	{"move_down", "Move Down"},
-	{"move_left", "Move Left"},
-	{"move_right", "Move Right"},
-	{"attack", "Attack"},
+	{"move_up", "controls.move_up"},
+	{"move_down", "controls.move_down"},
+	{"move_left", "controls.move_left"},
+	{"move_right", "controls.move_right"},
+	{"attack", "controls.attack"},
 }
 
 // Selectable render resolutions. Changing one sets the engine's logical
@@ -63,6 +67,7 @@ const (
 	settingControls = iota
 	settingFullscreen
 	settingResolution
+	settingLanguage
 	settingBack
 )
 
@@ -129,7 +134,7 @@ func (m *PauseMenu) Update(float64) {
 			return
 		}
 
-		m.navigate(len(menuItems))
+		m.navigate(len(menuItems()))
 
 		if engine.IsActionJustPressed("ui_accept") {
 			m.activateMain()
@@ -177,33 +182,48 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 	switch m.mode {
 	case menuClosed:
 	case menuMain:
-		engine.DrawText(screen, "PAUSED", engine.TextOptions{X: x, Y: y - menuLineH})
+		engine.DrawText(screen, i18n.T("pause.title"), engine.TextOptions{X: x, Y: y - menuLineH})
 
-		for i, item := range menuItems {
+		for i, item := range menuItems() {
 			m.drawRow(screen, x, y, i, item)
 		}
 	case menuSettings:
-		engine.DrawText(screen, "SETTINGS", engine.TextOptions{X: x, Y: y - menuLineH})
+		engine.DrawText(
+			screen,
+			i18n.T("settings.title"),
+			engine.TextOptions{X: x, Y: y - menuLineH},
+		)
 
 		res := resolutions[m.resIndex]
 
-		m.drawRow(screen, x, y, settingControls, "Controls")
-		m.drawRow(screen, x, y, settingFullscreen, "Fullscreen:  "+onOff(ebiten.IsFullscreen()))
-		m.drawRow(screen, x, y, settingResolution, fmt.Sprintf("Resolution:  %dx%d", res.w, res.h))
-		m.drawRow(screen, x, y, settingBack, "Back")
+		m.drawRow(screen, x, y, settingControls, i18n.T("settings.controls"))
+		m.drawRow(
+			screen,
+			x,
+			y,
+			settingFullscreen,
+			i18n.Tf("settings.fullscreen", onOff(ebiten.IsFullscreen())),
+		)
+		m.drawRow(screen, x, y, settingResolution, i18n.Tf("settings.resolution", res.w, res.h))
+		m.drawRow(screen, x, y, settingLanguage, i18n.Tf("settings.language", i18n.T("lang.name")))
+		m.drawRow(screen, x, y, settingBack, i18n.T("menu.back"))
 	case menuControls:
-		engine.DrawText(screen, "CONTROLS", engine.TextOptions{X: x, Y: y - menuLineH})
+		engine.DrawText(
+			screen,
+			i18n.T("controls.title"),
+			engine.TextOptions{X: x, Y: y - menuLineH},
+		)
 
 		for i, rb := range rebindable {
 			value := keyName(rb.action)
 			if m.rebinding == rb.action {
-				value = "press a key..."
+				value = i18n.T("controls.press_key")
 			}
 
-			m.drawRow(screen, x, y, i, rb.label+":  "+value)
+			m.drawRow(screen, x, y, i, i18n.T(rb.labelKey)+":  "+value)
 		}
 
-		m.drawRow(screen, x, y, len(rebindable), "Back")
+		m.drawRow(screen, x, y, len(rebindable), i18n.T("menu.back"))
 	}
 }
 
@@ -255,6 +275,8 @@ func (m *PauseMenu) activateSettings() {
 	case settingResolution:
 		m.resIndex = (m.resIndex + 1) % len(resolutions)
 		m.applyResolution()
+	case settingLanguage:
+		i18n.SetLang(i18n.NextLang())
 	case settingBack:
 		m.setMode(menuMain)
 	}
@@ -295,10 +317,10 @@ func (m *PauseMenu) applyResolution() {
 
 func onOff(b bool) string {
 	if b {
-		return "On"
+		return i18n.T("settings.on")
 	}
 
-	return "Off"
+	return i18n.T("settings.off")
 }
 
 // captureKey waits for the next key press and binds it to the action being
@@ -337,7 +359,7 @@ func (m *PauseMenu) drawRow(screen *ebiten.Image, x, y float64, i int, text stri
 func keyName(action string) string {
 	b := engine.Bound(action)
 	if len(b.Keys) == 0 {
-		return "—"
+		return i18n.T("controls.unbound")
 	}
 
 	return b.Keys[0].String()

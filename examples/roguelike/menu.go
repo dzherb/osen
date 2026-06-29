@@ -7,6 +7,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/level"
 )
 
@@ -83,16 +84,16 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	x := w/2 - 90
 	y := h/2 - 48
 
-	engine.DrawText(screen, "OSEN ROGUELIKE", engine.TextOptions{X: x, Y: y - menuLineH*2})
+	engine.DrawText(screen, i18n.T("game.title"), engine.TextOptions{X: x, Y: y - menuLineH*2})
 
 	if m.page == 3 {
-		engine.DrawText(screen, "World name:", engine.TextOptions{X: x, Y: y})
+		engine.DrawText(screen, i18n.T("menu.world_name"), engine.TextOptions{X: x, Y: y})
 		engine.DrawText(screen, "> "+m.worldName.Render(), engine.TextOptions{
 			X: x, Y: y + menuLineH, Color: color.White,
 		})
 		engine.DrawText(
 			screen,
-			"Enter to start ("+defaultWorld+"), Esc to cancel",
+			i18n.Tf("menu.world_hint", defaultWorld),
 			engine.TextOptions{
 				X:     x,
 				Y:     y + menuLineH*3,
@@ -104,13 +105,13 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	}
 
 	if m.page == 2 {
-		engine.DrawText(screen, "Server address:", engine.TextOptions{X: x, Y: y})
+		engine.DrawText(screen, i18n.T("menu.server_address"), engine.TextOptions{X: x, Y: y})
 		engine.DrawText(screen, "> "+m.addr.Render(), engine.TextOptions{
 			X: x, Y: y + menuLineH, Color: color.White,
 		})
 		engine.DrawText(
 			screen,
-			"Enter to join ("+m.app.addr+"), Esc to cancel",
+			i18n.Tf("menu.join_hint", m.app.addr),
 			engine.TextOptions{
 				X:     x,
 				Y:     y + menuLineH*3,
@@ -140,10 +141,10 @@ func (m *mainMenu) Layout(int, int) (int, int) { return level.ViewW, level.ViewH
 
 func (m *mainMenu) items() []string {
 	if m.page == 0 {
-		return []string{"Play", "Play Co-op", "Exit"}
+		return []string{i18n.T("menu.play"), i18n.T("menu.play_coop"), i18n.T("menu.exit")}
 	}
 
-	return []string{"Host", "Join", "Back"}
+	return []string{i18n.T("menu.host"), i18n.T("menu.join"), i18n.T("menu.back")}
 }
 
 // activate records a terminal pick in choice+picked (the caller then launches

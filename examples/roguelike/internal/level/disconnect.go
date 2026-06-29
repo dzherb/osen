@@ -7,9 +7,12 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 )
 
-var disconnectItems = []string{"Reconnect", "Main Menu"} //nolint:gochecknoglobals
+func disconnectItems() []string {
+	return []string{i18n.T("disconnect.reconnect"), i18n.T("pause.main_menu")}
+}
 
 // DisconnectScreen is a persistent overlay shown when the server goes silent. It
 // covers the scene with a "connection lost" message and two choices: reconnect
@@ -53,9 +56,9 @@ func (d *DisconnectScreen) Update(float64) {
 
 	switch {
 	case engine.IsActionJustPressed("menu_up"):
-		d.selected = (d.selected - 1 + len(disconnectItems)) % len(disconnectItems)
+		d.selected = (d.selected - 1 + len(disconnectItems())) % len(disconnectItems())
 	case engine.IsActionJustPressed("menu_down"):
-		d.selected = (d.selected + 1) % len(disconnectItems)
+		d.selected = (d.selected + 1) % len(disconnectItems())
 	}
 
 	if engine.IsActionJustPressed("ui_accept") {
@@ -76,12 +79,16 @@ func (d *DisconnectScreen) Draw(screen *ebiten.Image) {
 	x := w/2 - 90
 	y := h/2 - 48
 
-	engine.DrawText(screen, "CONNECTION LOST", engine.TextOptions{X: x, Y: y - menuLineH*2})
-	engine.DrawText(screen, "The server stopped responding.", engine.TextOptions{
+	engine.DrawText(
+		screen,
+		i18n.T("disconnect.title"),
+		engine.TextOptions{X: x, Y: y - menuLineH*2},
+	)
+	engine.DrawText(screen, i18n.T("disconnect.message"), engine.TextOptions{
 		X: x, Y: y - menuLineH, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})
 
-	for i, item := range disconnectItems {
+	for i, item := range disconnectItems() {
 		clr := color.Color(color.RGBA{R: 190, G: 190, B: 190, A: 255})
 		prefix := "   "
 

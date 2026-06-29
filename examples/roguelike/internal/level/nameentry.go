@@ -8,6 +8,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 )
 
 // nameEntryMax caps the typed name (matches the server's clamp).
@@ -81,11 +82,11 @@ func (n *NameEntry) Draw(screen *ebiten.Image) {
 	x := w/2 - 90
 	y := h/2 - 24
 
-	engine.DrawText(screen, "Name your hero:", engine.TextOptions{X: x, Y: y})
+	engine.DrawText(screen, i18n.T("name.prompt"), engine.TextOptions{X: x, Y: y})
 	engine.DrawText(screen, "> "+n.field.Render(), engine.TextOptions{
 		X: x, Y: y + menuLineH, Color: color.White,
 	})
-	engine.DrawText(screen, "Enter to confirm", engine.TextOptions{
+	engine.DrawText(screen, i18n.T("name.confirm"), engine.TextOptions{
 		X: x, Y: y + menuLineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})
 }

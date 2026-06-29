@@ -9,6 +9,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/player"
 )
 
@@ -283,7 +284,7 @@ func (d *RealityDirector) Rerun() bool {
 	scene, gate := d.host.BuildScene(core.Forest, d.seed, players)
 	d.gate = gate
 
-	d.host.Log("Rerunning the forest run.")
+	d.host.Log(i18n.T("reality.rerun"))
 	d.eng.Scenes.Goto(scene)
 
 	return true
@@ -324,12 +325,17 @@ func (d *RealityDirector) switchTo(r core.Reality) {
 
 // transitionLine is the game-log line for arriving in r, shared by SP and co-op.
 // Only city<->forest exist, so the destination names it.
+//
+// ponytail: in co-op the host generates this text and broadcasts it, so all
+// clients read it in the host's language. Per-client translation would mean
+// sending a key over the wire and translating on receipt -- not worth it for a
+// log line; revisit if chat/log localization per client ever matters.
 func transitionLine(r core.Reality) string {
 	if r == core.City {
-		return "The party has fallen. Back to the city."
+		return i18n.T("reality.party_fallen")
 	}
 
-	return "Into the forest!"
+	return i18n.T("reality.into_forest")
 }
 
 // allDead reports whether every player in the current scene is dead (and there is

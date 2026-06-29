@@ -1,0 +1,50 @@
+{
+  "lang.name": "Русский",
+
+  "game.title": "OSEN ROGUELIKE",
+  "menu.play": "Играть",
+  "menu.play_coop": "Кооператив",
+  "menu.host": "Создать игру",
+  "menu.join": "Подключиться",
+  "menu.back": "Назад",
+  "menu.exit": "Выход",
+
+  "menu.world_name": "Название мира:",
+  "menu.world_hint": "Enter — начать (%s), Esc — отмена",
+  "menu.server_address": "Адрес сервера:",
+  "menu.join_hint": "Enter — подключиться (%s), Esc — отмена",
+
+  "pause.title": "ПАУЗА",
+  "pause.resume": "Продолжить",
+  "pause.settings": "Настройки",
+  "pause.main_menu": "Главное меню",
+  "pause.exit": "Выход",
+
+  "settings.title": "НАСТРОЙКИ",
+  "settings.controls": "Управление",
+  "settings.fullscreen": "Полный экран:  %s",
+  "settings.resolution": "Разрешение:  %dx%d",
+  "settings.language": "Язык:  %s",
+  "settings.on": "Вкл",
+  "settings.off": "Выкл",
+
+  "controls.title": "УПРАВЛЕНИЕ",
+  "controls.move_up": "Вверх",
+  "controls.move_down": "Вниз",
+  "controls.move_left": "Влево",
+  "controls.move_right": "Вправо",
+  "controls.attack": "Атака",
+  "controls.press_key": "нажмите клавишу...",
+  "controls.unbound": "—",
+
+  "name.prompt": "Назовите героя:",
+  "name.confirm": "Enter — подтвердить",
+
+  "disconnect.title": "СОЕДИНЕНИЕ ПОТЕРЯНО",
+  "disconnect.message": "Сервер перестал отвечать.",
+  "disconnect.reconnect": "Переподключиться",
+
+  "reality.rerun": "Перезапуск вылазки в лес.",
+  "reality.party_fallen": "Отряд пал. Возвращение в город.",
+  "reality.into_forest": "В лес!"
+}

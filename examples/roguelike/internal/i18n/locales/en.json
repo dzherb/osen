@@ -1,0 +1,50 @@
+{
+  "lang.name": "English",
+
+  "game.title": "OSEN ROGUELIKE",
+  "menu.play": "Play",
+  "menu.play_coop": "Play Co-op",
+  "menu.host": "Host",
+  "menu.join": "Join",
+  "menu.back": "Back",
+  "menu.exit": "Exit",
+
+  "menu.world_name": "World name:",
+  "menu.world_hint": "Enter to start (%s), Esc to cancel",
+  "menu.server_address": "Server address:",
+  "menu.join_hint": "Enter to join (%s), Esc to cancel",
+
+  "pause.title": "PAUSED",
+  "pause.resume": "Resume",
+  "pause.settings": "Settings",
+  "pause.main_menu": "Main Menu",
+  "pause.exit": "Exit",
+
+  "settings.title": "SETTINGS",
+  "settings.controls": "Controls",
+  "settings.fullscreen": "Fullscreen:  %s",
+  "settings.resolution": "Resolution:  %dx%d",
+  "settings.language": "Language:  %s",
+  "settings.on": "On",
+  "settings.off": "Off",
+
+  "controls.title": "CONTROLS",
+  "controls.move_up": "Move Up",
+  "controls.move_down": "Move Down",
+  "controls.move_left": "Move Left",
+  "controls.move_right": "Move Right",
+  "controls.attack": "Attack",
+  "controls.press_key": "press a key...",
+  "controls.unbound": "—",
+
+  "name.prompt": "Name your hero:",
+  "name.confirm": "Enter to confirm",
+
+  "disconnect.title": "CONNECTION LOST",
+  "disconnect.message": "The server stopped responding.",
+  "disconnect.reconnect": "Reconnect",
+
+  "reality.rerun": "Rerunning the forest run.",
+  "reality.party_fallen": "The party has fallen. Back to the city.",
+  "reality.into_forest": "Into the forest!"
+}
