@@ -68,7 +68,7 @@ type udpClient struct {
 type Server struct {
 	eng   *engine.Engine
 	conn  *net.UDPConn
-	addCh chan *player.Player
+	addCh chan *udpClient
 	world *world.World // the save: holds the heroes joined clients map to
 
 	// The reality director (shared with single-player) drives city<->forest from
@@ -115,7 +115,7 @@ func RunServer(addr, worldName string) error {
 	s := &Server{
 		eng:       eng,
 		conn:      conn,
-		addCh:     make(chan *player.Player, 16),
+		addCh:     make(chan *udpClient, 16),
 		world:     world.NewWorld(worldName),
 		reality:   core.City,
 		seed:      time.Now().UnixNano(),
@@ -237,7 +237,13 @@ func (s *Server) announceDeaths() {
 	s.mu.Lock()
 
 	for _, c := range s.clients {
-		if c.player.IsDead() && !c.dead {
+		if !c.player.IsDead() {
+			c.dead = false // alive again (revived): re-arm so a later death announces
+
+			continue
+		}
+
+		if !c.dead {
 			c.dead = true
 			dead = append(dead, c)
 		}
@@ -287,12 +293,21 @@ func logFrame(text string, kind core.LogKind) []Msg {
 	return []Msg{{T: msgLog, Text: text, LogKind: uint8(kind)}}
 }
 
-// drainJoins attaches newly joined players in the gameLoop so it can't race Simulate.
+// drainJoins attaches newly joined players in the gameLoop so it can't race
+// Simulate. Joining mid-run (the forest) drops you in as a spectator ghost until
+// the next city return revives the party. Marking the client already-dead keeps
+// announceDeaths from reporting the ghost as a death (the join is logged instead).
+// Reality is read here on the gameLoop goroutine, the only one that writes it.
 func (s *Server) drainJoins() {
 	for {
 		select {
-		case p := <-s.addCh:
-			s.eng.Scenes.Current().AddChild(p)
+		case c := <-s.addCh:
+			s.eng.Scenes.Current().AddChild(c.player)
+
+			if s.reality == core.Forest {
+				c.player.EnterGhost()
+				c.dead = true
+			}
 		default:
 			return
 		}
@@ -492,7 +507,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		// not spawned into the tree, not announced -- so teammates don't see a
 		// nameless square while the player is naming. A returning hero enters now.
 		if !isNew {
-			s.addCh <- p
+			s.addCh <- c
 
 			s.logAll(fmt.Sprintf("%s joined", p.Username()))
 		}
@@ -521,7 +536,7 @@ func (s *Server) setName(c *udpClient, name string) {
 	if c.newHero {
 		c.newHero = false
 
-		s.addCh <- c.player // creation done: spawn into the world now
+		s.addCh <- c // creation done: spawn into the world now
 
 		s.logAll(fmt.Sprintf("%s joined", final))
 

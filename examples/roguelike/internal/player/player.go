@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/colorm"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -51,7 +52,15 @@ const (
 	blinkMin = 0.35 // dimmest opacity during a flash
 
 	doorCooldown = 0.4 // seconds after a transition before doors trigger again
+
+	// Ghost (the spectator a dead player becomes): a pale, translucent idle pose.
+	ghostAlpha  = 0.5 // ghost sprite opacity
+	ghostWhiten = 0.6 // fraction the ghost's colour is washed toward white [0,1]
 )
+
+// GhostSpeed is the dead player's free-roam speed -- its own, independent of
+// Stats, and a touch quicker than a fresh living player so spectating never drags.
+const GhostSpeed = 210
 
 // nameCharW is basicfont.Face7x13's advance, used to roughly center the overhead
 // name (the font is fixed-width, so len*advance is exact enough).
@@ -111,6 +120,48 @@ func loadDir(name string) [3]*ebiten.Image {
 		engine.MustLoadImage(playerAssets, "assets/"+name+"1.png"),
 		engine.MustLoadImage(playerAssets, "assets/"+name+"2.png"),
 	}
+}
+
+// ghostFrames are the per-direction idle pose washed toward white -- the ghost's
+// placeholder look (until a dedicated sprite exists); transparency is applied at
+// draw via Sprite.Alpha. Baked once from the walk frames, off the headless server.
+var (
+	ghostOnce   sync.Once                 //nolint:gochecknoglobals
+	ghostFrames map[facing4]*ebiten.Image //nolint:gochecknoglobals
+)
+
+func loadGhostFrames() map[facing4]*ebiten.Image {
+	ghostOnce.Do(func() {
+		src := loadPlayerFrames()
+		ghostFrames = make(map[facing4]*ebiten.Image, len(src))
+
+		for dir, f := range src {
+			ghostFrames[dir] = whiten(f[0])
+		}
+	})
+
+	return ghostFrames
+}
+
+// whiten copies img with its colours lerped ghostWhiten of the way to white while
+// keeping the alpha shape. The white is added through the alpha column of the
+// matrix (not a flat translate) so transparent pixels stay transparent -- ebiten
+// images are alpha-premultiplied, where a flat add would fringe the edges.
+func whiten(img *ebiten.Image) *ebiten.Image {
+	b := img.Bounds()
+	out := ebiten.NewImage(b.Dx(), b.Dy())
+
+	var m colorm.ColorM
+
+	keep := 1 - ghostWhiten
+	m.Scale(keep, keep, keep, 1)
+	m.SetElement(0, 3, ghostWhiten) // R += ghostWhiten * alpha
+	m.SetElement(1, 3, ghostWhiten)
+	m.SetElement(2, 3, ghostWhiten)
+
+	colorm.DrawImage(out, img, m, nil)
+
+	return out
 }
 
 // facingToDir picks the art direction for an aim vector: left/right dominate when
@@ -194,6 +245,10 @@ type Player struct {
 
 	room   engine.Node // which room the player is in (drives the camera); world.*Room
 	doorCD float64     // cooldown after a transition, so doors don't immediately re-fire
+
+	corpseDropped bool // a corpse was left for this death (one per death, re-armed on Revive)
+	wasAlive      bool // seen genuinely alive at least once -- a mid-run join-ghost never was,
+	// so it leaves no corpse (it didn't die here, it just spawned dead)
 
 	// inputFn supplies the controller's intent each tick -- keyboard locally, the
 	// wire on the server -- so the FSM is input-source agnostic. appliedSeq echoes
@@ -301,7 +356,27 @@ func (p *Player) Revive() {
 	p.HP = p.Max
 	p.ClearInvuln()
 	p.kbVel = engine.Vector2{}
+	p.corpseDropped = false // re-arm: dying again leaves a fresh corpse
 	p.fsm.Start(p, statePlayerAlive)
+}
+
+// EnterGhost drops the player straight into the spectator ghost without a real
+// death -- used server-side for someone who joins co-op mid-run (the forest), who
+// watches until the next city return revives the party.
+func (p *Player) EnterGhost() {
+	p.HP = 0
+	p.fsm.Start(p, statePlayerGhost)
+}
+
+// MoveSpeed is the body's current speed: a ghost's GhostSpeed when dead, the
+// living Stats.Speed otherwise. The client predictor reads it so a ghost predicts
+// at the same speed the server simulates.
+func (p *Player) MoveSpeed() float64 {
+	if p.IsDead() {
+		return GhostSpeed
+	}
+
+	return p.Stats.Speed
 }
 
 // HeroID is the persistent hero this player was spawned from. Set server-side on
@@ -316,8 +391,8 @@ func (p *Player) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: footprintW / 2, HalfHeight: footprintH / 2}
 }
 
-// Layer/Mask drop to 0 once dead so the corpse leaves collision entirely --
-// enemies (whose mask includes LayerPlayer) then pass straight through it.
+// Layer drops to 0 once dead so the ghost is untargetable -- enemies and shots
+// (whose mask includes LayerPlayer/PlayerHurt) pass straight through a spectator.
 func (p *Player) Layer() uint32 {
 	if p.IsDead() {
 		return 0
@@ -326,12 +401,16 @@ func (p *Player) Layer() uint32 {
 	return core.LayerPlayer
 }
 
+// Mask is LayerWall while alive (stop at walls; doors detect the player via its
+// LayerPlayer). A ghost keeps LayerWall and adds LayerDoor so it can take doors
+// and follow the living between rooms -- its Layer is 0, so it triggers a door
+// only from this side, while enemies and shots still pass through it.
 func (p *Player) Mask() uint32 {
 	if p.IsDead() {
-		return 0
+		return core.LayerWall | core.LayerDoor
 	}
 
-	return core.LayerWall // alive: stop at walls, pass through enemies
+	return core.LayerWall
 }
 
 // TakeHit satisfies core.Hittable. Contact damage routes here from Enemy.Update.
@@ -352,21 +431,18 @@ func (p *Player) Update(dt float64) {
 		p.fsm.Tick(p, dt) // simulate (server / single-player)
 	} else {
 		// Client render: position is driven externally (prediction/interpolation);
-		// here we only reflect synced state -- blink during i-frames, sink to the
-		// corpse layer on death. Tick the i-frame timer down locally so the blink
-		// phase advances (ApplyNetHealth re-arms it from the server's on/off state).
+		// here we only reflect synced state -- blink during i-frames. Tick the i-frame
+		// timer down locally so the blink phase advances (ApplyNetHealth re-arms it
+		// from the server's on/off state).
 		p.TickInvuln(dt)
 		p.updateBlink()
-
-		if p.IsDead() {
-			p.SetZIndex(core.ZCorpse)
-		}
 	}
 
-	if !p.IsDead() {
-		p.SetZIndex(core.DepthZ(p.Transform().Position.Y)) // top-down depth
-	}
+	// Top-down depth for living and ghost alike (the ghost floats among entities);
+	// the corpse it leaves behind sorts itself the same way.
+	p.SetZIndex(core.DepthZ(p.Transform().Position.Y))
 
+	p.dropCorpse()
 	p.animate(dt)
 }
 
@@ -444,6 +520,10 @@ func (p *Player) ApplyNetworkSnapshot(s engine.Snapshot) {
 func (p *Player) ApplyNetHealth(hp int, invuln bool) {
 	p.HP = hp
 
+	if hp > 0 {
+		p.wasAlive = true // confirmed alive on the client -> a later death leaves a corpse
+	}
+
 	if invuln {
 		// Rising edge of an i-frame window: arm the countdown. While it's already
 		// counting ArmInvuln leaves it alone, so Update can tick it down locally
@@ -459,14 +539,18 @@ func (p *Player) ApplyNetHealth(hp int, invuln bool) {
 // rides your body (remote -> the spawned hitbox is visual only). Movement itself
 // is handled by prediction, not here.
 func (p *Player) ClientControl(dir engine.Vector2, attack bool, dt float64) {
+	if dir != (engine.Vector2{}) {
+		p.facing = dir // aim the sprite (a ghost does only this)
+	}
+
+	if p.IsDead() {
+		return // a ghost turns to face its heading but never swings
+	}
+
 	// Walk animation follows real input, not the predicted position (which a
 	// snapshot can rebase after you stop).
 	p.inputDriven = true
 	p.inputMoving = dir != (engine.Vector2{})
-
-	if dir != (engine.Vector2{}) {
-		p.facing = dir
-	}
 
 	if p.attackCD > 0 {
 		p.attackCD -= dt
@@ -517,7 +601,7 @@ func (p *Player) Draw(screen *ebiten.Image) {
 // Player states. Singletons; per-player data lives on the Player.
 var (
 	statePlayerAlive core.State[*Player] = playerAlive{} //nolint:gochecknoglobals
-	statePlayerDead  core.State[*Player] = playerDead{}  //nolint:gochecknoglobals
+	statePlayerGhost core.State[*Player] = playerGhost{} //nolint:gochecknoglobals
 )
 
 // playerAlive runs the normal controller: i-frames, movement, attack.
@@ -527,8 +611,10 @@ func (playerAlive) Enter(*Player) {}
 
 func (playerAlive) Update(p *Player, dt float64) core.State[*Player] {
 	if p.IsDead() {
-		return statePlayerDead
+		return statePlayerGhost
 	}
+
+	p.wasAlive = true // genuinely lived (SP/server); a join-ghost never runs this
 
 	p.TickInvuln(dt)
 	p.updateBlink()
@@ -566,25 +652,40 @@ func (playerAlive) Update(p *Player, dt float64) core.State[*Player] {
 	return statePlayerAlive
 }
 
-// playerDead freezes the corpse: no input, full opacity, zero velocity. The
-// pass-through (Layer/Mask -> 0) is keyed off IsDead, so it holds here too.
-type playerDead struct{}
+// playerGhost is the spectator the player becomes on death: it free-roams the
+// room at GhostSpeed (its own speed, independent of Stats), takes and deals no
+// damage, and collides only with walls. Revive (a city return) sends it back to
+// playerAlive.
+type playerGhost struct{}
 
-func (playerDead) Enter(p *Player) {
+func (playerGhost) Enter(p *Player) {
 	p.Velocity = engine.Vector2{}
 	p.kbVel = engine.Vector2{}
-	p.ClearInvuln() // a corpse isn't invulnerable -- otherwise i-frames stick on
-	// forever (this state never ticks them down) and the synced "invuln" flag
-	// keeps the client blinking.
-
-	if p.sprite != nil {
-		p.sprite.Alpha = 1
-	}
-
-	p.SetZIndex(core.ZCorpse) // corpse renders behind living entities
+	p.ClearInvuln() // a ghost isn't invulnerable -- otherwise i-frames stick on
+	// forever (this state ticks them down only via the alive path) and the synced
+	// "invuln" flag keeps the client blinking.
 }
 
-func (playerDead) Update(*Player, float64) core.State[*Player] { return statePlayerDead }
+func (playerGhost) Update(p *Player, dt float64) core.State[*Player] {
+	if !p.IsDead() { // revived (Revive forces alive too; this keeps the state honest)
+		return statePlayerAlive
+	}
+
+	if p.doorCD > 0 {
+		p.doorCD -= dt
+	}
+
+	dir, _, seq := p.inputFn() // movement only -- a ghost can't attack
+	p.appliedSeq = seq
+
+	if dir != (engine.Vector2{}) {
+		p.facing = dir
+	}
+
+	p.Velocity = dir.Scale(GhostSpeed)
+
+	return statePlayerGhost
+}
 
 // SetKnockback flags the local client player as currently being knocked back
 // (server-reported), so movingForAnim animates the knockback slide even though
@@ -625,6 +726,22 @@ func (p *Player) attack() {
 	p.QueueAddChild(hb)
 }
 
+// dropCorpse leaves a body at the death spot on the frame the player dies; the
+// player then floats on as a ghost. Visual only -- skipped on the headless server
+// (no sprite), where a corpse is neither needed nor networked, so each client and
+// single-player drops its own.
+func (p *Player) dropCorpse() {
+	if !p.IsDead() || !p.wasAlive || p.corpseDropped || p.sprite == nil {
+		return
+	}
+
+	p.corpseDropped = true
+
+	if par := p.Parent(); par != nil {
+		par.QueueAddChild(newCorpse(p.Transform().Position))
+	}
+}
+
 // animate drives the walk/idle sprite from facing and whether the body actually
 // moved this frame (on-screen position delta, so it reads the same for the
 // server sim, the predicted local player, and an interpolated teammate). No-op
@@ -634,9 +751,16 @@ func (p *Player) animate(dt float64) {
 		return
 	}
 
+	if p.IsDead() { // ghost: one pale idle pose per direction, no walk cycle
+		p.sprite.Image = loadGhostFrames()[facingToDir(p.facing)]
+		p.sprite.Alpha = ghostAlpha
+
+		return
+	}
+
 	set := p.frames[facingToDir(p.facing)]
 
-	if p.IsDead() || !p.movingForAnim(dt) {
+	if !p.movingForAnim(dt) {
 		p.animAcc = 0
 		p.animStep = 0
 		p.sprite.Image = set[0] // idle pose for the current facing

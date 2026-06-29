@@ -3,7 +3,6 @@ package netcode
 import (
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
-	"osen/examples/roguelike/internal/player"
 )
 
 // Shared netcode tuning.
@@ -28,15 +27,18 @@ const (
 func stepPlayer(pos engine.Vector2, c command) engine.Vector2 {
 	dir := core.Normalize(engine.Vector2{X: c.dx, Y: c.dy})
 
-	return pos.Add(dir.Scale(player.DefaultStats.Speed * c.dt))
+	return pos.Add(dir.Scale(c.speed * c.dt))
 }
 
 // command is one frame's movement intent: the unit the client predicts with and
 // the server applies. dt is the client frame time, kept only for local replay.
+// speed is the body's current speed (living Stats.Speed or ghost GhostSpeed), so
+// replay after a death matches the server's ghost speed.
 type command struct {
 	seq    uint64
 	dx, dy float64
 	dt     float64
+	speed  float64
 }
 
 // Reconcile error smoothing. A correction is absorbed into smoothErr (a decaying

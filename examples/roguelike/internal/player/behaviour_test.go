@@ -145,7 +145,7 @@ func TestShoveNoDamage(t *testing.T) { //nolint:paralleltest
 	assert.Equal(t, engine.Vector2{X: 80}, p.kbVel)
 }
 
-func TestDeathDropsCollisionAndFreezes(t *testing.T) { //nolint:paralleltest
+func TestDeathBecomesGhost(t *testing.T) { //nolint:paralleltest
 	p := New()
 	eng := simWorld(t, p)
 
@@ -156,10 +156,87 @@ func TestDeathDropsCollisionAndFreezes(t *testing.T) { //nolint:paralleltest
 	}
 
 	assert.True(t, p.IsDead())
-	assert.Zero(t, p.Layer(), "a corpse leaves collision")
-	assert.Zero(t, p.Mask())
+	assert.Zero(t, p.Layer(), "a ghost is untargetable")
+	assert.Equal(t, core.LayerWall|core.LayerDoor, p.Mask(),
+		"a ghost collides with walls and can take doors")
 	assert.Equal(t, engine.Vector2{}, p.kbVel, "death zeroes the knockback slide")
-	assert.Equal(t, engine.Vector2{}, p.Velocity)
+	assert.Equal(t, engine.Vector2{}, p.Velocity, "a ghost with no input stays put")
+}
+
+func TestGhostMovesAtGhostSpeed(t *testing.T) { //nolint:paralleltest
+	require.NotEqual(t, DefaultStats.Speed, float64(GhostSpeed),
+		"ghost has its own speed, not the living one")
+
+	p := New()
+	p.SetInput(func() (engine.Vector2, bool, uint64) {
+		return engine.Vector2{X: 1}, false, 0 // hold right
+	})
+	eng := simWorld(t, p)
+
+	p.TakeHit(p.HP, engine.Vector2{}) // die -> ghost
+
+	for range 2 { // tick 1 transitions into the ghost, tick 2 it moves
+		eng.Simulate(1.0 / 60.0)
+	}
+
+	require.True(t, p.IsDead())
+	assert.Equal(t, engine.Vector2{X: GhostSpeed}, p.Velocity,
+		"the ghost free-roams at GhostSpeed, independent of Stats")
+}
+
+func TestEnterGhostThenReviveRestoresControl(t *testing.T) { //nolint:paralleltest
+	p := New()
+	p.EnterGhost() // mid-run joiner: ghost without a real death
+
+	assert.True(t, p.IsDead(), "a fresh joiner enters as a ghost")
+	assert.Equal(t, float64(GhostSpeed), p.MoveSpeed())
+
+	p.Revive()
+
+	assert.False(t, p.IsDead(), "the city return revives the ghost")
+	assert.Equal(t, p.Stats.Speed, p.MoveSpeed(), "back to living speed")
+}
+
+func TestGhostMaskTakesDoors(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	assert.Equal(t, core.LayerWall, p.Mask(), "alive: collides with walls only")
+
+	p.EnterGhost()
+	assert.Equal(t, core.LayerWall|core.LayerDoor, p.Mask(),
+		"a ghost adds doors so it can follow the living between rooms")
+	assert.Zero(t, p.Layer(), "but it stays untargetable")
+}
+
+// A corpse drops only for a player who actually lived and died here -- not for a
+// mid-run joiner that spawned straight into the ghost. wasAlive is the gate.
+func TestJoinGhostNeverConfirmedAlive(t *testing.T) { //nolint:paralleltest
+	// Server / single-player path: the joiner is ghosted before its alive state
+	// ever ticks.
+	join := New()
+	join.EnterGhost()
+	assert.False(t, join.wasAlive, "a join-ghost never lived -> no corpse")
+
+	lived := New()
+	eng := simWorld(t, lived)
+	eng.Simulate(1.0 / 60.0) // one alive tick
+	assert.True(t, lived.wasAlive, "a player that lived a tick drops a corpse on death")
+}
+
+func TestClientJoinGhostNeverConfirmedAlive(t *testing.T) {
+	t.Parallel()
+
+	// Client path: liveness comes from synced health, never the (un-ticked) FSM.
+	joiner := NewNet(true)
+	joiner.ApplyNetHealth(0, false) // first sync is already dead (joined mid-run)
+	assert.True(t, joiner.IsDead())
+	assert.False(t, joiner.wasAlive, "never seen alive on the client -> no corpse")
+
+	teammate := NewNet(false)
+	teammate.ApplyNetHealth(5, false) // seen alive...
+	teammate.ApplyNetHealth(0, false) // ...then died
+	assert.True(t, teammate.wasAlive, "seen alive then dead -> corpse drops")
 }
 
 func TestAttackSpawnsHitboxInFacing(t *testing.T) { //nolint:paralleltest

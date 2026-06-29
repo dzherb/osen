@@ -155,24 +155,24 @@ func (g *ClientGame) stepLocal(dt float64) {
 	// alive.
 	var dx, dy float64
 
-	attack := false
-
-	// A corpse takes no input: gating it here freezes the prediction at the death
-	// spot instead of letting a held key keep dead-reckoning the body away from
-	// the server's frozen position.
-	if !g.menu.IsOpen() && !g.nameEntry.IsOpen() && !g.local.IsDead() {
+	// A dead player is a ghost: it still reads movement (it free-roams as a
+	// spectator), just never attacks. Menu/naming overlays block all input.
+	playing := !g.menu.IsOpen() && !g.nameEntry.IsOpen()
+	if playing {
 		dx, dy = player.MoveAxes()
-		attack = engine.IsActionJustPressed("attack")
 	}
 
-	cmd := g.predict.Push(command{dx: dx, dy: dy, dt: dt})
+	attack := playing && !g.local.IsDead() && engine.IsActionJustPressed("attack")
+
+	// Predict at the body's current speed (ghost vs living), matching the server.
+	cmd := g.predict.Push(command{dx: dx, dy: dy, dt: dt, speed: g.local.MoveSpeed()})
 
 	// While stopped (no input and not being knocked), hold the body exactly where
 	// it is: tiny reconcile corrections would otherwise creep it backward against a
 	// still background -- very visible. Only snap if the server has genuinely
 	// repositioned it. While moving, use the smoothed position (the ease blends into
 	// motion).
-	stopped := dx == 0 && dy == 0 && !g.local.IsDead() && !g.local.InKnockback()
+	stopped := dx == 0 && dy == 0 && !g.local.InKnockback()
 	if stopped && g.predict.Position().Sub(g.local.Transform().Position).Length() <= holdSnap {
 		g.predict.Seed(g.local.Transform().Position) // keep prediction on the held spot
 	} else {
