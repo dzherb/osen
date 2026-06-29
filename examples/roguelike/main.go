@@ -163,38 +163,36 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	pid := core.LoadOrCreatePlayerID()
 	p, isNew := newLocalPlayer(w, pid)
 
-	// The game log lives in Persistent so it survives a restart (and, later,
-	// level changes within a session).
+	// The game log lives in Persistent so it survives scene swaps (creation,
+	// city<->forest transitions).
 	gameLog := level.NewGameLog()
 
-	enterWorld := func(lp *player.Player) {
-		eng.Scenes.Goto(level.NewFloor(eng.Camera, gameLog, lp))
-	}
+	// The director owns city<->forest transitions and survives scene swaps, so it
+	// lives in Persistent too. Players always start in the city.
+	director := level.NewRealityDirector(eng, gameLog, p)
 
 	// First entry into this world: name the hero in a client-only creation scene
 	// (an empty backdrop for now; the appearance constructor lands here later)
-	// before the player ever spawns on the map. Submitting drops you into the floor.
+	// before the player ever spawns on the map. Submitting drops you into the city.
 	nameEntry := level.NewNameEntry(func(name string) {
 		world.NameHero(w, pid, p, name)
-		enterWorld(p)
+		director.EnterCity()
 	})
 
-	menu := level.NewPauseMenu(eng, true, func() {
-		lp, _ := newLocalPlayer(w, pid)
-		enterWorld(lp)
-	}, a.toMenu)
+	menu := level.NewPauseMenu(eng, true, a.toMenu)
 	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(gameLog)
 	eng.Scenes.Persistent.AddChild(nameEntry)
 	eng.Scenes.Persistent.AddChild(menu)
+	eng.Scenes.Persistent.AddChild(director)
 
 	if isNew {
 		eng.Scenes.Goto(engine.NewScene()) // empty creation backdrop until named
 		nameEntry.Open()
 	} else {
-		enterWorld(p)
+		director.EnterCity()
 	}
 
 	return eng

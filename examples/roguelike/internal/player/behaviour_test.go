@@ -98,6 +98,17 @@ func TestTakeHitDamageAndKnockback(t *testing.T) { //nolint:paralleltest
 	assert.Equal(t, engine.Vector2{X: 100}, p.kbVel, "knockback stored (mass 1)")
 }
 
+func TestRevive(t *testing.T) { //nolint:paralleltest
+	p := New()
+	p.TakeHit(p.HP, engine.Vector2{}) // kill
+	require.True(t, p.IsDead())
+
+	p.Revive()
+
+	assert.False(t, p.IsDead(), "alive again")
+	assert.Equal(t, p.Max, p.HP, "full health")
+}
+
 func TestTakeHitIFrames(t *testing.T) { //nolint:paralleltest
 	p := New()
 	require.Positive(t, p.Stats.IFrames)

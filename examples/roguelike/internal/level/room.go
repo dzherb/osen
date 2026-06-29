@@ -65,6 +65,30 @@ func NewRoom(c cell) *Room {
 	return r
 }
 
+// newCityRoom builds the city hub: a single room at the origin with the warm
+// city floor and the usual walls, but no puddles or neighbour doors -- the only
+// way out is the forest gate the caller adds.
+func newCityRoom() *Room {
+	r := engine.InitNode(&Room{Cell: cell{}})
+	r.Transform().Position = roomWorldOrigin(cell{})
+	r.SetZIndex(core.ZRoom)
+	r.SetName("CityRoom")
+
+	if !core.Headless {
+		s := engine.NewSprite(cityFloorImage())
+		s.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
+		s.SetZIndex(-10)
+		s.SetName("CityFloor")
+		r.AddChild(s)
+	}
+
+	for _, w := range borderWalls() {
+		r.AddChild(w)
+	}
+
+	return r
+}
+
 // roomWorldOrigin is the top-left world position of a grid cell.
 func roomWorldOrigin(c cell) engine.Vector2 {
 	return engine.Vector2{
@@ -97,6 +121,10 @@ const floorTile = 64
 var (
 	floorDark  = color.RGBA{R: 28, G: 28, B: 36, A: 255} //nolint:gochecknoglobals
 	floorLight = color.RGBA{R: 38, G: 38, B: 50, A: 255} //nolint:gochecknoglobals
+
+	// The city floor is a warmer tone so the hub reads as a different place.
+	cityFloorDark  = color.RGBA{R: 44, G: 36, B: 28, A: 255} //nolint:gochecknoglobals
+	cityFloorLight = color.RGBA{R: 58, G: 48, B: 36, A: 255} //nolint:gochecknoglobals
 )
 
 // floor is a full-room sprite (one node, not a TileMapLayer) drawn under
@@ -110,15 +138,31 @@ func floor() *engine.Sprite {
 	return s
 }
 
-var floorImg *ebiten.Image //nolint:gochecknoglobals
+var (
+	floorImg     *ebiten.Image //nolint:gochecknoglobals
+	cityFloorImg *ebiten.Image //nolint:gochecknoglobals
+)
 
 func floorImage() *ebiten.Image {
-	if floorImg != nil {
-		return floorImg
+	if floorImg == nil {
+		floorImg = checkerImage(floorDark, floorLight)
 	}
 
-	floorImg = ebiten.NewImage(RoomW, RoomH)
-	floorImg.Fill(floorDark)
+	return floorImg
+}
+
+func cityFloorImage() *ebiten.Image {
+	if cityFloorImg == nil {
+		cityFloorImg = checkerImage(cityFloorDark, cityFloorLight)
+	}
+
+	return cityFloorImg
+}
+
+// checkerImage builds a full-room two-shade checkerboard.
+func checkerImage(dark, light color.RGBA) *ebiten.Image {
+	img := ebiten.NewImage(RoomW, RoomH)
+	img.Fill(dark)
 
 	cols := (RoomW + floorTile - 1) / floorTile
 	rows := (RoomH + floorTile - 1) / floorTile
@@ -127,15 +171,15 @@ func floorImage() *ebiten.Image {
 		for col := range cols {
 			if (col+row)%2 == 1 {
 				core.FillRect(
-					floorImg,
+					img,
 					float64(col*floorTile), float64(row*floorTile),
-					floorTile, floorTile, floorLight,
+					floorTile, floorTile, light,
 				)
 			}
 		}
 	}
 
-	return floorImg
+	return img
 }
 
 // borderWalls returns the four static bodies framing the room.

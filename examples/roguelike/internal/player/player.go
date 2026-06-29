@@ -294,6 +294,16 @@ func (p *Player) Username() string { return p.username }
 // from snapshots).
 func (p *Player) SetUsername(name string) { p.username = name }
 
+// Revive brings a dead player back to full health under the alive controller --
+// used when all players are sent back to the city after a wipe. A no-op in
+// effect if already alive (it just refills and re-enters the alive state).
+func (p *Player) Revive() {
+	p.HP = p.Max
+	p.ClearInvuln()
+	p.kbVel = engine.Vector2{}
+	p.fsm.Start(p, statePlayerAlive)
+}
+
 // HeroID is the persistent hero this player was spawned from. Set server-side on
 // join (see world.AdoptHero); the durable link from a runtime entity to its save
 // profile.
