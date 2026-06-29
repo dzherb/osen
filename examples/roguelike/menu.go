@@ -8,7 +8,6 @@ import (
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/level"
-	"osen/examples/roguelike/internal/netcode"
 )
 
 const menuLineH = 22 // vertical spacing between menu items
@@ -244,28 +243,21 @@ func (m *mainMenu) launch() error {
 			return err
 		}
 
-		g, err := netcode.BuildClient(
-			m.app.addr,
-			m.app.toMenu,
-		) // join-retry covers the server's startup race
-		if err != nil {
+		m.app.server = srv
+
+		// join-retry covers the server's startup race
+		if err := m.app.connectClient(m.app.addr); err != nil {
 			return err
 		}
-
-		m.app.server = srv
-		m.app.cur = g
 	case choiceJoin:
 		addr := m.addr.Text
 		if addr == "" {
 			addr = m.app.addr
 		}
 
-		g, err := netcode.BuildClient(addr, m.app.toMenu)
-		if err != nil {
+		if err := m.app.connectClient(addr); err != nil {
 			return err
 		}
-
-		m.app.cur = g
 	case choiceExit:
 		return ebiten.Termination
 	}

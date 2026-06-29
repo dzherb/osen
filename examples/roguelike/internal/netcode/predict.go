@@ -1,6 +1,8 @@
 package netcode
 
 import (
+	"time"
+
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 )
@@ -18,6 +20,12 @@ const (
 	// never reused). Stops a reordered "snapshot after despawn" from resurrecting
 	// a ghost.
 	despawnMemory = 2.0 // seconds
+
+	// disconnectTimeout is how long the client waits without any datagram before
+	// declaring the server gone. The server broadcasts snapshots every tick, so a
+	// gap this long means a real drop (matched loosely to the server's own
+	// clientTimeout).
+	disconnectTimeout = 3 * time.Second
 )
 
 // stepPlayer integrates one command into a position -- the shared movement rule.

@@ -86,12 +86,36 @@ func (a *app) Draw(screen *ebiten.Image)  { a.cur.Draw(screen) }
 func (a *app) Layout(w, h int) (int, int) { return a.cur.Layout(w, h) }
 
 // toMenu drops the current game back to the main menu, stopping the host server
-// if this was a hosted session. Passed into every pause menu as its "Main Menu"
-// action. ponytail: a Join client's read/write goroutines + UDP socket leak until
-// process exit here; add a done-channel teardown if menu<->join churn ever matters.
+// if this was a hosted session and tearing down a co-op client. Passed into every
+// pause menu as its "Main Menu" action.
 func (a *app) toMenu() {
+	a.closeCur()
 	a.killServer()
 	a.cur = &mainMenu{app: a}
+}
+
+// closeCur tears down the current sub-game if it owns resources (a co-op client's
+// goroutines + UDP socket). Other sub-games (menu, single-player) are plain.
+func (a *app) closeCur() {
+	if c, ok := a.cur.(interface{ Close() }); ok {
+		c.Close()
+	}
+}
+
+// connectClient builds a co-op client for addr and swaps it in as the running
+// game, wiring its pause-menu "Main Menu" and the disconnect screen "Reconnect"
+// (which just rebuilds the client against the same address). The previous game,
+// if any, is torn down first. A failed re-dial leaves the current game in place.
+func (a *app) connectClient(addr string) error {
+	g, err := netcode.BuildClient(addr, a.toMenu, func() { _ = a.connectClient(addr) })
+	if err != nil {
+		return err
+	}
+
+	a.closeCur()
+	a.cur = g
+
+	return nil
 }
 
 func (a *app) killServer() {
@@ -115,17 +139,15 @@ func runApp(addr, worldName string, start startMode) error {
 	case startSP:
 		a.cur = buildSP(a, worldName)
 	case startClient:
-		g, err := netcode.BuildClient(addr, a.toMenu)
-		if err != nil {
+		if err := a.connectClient(addr); err != nil {
 			return err
 		}
-
-		a.cur = g
 	}
 
 	err := ebiten.RunGame(a)
 
-	a.killServer() // window closed -> stop the child server if hosting
+	a.closeCur()   // window closed -> tear down a co-op client if any
+	a.killServer() // ...and stop the child server if hosting
 
 	return err
 }

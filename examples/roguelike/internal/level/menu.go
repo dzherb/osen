@@ -78,7 +78,8 @@ type PauseMenu struct {
 
 	eng      *engine.Engine
 	pausable bool
-	toMenu   func() // return to the main menu (kills the host server if any)
+	toMenu   func()      // return to the main menu (kills the host server if any)
+	suppress func() bool // while true (e.g. disconnect screen up), yield input + drawing
 
 	mode      menuMode
 	selected  int
@@ -93,7 +94,16 @@ func NewPauseMenu(eng *engine.Engine, pausable bool, toMenu func()) *PauseMenu {
 	return m
 }
 
+// SuppressWhile makes the menu yield (stop handling input and stop drawing) while
+// fn is true, so a higher-priority overlay (the disconnect screen) takes over and
+// Esc can't reopen the pause menu behind it.
+func (m *PauseMenu) SuppressWhile(fn func() bool) { m.suppress = fn }
+
 func (m *PauseMenu) Update(float64) {
+	if m.suppress != nil && m.suppress() {
+		return
+	}
+
 	// Global hotkey, always live: toggle the engine debug overlay.
 	if engine.IsActionJustPressed("debug") {
 		m.eng.Debug = !m.eng.Debug
@@ -152,7 +162,7 @@ func (m *PauseMenu) Update(float64) {
 }
 
 func (m *PauseMenu) Draw(screen *ebiten.Image) {
-	if m.mode == menuClosed {
+	if m.mode == menuClosed || (m.suppress != nil && m.suppress()) {
 		return
 	}
 

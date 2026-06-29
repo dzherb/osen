@@ -3,6 +3,7 @@ package netcode
 import (
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,21 +45,25 @@ type ClientGame struct {
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
 	predict   inputPredictor
-	log       *level.GameLog   // server log lines (joins/deaths/chat) render here
-	menu      *level.PauseMenu // gameplay input is blocked while it's open
-	nameEntry *level.NameEntry // first-connect hero-naming prompt
-	chat      *level.Chat      // chat input; gameplay input is blocked while open
+	log       *level.GameLog          // server log lines (joins/deaths/chat) render here
+	menu      *level.PauseMenu        // gameplay input is blocked while it's open
+	nameEntry *level.NameEntry        // first-connect hero-naming prompt
+	chat      *level.Chat             // chat input; gameplay input is blocked while open
+	disc      *level.DisconnectScreen // shown when the server goes silent
+	lastRecv  atomic.Int64            // UnixNano of the last datagram (see disconnectTimeout)
 	conn      net.Conn
 	inCh      chan Msg
 	outCh     chan Msg
+	done      chan struct{} // closed by Close to stop writeLoop
+	closeOnce sync.Once
 }
 
 // BuildClient connects to a co-op server at addr and returns the client game
 // with its read/write goroutines running, but does not start an ebiten loop (the
 // caller drives it; ebiten allows only one RunGame per process). toMenu is the
-// pause menu's "Main Menu" action. Key bindings are expected to be set by the
-// caller.
-func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
+// pause menu's "Main Menu" action; reconnect rebuilds the client (the disconnect
+// screen's "Reconnect"). Key bindings are expected to be set by the caller.
+func BuildClient(addr string, toMenu, reconnect func()) (*ClientGame, error) {
 	raddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
@@ -100,6 +105,7 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 		conn:      conn,
 		inCh:      make(chan Msg, 256),
 		outCh:     make(chan Msg, 64),
+		done:      make(chan struct{}),
 	}
 
 	// The naming prompt is the client-only character-creation scene shown to a new
@@ -119,12 +125,31 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 
 	g.setupChat(menu)
 
+	// Disconnect overlay, added last so it draws on top of the menu/log/chat.
+	// While it's up the menu yields, so Esc can't reopen the pause menu behind it.
+	g.disc = level.NewDisconnectScreen(reconnect, toMenu)
+	menu.SuppressWhile(g.disc.IsShown)
+	eng.Scenes.Persistent.AddChild(g.disc)
+
+	g.lastRecv.Store(time.Now().UnixNano()) // arm the silence clock from connect time
+
 	go g.writeLoop()
 	go g.readLoop()
 
 	ebiten.SetWindowTitle("osen roguelike — co-op client")
 
 	return g, nil
+}
+
+// Close tears down the client's network side: it stops writeLoop and closes the
+// socket, which unblocks readLoop's Read (so it returns too). Idempotent. Called
+// when the game is swapped out (reconnect, main menu, window close) so the old
+// client's goroutines and UDP socket don't leak.
+func (g *ClientGame) Close() {
+	g.closeOnce.Do(func() {
+		close(g.done)
+		_ = g.conn.Close()
+	})
 }
 
 func (g *ClientGame) Update() error {
@@ -136,6 +161,13 @@ drain:
 		default:
 			break drain
 		}
+	}
+
+	// Once joined, a long silence from the server means the connection dropped.
+	// Show the disconnect overlay (fires once; Show is idempotent).
+	if g.joined.Load() &&
+		time.Now().UnixNano()-g.lastRecv.Load() > int64(disconnectTimeout) {
+		g.disc.Show()
 	}
 
 	// Predict + send local input before the sim, so the camera rig and collision
@@ -201,7 +233,8 @@ func (g *ClientGame) stepLocal(dt float64) {
 
 	// A dead player is a ghost: it still reads movement (it free-roams as a
 	// spectator), just never attacks. Menu/naming overlays block all input.
-	playing := !g.menu.IsOpen() && !g.nameEntry.IsOpen() && !g.chat.IsOpen()
+	playing := !g.menu.IsOpen() && !g.nameEntry.IsOpen() && !g.chat.IsOpen() &&
+		!g.disc.IsShown()
 	if playing {
 		dx, dy = player.MoveAxes()
 	}
@@ -488,6 +521,8 @@ func (g *ClientGame) writeLoop() {
 
 	for {
 		select {
+		case <-g.done:
+			return
 		case msg, ok := <-g.outCh:
 			if !ok {
 				return
@@ -510,6 +545,8 @@ func (g *ClientGame) readLoop() {
 		if err != nil {
 			return
 		}
+
+		g.lastRecv.Store(time.Now().UnixNano()) // any datagram resets the silence clock
 
 		frame, err := decodeFrame(buf[:n])
 		if err != nil {
