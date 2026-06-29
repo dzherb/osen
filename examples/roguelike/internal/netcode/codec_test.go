@@ -1,10 +1,13 @@
 package netcode
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"osen/examples/roguelike/internal/core"
 )
 
 func TestCodecRoundTrip(t *testing.T) {
@@ -38,6 +41,8 @@ func TestCodecRoundTrip(t *testing.T) {
 		{T: msgInput, Seq: 9, DX: -1, DY: 1, Attack: true},
 		{T: msgDespawn, ID: 7},
 		{T: msgLog, Text: "Player 7 joined", LogKind: 1},
+		{T: msgLog, Text: "on my way", Name: "Lyra"},
+		{T: msgChat, Text: "hello team, on my way"},
 	}
 
 	out, err := decodeFrame(encodeFrame(in))
@@ -66,4 +71,19 @@ func TestCodecRejectsUnknownTag(t *testing.T) {
 
 	_, err := decodeFrame([]byte{0xFF})
 	assert.Error(t, err)
+}
+
+// TestCodecChatOver255Bytes guards the reason chat uses a 2-byte length prefix:
+// a max-length line of multibyte runes runs well past the 255-byte ceiling of
+// the 1-byte appendStr, which would corrupt the length and truncate the text.
+func TestCodecChatOver255Bytes(t *testing.T) {
+	t.Parallel()
+
+	text := strings.Repeat("あ", core.ChatMaxLen) // 100 runes x 3 bytes = 300 > 255
+	require.Greater(t, len(text), 255)
+
+	out, err := decodeFrame(encodeFrame([]Msg{{T: msgChat, Text: text}}))
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	assert.Equal(t, text, out[0].Text)
 }

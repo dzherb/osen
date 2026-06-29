@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"osen/examples/roguelike/internal/core"
 )
 
 // TestMenuActivate covers the page/selection state machine: terminal picks set
@@ -51,5 +53,5 @@ func TestMenuActivate(t *testing.T) {
 
 	// world() falls back to the default when the name field is empty.
 	assert.Equal(t, defaultWorld, (&mainMenu{}).world())
-	assert.Equal(t, "dungeon2", (&mainMenu{worldName: "dungeon2"}).world())
+	assert.Equal(t, "dungeon2", (&mainMenu{worldName: core.TextField{Text: "dungeon2"}}).world())
 }

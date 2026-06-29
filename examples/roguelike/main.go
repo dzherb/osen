@@ -183,8 +183,19 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	menu := level.NewPauseMenu(eng, true, a.toMenu)
 	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
+	// Chat (single-player): a sent line goes straight to the local log, prefixed
+	// with the hero's name -- the same shape the co-op server broadcasts. While
+	// open it captures the keyboard (core.InputCaptured) and pins the log history.
+	chat := level.NewChat(func(text string) {
+		gameLog.PushChat(p.Username(), core.NameColor(p.Username()), text)
+	})
+	chat.SuppressWhile(func() bool { return menu.IsOpen() || nameEntry.IsOpen() })
+	gameLog.PinWhile(chat.IsOpen)
+	core.InputCaptured = chat.IsOpen
+
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(gameLog)
+	eng.Scenes.Persistent.AddChild(chat)
 	eng.Scenes.Persistent.AddChild(nameEntry)
 	eng.Scenes.Persistent.AddChild(menu)
 	eng.Scenes.Persistent.AddChild(director)
@@ -226,6 +237,7 @@ func bindGameplay() {
 func bindMenu() {
 	engine.Bind("pause", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEscape}})
 	engine.Bind("ui_accept", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter, ebiten.KeySpace}})
+	engine.Bind("chat", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter}})
 	engine.Bind("debug", engine.Binding{Keys: []ebiten.Key{ebiten.KeyF3}})
 	engine.Bind("menu_up", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowUp, ebiten.KeyW}})
 	engine.Bind("menu_down", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowDown, ebiten.KeyS}})

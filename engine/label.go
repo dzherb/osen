@@ -42,6 +42,11 @@ func DrawText(screen *ebiten.Image, s string, opts TextOptions) {
 	text.Draw(screen, s, face, op)
 }
 
+// TextWidth is the advance width of s in the DefaultFace, in pixels — for
+// laying out text that follows other text on the same line (e.g. a coloured
+// name then the rest of a log line).
+func TextWidth(s string) float64 { return text.Advance(s, DefaultFace) }
+
 // Label is a thin text node positioned by its transform (top-left origin). For
 // fixed HUD text leave it at the scene root so the camera does not move it.
 type Label struct {

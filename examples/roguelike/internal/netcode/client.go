@@ -44,9 +44,10 @@ type ClientGame struct {
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
 	predict   inputPredictor
-	log       *level.GameLog   // server log lines (joins/deaths) render here
+	log       *level.GameLog   // server log lines (joins/deaths/chat) render here
 	menu      *level.PauseMenu // gameplay input is blocked while it's open
 	nameEntry *level.NameEntry // first-connect hero-naming prompt
+	chat      *level.Chat      // chat input; gameplay input is blocked while open
 	conn      net.Conn
 	inCh      chan Msg
 	outCh     chan Msg
@@ -116,6 +117,8 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 	g.nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 	eng.Scenes.Persistent.AddChild(g.nameEntry)
 
+	g.setupChat(menu)
+
 	go g.writeLoop()
 	go g.readLoop()
 
@@ -142,6 +145,32 @@ drain:
 	return g.Engine.Update()
 }
 
+// setupChat builds the chat overlay and wires it in: a sent line ships to the
+// server, which prefixes the sender's name and broadcasts it back as a log line
+// (so it renders through the same msgLog path as joins/deaths). While open the
+// chat captures the keyboard (core.InputCaptured) and pins the log history; it
+// yields to an open menu or naming prompt.
+func (g *ClientGame) setupChat(menu *level.PauseMenu) {
+	g.chat = level.NewChat(func(text string) {
+		// Echo locally right away so the sender sees the line with no round-trip
+		// gap; the server broadcasts it to everyone else (never back to us). The
+		// name is coloured the same way every client colours it.
+		if g.local != nil {
+			name := g.local.Username()
+			g.log.PushChat(name, core.NameColor(name), text)
+		}
+
+		select {
+		case g.outCh <- Msg{T: msgChat, Text: text}:
+		default: // write goroutine busy; drop rather than stall
+		}
+	})
+	g.chat.SuppressWhile(func() bool { return menu.IsOpen() || g.nameEntry.IsOpen() })
+	g.log.PinWhile(g.chat.IsOpen)
+	core.InputCaptured = g.chat.IsOpen
+	g.Scenes.Persistent.AddChild(g.chat)
+}
+
 // stepLocal reads input, advances the prediction, moves the local player, and
 // ships the command to the server.
 func (g *ClientGame) stepLocal(dt float64) {
@@ -157,7 +186,7 @@ func (g *ClientGame) stepLocal(dt float64) {
 
 	// A dead player is a ghost: it still reads movement (it free-roams as a
 	// spectator), just never attacks. Menu/naming overlays block all input.
-	playing := !g.menu.IsOpen() && !g.nameEntry.IsOpen()
+	playing := !g.menu.IsOpen() && !g.nameEntry.IsOpen() && !g.chat.IsOpen()
 	if playing {
 		dx, dy = player.MoveAxes()
 	}
@@ -226,8 +255,15 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		g.despawn(msg.ID)
 	case msgLog:
 		// g.log is a Persistent overlay built at startup, so a log line that
-		// arrives before the welcome (e.g. your own "joined") still renders.
-		g.log.Push(msg.Text, core.LogKind(msg.LogKind))
+		// arrives before the welcome (e.g. your own "joined") still renders. A chat
+		// line carries a sender name (coloured locally from it); a system line
+		// (Name "") doesn't. Your own chat is echoed locally on send and the server
+		// broadcasts it to everyone else, so you never receive your own back here.
+		if msg.Name != "" {
+			g.log.PushChat(msg.Name, core.NameColor(msg.Name), msg.Text)
+		} else {
+			g.log.Push(msg.Text, core.LogKind(msg.LogKind))
+		}
 	}
 }
 
@@ -320,6 +356,13 @@ func (g *ClientGame) reconcileLocal(msg Msg) {
 	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, uint64(msg.Extra["ack"]))
 	g.local.ApplyNetHealth(int(msg.Extra["hp"]), msg.Extra["state"] != 0)
 	g.local.SetKnockback(msg.Extra["kb"] != 0)
+
+	// Learn our own display name from the authoritative snapshot (covers a
+	// returning hero, whose name lives on the server, not just one we just typed),
+	// so the local chat echo prints under the right name.
+	if name := msg.Strings["name"]; name != "" {
+		g.local.SetUsername(name)
+	}
 }
 
 // spawnRemote builds a node for a kind the registry knows, stamps it with the

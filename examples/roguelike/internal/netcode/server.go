@@ -267,6 +267,24 @@ func (s *Server) logAll(text string) {
 	s.sendToAll(logFrame(text, core.LogGlobal))
 }
 
+// chatExcept broadcasts a chat line to every client but the sender, who already
+// echoed it locally on send (so there's no send->server->back round-trip gap).
+// The name travels with the body; each client colours it from the name itself.
+func (s *Server) chatExcept(sender *net.UDPAddr, name, body string) {
+	data := encodeFrame([]Msg{{T: msgLog, Text: body, LogKind: uint8(core.LogGlobal), Name: name}})
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, c := range s.clients {
+		if c.addr.String() == sender.String() {
+			continue
+		}
+
+		_, _ = s.conn.WriteToUDP(data, c.addr)
+	}
+}
+
 // logTo sends a game-log line to one client (e.g. a personal "You died").
 func (s *Server) logTo(addr *net.UDPAddr, text string, kind core.LogKind) {
 	_, _ = s.conn.WriteToUDP(encodeFrame(logFrame(text, kind)), addr)
@@ -477,6 +495,15 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 		case msgSetName:
 			if c != nil {
 				s.setName(c, m.Name)
+			}
+		case msgChat:
+			// The client sends only the text; the server attaches the sender's name
+			// (so it can't spoof another player) and re-clamps the length as a trust
+			// boundary, then broadcasts to everyone but the sender (who echoed it).
+			if c != nil {
+				if name := c.player.Username(); name != "" {
+					s.chatExcept(addr, name, core.ClampChatText(m.Text))
+				}
 			}
 		}
 	}

@@ -8,6 +8,10 @@ import (
 // keyboardInput is the default controller: read the keyboard, no sequence (only
 // the networked client stamps sequences for reconciliation).
 func keyboardInput() (engine.Vector2, bool, uint64) {
+	if core.IsInputCaptured() { // chat/console open: no movement, no attack
+		return engine.Vector2{}, false, 0
+	}
+
 	return inputDir(), engine.IsActionJustPressed("attack"), 0
 }
 

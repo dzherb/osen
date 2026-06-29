@@ -28,9 +28,11 @@ var logColors = map[core.LogKind]color.RGBA{ //nolint:gochecknoglobals
 }
 
 type logLine struct {
-	text string
-	kind core.LogKind
-	age  float64
+	name      string     // coloured sender prefix (chat lines); "" for system lines
+	nameColor color.RGBA // the name's colour (player-id derived); unused when name is ""
+	text      string     // the message body, or the whole line for a system line
+	kind      core.LogKind
+	age       float64
 }
 
 // GameLog is the scrolling game log: a screen-space overlay in the bottom-left,
@@ -44,7 +46,8 @@ type logLine struct {
 type GameLog struct {
 	engine.BaseNode
 
-	lines []logLine
+	lines  []logLine
+	pinned func() bool // while true (chat open), hold the history fully visible
 }
 
 func NewGameLog() *GameLog {
@@ -55,43 +58,86 @@ func NewGameLog() *GameLog {
 	return g
 }
 
-// Push appends a line, trimming to the newest logMaxLines.
+// PinWhile keeps the log fully visible (no aging, no fade) whenever fn returns
+// true -- wired to the chat's IsOpen, so opening the chat brings the recent
+// history back even after the lines would have faded out.
+func (g *GameLog) PinWhile(fn func() bool) { g.pinned = fn }
+
+// Push appends a system line (joins, deaths) in its kind colour.
 func (g *GameLog) Push(text string, kind core.LogKind) {
-	g.lines = append(g.lines, logLine{text: text, kind: kind})
+	g.push(logLine{text: text, kind: kind})
+}
+
+// PushChat appends a chat line: the sender's name in nameColor (its player-id
+// colour), then the body in the neutral global colour.
+func (g *GameLog) PushChat(name string, nameColor color.RGBA, body string) {
+	g.push(logLine{name: name, nameColor: nameColor, text: body, kind: core.LogGlobal})
+}
+
+// Update ages each line for the fade. Lines are kept (not dropped) so opening
+// the chat can show the last logMaxLines again even after they faded out -- the
+// fade is purely a draw-time alpha, and Push caps the backlog.
+func (g *GameLog) Update(dt float64) {
+	if g.isPinned() {
+		return // chat open: freeze the fade so the history holds steady
+	}
+
+	for i := range g.lines {
+		g.lines[i].age += dt
+	}
+}
+
+func (g *GameLog) Draw(screen *ebiten.Image) {
+	bottom := float64(screen.Bounds().Dy()) - logPad - logLineH
+
+	pinned := g.isPinned()
+	if pinned {
+		bottom -= logLineH // reserve the bottom row for the chat input field
+	}
+
+	// Oldest..newest; the newest sits on the bottom row, older ones stack up.
+	for i, l := range g.lines {
+		y := bottom - float64(len(g.lines)-1-i)*logLineH
+
+		alpha := lineAlpha(l.age)
+		if pinned {
+			alpha = 1 // chat open: every line at full opacity, regardless of age
+		}
+
+		g.drawLine(screen, l, y, alpha)
+	}
+}
+
+// drawLine draws one log row at y, faded by alpha. A chat line draws its sender
+// name in the name colour, then ": body" in the neutral line colour; a system
+// line is just the text.
+func (g *GameLog) drawLine(screen *ebiten.Image, l logLine, y, alpha float64) {
+	body := l.text
+	x := float64(logPad)
+
+	if l.name != "" {
+		engine.DrawText(screen, l.name, engine.TextOptions{
+			X: x, Y: y, Color: fadeColor(l.nameColor, alpha),
+		})
+
+		x += engine.TextWidth(l.name)
+		body = ": " + body
+	}
+
+	engine.DrawText(screen, body, engine.TextOptions{
+		X: x, Y: y, Color: fadeColor(logColors[l.kind], alpha),
+	})
+}
+
+func (g *GameLog) push(l logLine) {
+	g.lines = append(g.lines, l)
 
 	if len(g.lines) > logMaxLines {
 		g.lines = g.lines[len(g.lines)-logMaxLines:]
 	}
 }
 
-// Update ages each line and drops the fully-faded ones.
-func (g *GameLog) Update(dt float64) {
-	kept := g.lines[:0]
-
-	for _, l := range g.lines {
-		l.age += dt
-		if l.age < logHold+logFade {
-			kept = append(kept, l)
-		}
-	}
-
-	g.lines = kept
-}
-
-func (g *GameLog) Draw(screen *ebiten.Image) {
-	bottom := float64(screen.Bounds().Dy()) - logPad - logLineH
-
-	// Oldest..newest; the newest sits on the bottom row, older ones stack up.
-	for i, l := range g.lines {
-		y := bottom - float64(len(g.lines)-1-i)*logLineH
-
-		engine.DrawText(screen, l.text, engine.TextOptions{
-			X:     logPad,
-			Y:     y,
-			Color: fadeColor(logColors[l.kind], lineAlpha(l.age)),
-		})
-	}
-}
+func (g *GameLog) isPinned() bool { return g.pinned != nil && g.pinned() }
 
 // lineAlpha is 1 while the line holds, then eases smoothly to 0 over logFade.
 func lineAlpha(age float64) float64 {

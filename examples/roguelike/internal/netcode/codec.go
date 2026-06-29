@@ -24,6 +24,7 @@ const (
 	pktLog                     // server->client: a game-log line
 	pktSetName                 // client->server: choose this hero's name
 	pktReality                 // server->client: switch to a reality (city/forest)
+	pktChat                    // client->server: a typed chat line (server adds the name)
 )
 
 const (
@@ -35,6 +36,7 @@ const (
 	msgLog     = "log"
 	msgSetName = "setname"
 	msgReality = "reality"
+	msgChat    = "chat"
 )
 
 var errShortPacket = errors.New("net: truncated packet")
@@ -49,7 +51,7 @@ type Msg struct {
 	ID       uint64  // entity network id (snap/despawn)
 	ParentID uint64  // snap: network id of the parent node (0 = scene root)
 	PlayerID string  // join: the client's persistent player id (maps to a Hero)
-	Name     string  // setname: the hero name chosen by the player
+	Name     string  // setname: the hero name; log: a chat line's sender name ("" = system line)
 	New      bool    // welcome: true when this is a fresh hero (prompt for a name)
 	Reality  uint8   // welcome/reality: which place is active (core.Reality)
 	YourID   uint64  // welcome: the id of your own player
@@ -61,7 +63,7 @@ type Msg struct {
 	Attack   bool    // input: attack pressed this frame
 	Seed     int64   // welcome: floor-generation seed (shared layout)
 
-	Text    string // log: the line text
+	Text    string // log: the line text (a chat line's body when Name is set)
 	LogKind uint8  // log: recipient scope / colour (core.LogKind)
 
 	Extra   map[string]float64 // snap: node's numeric synced fields
@@ -101,6 +103,10 @@ func appendMsg(b []byte, m Msg) []byte {
 		b = append(b, pktSetName)
 
 		return appendStr(b, m.Name)
+	case msgChat:
+		b = append(b, pktChat)
+
+		return appendStr16(b, m.Text) // chat can exceed 255 bytes (multibyte runes)
 	case msgSnap:
 		return appendSnap(b, m)
 	case msgDespawn:
@@ -115,13 +121,22 @@ func appendMsg(b []byte, m Msg) []byte {
 
 		return append(b, boolByte(m.Attack))
 	case msgLog:
-		b = append(b, pktLog)
-		b = appendStr(b, m.Text)
-
-		return append(b, m.LogKind)
+		return appendLog(b, m)
 	default:
 		return b
 	}
+}
+
+// appendLog writes a log line (the mirror of decodeLog): a chat body can exceed
+// 255 bytes so the text is 2-byte-length-prefixed; Name is the chat sender ("" =
+// a system line, which clients render uncoloured). Clients colour the name
+// themselves from it, so no colour crosses the wire.
+func appendLog(b []byte, m Msg) []byte {
+	b = append(b, pktLog)
+	b = appendStr16(b, m.Text)
+	b = append(b, m.LogKind)
+
+	return appendStr(b, m.Name)
 }
 
 // appendSnap writes the self-describing snap body (the mirror of decodeSnap).
@@ -183,6 +198,9 @@ func decodeMsg(c *cursor) (Msg, error) {
 	case pktSetName:
 		m.T = msgSetName
 		m.Name = c.str()
+	case pktChat:
+		m.T = msgChat
+		m.Text = c.str16()
 	case pktSnap:
 		m = decodeSnap(c)
 	case pktDespawn:
@@ -194,14 +212,22 @@ func decodeMsg(c *cursor) (Msg, error) {
 		m.DX, m.DY = c.f64(), c.f64()
 		m.Attack = c.u8() != 0
 	case pktLog:
-		m.T = msgLog
-		m.Text = c.str()
-		m.LogKind = c.u8()
+		m = decodeLog(c)
 	default:
 		return m, fmt.Errorf("net: unknown packet tag %d", tag)
 	}
 
 	return m, nil
+}
+
+// decodeLog reads a log line (the mirror of appendLog).
+func decodeLog(c *cursor) Msg {
+	m := Msg{T: msgLog}
+	m.Text = c.str16()
+	m.LogKind = c.u8()
+	m.Name = c.str()
+
+	return m
 }
 
 // decodeSnap reads the self-describing snap body (everything after the tag).
@@ -234,6 +260,12 @@ func appendF64(b []byte, v float64) []byte { return appendU64(b, math.Float64bit
 // so a byte length is plenty; the codec never needs to know the kinds themselves.
 func appendStr(b []byte, s string) []byte {
 	return append(append(b, byte(len(s))), s...)
+}
+
+// appendStr16 writes a 2-byte-length-prefixed string, for the one field (chat
+// text) that can run past the 255-byte ceiling of appendStr.
+func appendStr16(b []byte, s string) []byte {
+	return append(binary.LittleEndian.AppendUint16(b, uint16(len(s))), s...)
 }
 
 // appendFloats writes a 1-byte-count-prefixed string->float map (a snapshot's
@@ -344,4 +376,33 @@ func (c *cursor) str() string {
 	c.i += n
 
 	return s
+}
+
+// str16 reads a 2-byte-length-prefixed string (the chat text); mirror of
+// appendStr16.
+func (c *cursor) str16() string {
+	n := int(c.u16())
+	if c.err || c.i+n > len(c.b) {
+		c.err = true
+
+		return ""
+	}
+
+	s := string(c.b[c.i : c.i+n])
+	c.i += n
+
+	return s
+}
+
+func (c *cursor) u16() uint16 {
+	if c.err || c.i+2 > len(c.b) {
+		c.err = true
+
+		return 0
+	}
+
+	v := binary.LittleEndian.Uint16(c.b[c.i:])
+	c.i += 2
+
+	return v
 }

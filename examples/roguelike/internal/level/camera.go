@@ -40,6 +40,7 @@ func (r *CameraRig) Update(dt float64) {
 	zoomMin := minZoom(r.cam.Offset.X*2, r.cam.Offset.Y*2)
 
 	switch {
+	case core.IsInputCaptured(): // chat open: don't let Q/E typed into a message zoom
 	case engine.IsActionPressed("zoom_in"):
 		r.cam.Zoom = math.Min(r.cam.Zoom*(1+dt), zoomMax)
 	case engine.IsActionPressed("zoom_out"):

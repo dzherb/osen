@@ -4,7 +4,6 @@ import (
 	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -34,11 +33,11 @@ type mainMenu struct {
 	choice mainChoice
 	picked bool
 
-	addr string // typed join address; empty means use the default
+	addr core.TextField // typed join address; empty means use the default
 
-	worldName string     // typed world name (page 3); empty means the default
-	worldNext mainChoice // what to launch after naming the world (Play or Host)
-	worldBack int        // page to return to if naming is cancelled
+	worldName core.TextField // typed world name (page 3); empty means the default
+	worldNext mainChoice     // what to launch after naming the world (Play or Host)
+	worldBack int            // page to return to if naming is cancelled
 }
 
 func (m *mainMenu) Update() error {
@@ -89,7 +88,7 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 
 	if m.page == 3 {
 		engine.DrawText(screen, "World name:", engine.TextOptions{X: x, Y: y})
-		engine.DrawText(screen, "> "+m.worldName+"_", engine.TextOptions{
+		engine.DrawText(screen, "> "+m.worldName.Render(), engine.TextOptions{
 			X: x, Y: y + menuLineH, Color: color.White,
 		})
 		engine.DrawText(
@@ -107,7 +106,7 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 
 	if m.page == 2 {
 		engine.DrawText(screen, "Server address:", engine.TextOptions{X: x, Y: y})
-		engine.DrawText(screen, "> "+m.addr+"_", engine.TextOptions{
+		engine.DrawText(screen, "> "+m.addr.Render(), engine.TextOptions{
 			X: x, Y: y + menuLineH, Color: color.White,
 		})
 		engine.DrawText(
@@ -177,23 +176,25 @@ func (m *mainMenu) activate() {
 // toWorldName opens the world-name entry, remembering what to launch afterwards
 // and where to return on cancel.
 func (m *mainMenu) toWorldName(next mainChoice, back int) {
-	m.page, m.worldNext, m.worldBack, m.worldName = 3, next, back, ""
+	m.page, m.worldNext, m.worldBack = 3, next, back
+	m.worldName.Text = ""
 }
 
 // world is the typed world name, or the default if the field was left empty.
 func (m *mainMenu) world() string {
-	if m.worldName == "" {
+	if m.worldName.Text == "" {
 		return defaultWorld
 	}
 
-	return m.worldName
+	return m.worldName.Text
 }
 
 // updateAddr runs the join address text field: type to edit, Backspace deletes,
 // Enter joins (empty = default address), Esc returns to the co-op submenu.
 func (m *mainMenu) updateAddr() error {
 	if engine.IsActionJustPressed("pause") {
-		m.page, m.sel, m.addr = 1, 1, ""
+		m.page, m.sel = 1, 1
+		m.addr.Text = ""
 
 		return nil
 	}
@@ -204,7 +205,7 @@ func (m *mainMenu) updateAddr() error {
 		return m.launch()
 	}
 
-	m.addr = typeEdit(m.addr)
+	m.addr.Update()
 
 	return nil
 }
@@ -213,7 +214,8 @@ func (m *mainMenu) updateAddr() error {
 // pending mode (Play or Host) with the name, Esc returns to where it came from.
 func (m *mainMenu) updateWorldName() error {
 	if engine.IsActionJustPressed("pause") {
-		m.page, m.sel, m.worldName = m.worldBack, 0, ""
+		m.page, m.sel = m.worldBack, 0
+		m.worldName.Text = ""
 
 		return nil
 	}
@@ -224,19 +226,9 @@ func (m *mainMenu) updateWorldName() error {
 		return m.launch()
 	}
 
-	m.worldName = typeEdit(m.worldName)
+	m.worldName.Update()
 
 	return nil
-}
-
-// typeEdit applies one frame of text-field editing to s: Backspace deletes the
-// last rune, typed characters append. Shared by the address and world-name fields.
-func typeEdit(s string) string {
-	if inpututil.IsKeyJustPressed(ebiten.KeyBackspace) && s != "" {
-		s = s[:len(s)-1]
-	}
-
-	return s + string(ebiten.AppendInputChars(nil))
 }
 
 // launch builds the picked mode and swaps it in as the running game (Exit quits
@@ -263,7 +255,7 @@ func (m *mainMenu) launch() error {
 		m.app.server = srv
 		m.app.cur = g
 	case choiceJoin:
-		addr := m.addr
+		addr := m.addr.Text
 		if addr == "" {
 			addr = m.app.addr
 		}

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -22,13 +21,15 @@ type NameEntry struct {
 	engine.BaseNode
 
 	open     bool
-	text     string
+	field    core.TextField
 	onSubmit func(string)
 	suppress func() bool // while true (e.g. the pause menu is open), yield input + drawing
 }
 
 func NewNameEntry(onSubmit func(string)) *NameEntry {
-	n := engine.InitNode(&NameEntry{onSubmit: onSubmit})
+	n := engine.InitNode(
+		&NameEntry{onSubmit: onSubmit, field: core.TextField{MaxLen: nameEntryMax}},
+	)
 	n.SetName("NameEntry")
 
 	return n
@@ -42,7 +43,7 @@ func (n *NameEntry) SuppressWhile(fn func() bool) { n.suppress = fn }
 // Open shows the prompt with an empty field.
 func (n *NameEntry) Open() {
 	n.open = true
-	n.text = ""
+	n.field.Text = ""
 }
 
 // IsOpen reports whether the prompt is capturing input (gameplay is blocked).
@@ -54,23 +55,17 @@ func (n *NameEntry) Update(float64) {
 	}
 
 	if engine.IsActionJustPressed("ui_accept") {
-		if strings.TrimSpace(n.text) == "" {
+		if strings.TrimSpace(n.field.Text) == "" {
 			return // refuse to submit an empty name
 		}
 
-		n.onSubmit(n.text)
+		n.onSubmit(n.field.Text)
 		n.open = false
 
 		return
 	}
 
-	if inpututil.IsKeyJustPressed(ebiten.KeyBackspace) && n.text != "" {
-		n.text = n.text[:len(n.text)-1]
-	}
-
-	if len(n.text) < nameEntryMax {
-		n.text += string(ebiten.AppendInputChars(nil))
-	}
+	n.field.Update()
 }
 
 func (n *NameEntry) Draw(screen *ebiten.Image) {
@@ -87,7 +82,7 @@ func (n *NameEntry) Draw(screen *ebiten.Image) {
 	y := h/2 - 24
 
 	engine.DrawText(screen, "Name your hero:", engine.TextOptions{X: x, Y: y})
-	engine.DrawText(screen, "> "+n.text+"_", engine.TextOptions{
+	engine.DrawText(screen, "> "+n.field.Render(), engine.TextOptions{
 		X: x, Y: y + menuLineH, Color: color.White,
 	})
 	engine.DrawText(screen, "Enter to confirm", engine.TextOptions{
