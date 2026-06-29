@@ -152,6 +152,15 @@ drain:
 // yields to an open menu or naming prompt.
 func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 	g.chat = level.NewChat(func(text string) {
+		// A slash-command is forwarded to the server (which runs it authoritatively
+		// and replies privately); it is never echoed or sent as chat, so commands
+		// stay out of the shared log.
+		if level.IsCommand(text) {
+			g.sendOut(Msg{T: msgCmd, Text: text})
+
+			return
+		}
+
 		// Echo locally right away so the sender sees the line with no round-trip
 		// gap; the server broadcasts it to everyone else (never back to us). The
 		// name is coloured the same way every client colours it.
@@ -160,15 +169,21 @@ func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 			g.log.PushChat(name, core.NameColor(name), text)
 		}
 
-		select {
-		case g.outCh <- Msg{T: msgChat, Text: text}:
-		default: // write goroutine busy; drop rather than stall
-		}
+		g.sendOut(Msg{T: msgChat, Text: text})
 	})
 	g.chat.SuppressWhile(func() bool { return menu.IsOpen() || g.nameEntry.IsOpen() })
 	g.log.PinWhile(g.chat.IsOpen)
 	core.InputCaptured = g.chat.IsOpen
 	g.Scenes.Persistent.AddChild(g.chat)
+}
+
+// sendOut queues a message for the write goroutine, dropping it if the buffer is
+// full rather than stalling the Update loop.
+func (g *ClientGame) sendOut(m Msg) {
+	select {
+	case g.outCh <- m:
+	default:
+	}
 }
 
 // stepLocal reads input, advances the prediction, moves the local player, and

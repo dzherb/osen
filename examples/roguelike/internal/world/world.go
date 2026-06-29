@@ -28,12 +28,18 @@ type Hero struct {
 type World struct {
 	Name string
 
+	// CommandsEnabled gates slash-commands for this world (default on). A future
+	// server can turn it off; a command then gets a private "disabled" notice
+	// instead of running. ponytail: a single bool for now -- per-command or
+	// per-role permissions can grow from here when a world needs them.
+	CommandsEnabled bool
+
 	mu     sync.Mutex // HeroFor runs on the server's read-loop goroutine
 	heroes map[core.PlayerID]*Hero
 }
 
 func NewWorld(name string) *World {
-	return &World{Name: name, heroes: map[core.PlayerID]*Hero{}}
+	return &World{Name: name, CommandsEnabled: true, heroes: map[core.PlayerID]*Hero{}}
 }
 
 // HeroFor returns the hero for id and whether it was created just now (a fresh

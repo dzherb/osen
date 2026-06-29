@@ -260,6 +260,35 @@ func (d *RealityDirector) Update(float64) {
 	}
 }
 
+// Rerun restarts the current forest run from the start with the same seed (same
+// layout), reviving the whole party. It reports whether it ran -- false outside
+// the forest, so a caller can tell the player it only works there. In co-op the
+// server rebuilds its authoritative scene and the normal snapshot/despawn flow
+// carries the reset to clients (same seed => identical geometry, so no reality
+// switch is broadcast).
+func (d *RealityDirector) Rerun() bool {
+	if d.reality != core.Forest {
+		return false
+	}
+
+	players := d.host.Players()
+	for _, p := range players {
+		if par := p.Parent(); par != nil {
+			par.RemoveChild(p)
+		}
+
+		p.Revive() // a fresh run: everyone back to full health at the start
+	}
+
+	scene, gate := d.host.BuildScene(core.Forest, d.seed, players)
+	d.gate = gate
+
+	d.host.Log("Rerunning the forest run.")
+	d.eng.Scenes.Goto(scene)
+
+	return true
+}
+
 // switchTo carries the party into reality r: detach players from the old scene,
 // revive them when arriving in the city, build the new scene with them in it,
 // announce the change, and install it. The same path runs for single-player and

@@ -183,10 +183,21 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	menu := level.NewPauseMenu(eng, true, a.toMenu)
 	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
-	// Chat (single-player): a sent line goes straight to the local log, prefixed
-	// with the hero's name -- the same shape the co-op server broadcasts. While
-	// open it captures the keyboard (core.InputCaptured) and pins the log history.
+	// Chat (single-player): a slash-command runs locally against the director (its
+	// reply is a personal log line, never the shared log); anything else is a chat
+	// line, prefixed with the hero's name. While open the chat captures the
+	// keyboard (core.InputCaptured) and pins the log history.
+	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
+		if level.IsCommand(text) {
+			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
+				Director: director,
+				Reply:    func(line string) { gameLog.Push(line, core.LogPersonal) },
+			})
+
+			return
+		}
+
 		gameLog.PushChat(p.Username(), core.NameColor(p.Username()), text)
 	})
 	chat.SuppressWhile(func() bool { return menu.IsOpen() || nameEntry.IsOpen() })

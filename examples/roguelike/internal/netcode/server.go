@@ -80,11 +80,22 @@ type Server struct {
 	reality       core.Reality // mu
 	seed          int64        // mu: current forest seed, shared in welcome/reality
 
+	commands *level.CommandSet // slash-commands; gated by world.CommandsEnabled
+	cmdCh    chan pendingCmd   // commands queued by the read loop, run on the gameLoop
+
 	mu      sync.Mutex
 	clients map[string]*udpClient
 
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
+}
+
+// pendingCmd is a command line awaiting execution on the gameLoop goroutine
+// (commands mutate the scene, so they can't run on the read loop). addr is the
+// sender, for the private reply.
+type pendingCmd struct {
+	text string
+	addr *net.UDPAddr
 }
 
 // realityResends spreads a reality switch over a few ticks so a dropped datagram
@@ -119,6 +130,8 @@ func RunServer(addr, worldName string) error {
 		world:     world.NewWorld(worldName),
 		reality:   core.City,
 		seed:      time.Now().UnixNano(),
+		commands:  level.DefaultCommands(),
+		cmdCh:     make(chan pendingCmd, 16),
 		clients:   make(map[string]*udpClient),
 		lastIDs:   make(map[uint64]bool),
 		announced: make(map[uint64]bool),
@@ -166,6 +179,7 @@ func (s *Server) gameLoop() {
 
 	for now := range ticker.C {
 		s.drainJoins()
+		s.drainCommands()  // run queued slash-commands here, where scene mutation is safe
 		s.eng.Simulate(dt) // ticks the director (Persistent): may switch reality + broadcast
 		s.announceDeaths()
 		s.resendReality()
@@ -332,6 +346,23 @@ func (s *Server) drainJoins() {
 	}
 }
 
+// drainCommands runs the slash-commands the read loop queued, on the gameLoop
+// goroutine where scene mutation (a /rerun rebuild) is safe. The reply is a
+// private log line to the sender; the world flag gates the whole system.
+func (s *Server) drainCommands() {
+	for {
+		select {
+		case pc := <-s.cmdCh:
+			s.commands.Dispatch(pc.text, s.world.CommandsEnabled, level.CommandContext{
+				Director: s.director,
+				Reply:    func(line string) { s.logTo(pc.addr, line, core.LogPersonal) },
+			})
+		default:
+			return
+		}
+	}
+}
+
 func (s *Server) timeoutClients(now time.Time) {
 	s.mu.Lock()
 
@@ -485,31 +516,44 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 	s.mu.Unlock()
 
 	for _, m := range msgs {
-		switch m.T {
-		case msgJoin:
+		if m.T == msgJoin { // the only message that creates/reassigns the client
 			c = s.join(key, addr, c, core.PlayerID(m.PlayerID))
-		case msgInput:
-			if c != nil {
-				c.input.set(m)
-			}
-		case msgSetName:
-			if c != nil {
-				s.setName(c, m.Name)
-			}
-		case msgChat:
-			// The client sends only the text; the server attaches the sender's name
-			// (so it can't spoof another player) and re-clamps the length as a trust
-			// boundary, then broadcasts to everyone but the sender (who echoed it).
-			if c != nil {
-				if name := c.player.Username(); name != "" {
-					s.chatExcept(addr, name, core.ClampChatText(m.Text))
-				}
-			}
+
+			continue
+		}
+
+		if c != nil {
+			s.handleClientMsg(c, addr, m)
 		}
 	}
 
 	if c != nil {
 		c.lastSeen.Store(time.Now().UnixNano())
+	}
+}
+
+// handleClientMsg dispatches a message from an already-joined client (everything
+// but the join itself, which creates the client).
+func (s *Server) handleClientMsg(c *udpClient, addr *net.UDPAddr, m Msg) {
+	switch m.T {
+	case msgInput:
+		c.input.set(m)
+	case msgSetName:
+		s.setName(c, m.Name)
+	case msgChat:
+		// The client sends only the text; the server attaches the sender's name
+		// (so it can't spoof another player) and re-clamps the length as a trust
+		// boundary, then broadcasts to everyone but the sender (who echoed it).
+		if name := c.player.Username(); name != "" {
+			s.chatExcept(addr, name, core.ClampChatText(m.Text))
+		}
+	case msgCmd:
+		// Queue for the gameLoop (commands mutate the scene); dropped if the queue
+		// is full -- a command is cheap to retype.
+		select {
+		case s.cmdCh <- pendingCmd{text: m.Text, addr: addr}:
+		default:
+		}
 	}
 }
 

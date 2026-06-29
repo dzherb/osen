@@ -25,6 +25,7 @@ const (
 	pktSetName                 // client->server: choose this hero's name
 	pktReality                 // server->client: switch to a reality (city/forest)
 	pktChat                    // client->server: a typed chat line (server adds the name)
+	pktCmd                     // client->server: a slash-command line (server runs it)
 )
 
 const (
@@ -37,6 +38,7 @@ const (
 	msgSetName = "setname"
 	msgReality = "reality"
 	msgChat    = "chat"
+	msgCmd     = "cmd"
 )
 
 var errShortPacket = errors.New("net: truncated packet")
@@ -107,6 +109,10 @@ func appendMsg(b []byte, m Msg) []byte {
 		b = append(b, pktChat)
 
 		return appendStr16(b, m.Text) // chat can exceed 255 bytes (multibyte runes)
+	case msgCmd:
+		b = append(b, pktCmd)
+
+		return appendStr16(b, m.Text)
 	case msgSnap:
 		return appendSnap(b, m)
 	case msgDespawn:
@@ -200,6 +206,9 @@ func decodeMsg(c *cursor) (Msg, error) {
 		m.Name = c.str()
 	case pktChat:
 		m.T = msgChat
+		m.Text = c.str16()
+	case pktCmd:
+		m.T = msgCmd
 		m.Text = c.str16()
 	case pktSnap:
 		m = decodeSnap(c)
