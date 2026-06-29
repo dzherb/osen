@@ -26,13 +26,20 @@ const joinRetry = 100 * time.Millisecond
 type ClientGame struct {
 	*engine.Engine
 
-	reg       *engine.SpawnRegistry
-	playerID  string // this client's persistent id, sent on join (maps to a Hero)
-	localID   uint64
-	joined    atomic.Bool    // welcome received (dedups retries)
-	entered   atomic.Bool    // world built + local player spawned (after creation/naming)
-	seed      int64          // floor seed from the welcome, kept until we enter the world
-	spawn     engine.Vector2 // local player spawn from the welcome
+	reg      *engine.SpawnRegistry
+	playerID string // this client's persistent id, sent on join (maps to a Hero)
+	localID  uint64
+	joined   atomic.Bool // welcome received (dedups retries)
+	entered  atomic.Bool // a reality is built + local player spawned (after creation)
+
+	// Reality state, all on the Update goroutine. spawn* hold the welcome's reality
+	// until creation finishes; reality/seed are the currently-built place (so a
+	// resent reality message is ignored when it matches).
+	spawnReality core.Reality
+	spawnSeed    int64
+	reality      core.Reality
+	seed         int64
+
 	spawned   map[uint64]engine.Node
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
@@ -104,7 +111,7 @@ func BuildClient(addr string, toMenu func()) (*ClientGame, error) {
 		default:
 		}
 
-		g.buildWorld(g.seed, g.spawn)
+		g.enterReality(g.spawnReality, g.spawnSeed)
 	})
 	g.nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 	eng.Scenes.Persistent.AddChild(g.nameEntry)
@@ -200,12 +207,16 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		log.Printf("joined as player %d", msg.YourID)
 		g.localID = msg.YourID
 		g.joined.Store(true)
-		g.seed, g.spawn = msg.Seed, engine.Vector2{X: msg.X, Y: msg.Y}
+		g.spawnReality, g.spawnSeed = core.Reality(msg.Reality), msg.Seed
 
 		if msg.New {
-			g.nameEntry.Open() // create the hero first; buildWorld waits for the name
+			g.nameEntry.Open() // create the hero first; entering waits for the name
 		} else {
-			g.buildWorld(g.seed, g.spawn)
+			g.enterReality(g.spawnReality, g.spawnSeed)
+		}
+	case msgReality:
+		if g.entered.Load() { // only switch once we're actually in the world
+			g.enterReality(core.Reality(msg.Reality), msg.Seed)
 		}
 	case msgSnap:
 		if g.entered.Load() { // ignore until we're actually in the world
@@ -220,22 +231,28 @@ func (g *ClientGame) handleMsg(msg Msg) {
 	}
 }
 
-// buildWorld lays out the floor from the server's seed and spawns the local
-// player into it. For a returning hero this runs on the welcome; for a new one it
-// waits until the name is chosen (so the player only appears on the map after
-// creation). entered gates snapshots and stops the join keepalive.
-func (g *ClientGame) buildWorld(seed int64, spawn engine.Vector2) {
+// enterReality (re)builds the client scene for reality r and spawns a fresh local
+// player into it. It runs for the first reality (welcome, or after naming for a
+// new hero) and on every later switch the server announces. Idempotent: a resent
+// reality message that matches what's already built is ignored. Switching drops
+// the old place's entities (peers/enemies re-spawn from the next snapshots).
+func (g *ClientGame) enterReality(r core.Reality, seed int64) {
+	if g.entered.Load() && r == g.reality && seed == g.seed {
+		return // a resend of the place we're already in
+	}
+
+	g.spawned = map[uint64]engine.Node{}
+	g.despawned = map[uint64]float64{}
+
 	g.local = player.NewNet(true)
 	g.local.SetNetworkID(
 		engine.NodeID(g.localID),
 	) // share the server's id, so others can parent to us
 
-	scene := level.BuildClientFloor(seed, g.Camera, g.local)
-	g.local.Transform().Position = spawn
-	g.predict.Seed(spawn)
-
-	g.Scenes.Goto(scene)
+	g.Scenes.Goto(level.BuildClientReality(r, seed, g.Camera, g.local))
+	g.predict.Seed(g.local.Transform().Position) // the builder placed it at the spawn
 	g.spawned[g.localID] = g.local
+	g.reality, g.seed = r, seed
 	g.entered.Store(true)
 }
 

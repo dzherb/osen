@@ -70,7 +70,15 @@ type Server struct {
 	conn  *net.UDPConn
 	addCh chan *player.Player
 	world *world.World // the save: holds the heroes joined clients map to
-	seed  int64        // floor layout seed, shared with every client in the welcome
+
+	// The reality director (shared with single-player) drives city<->forest from
+	// the Persistent bucket. realityResend is gameLoop-owned; reality + seed mirror
+	// the director's current place under mu because the read loop reads them for
+	// the welcome (the director updates the mirror via serverHost.OnSwitch).
+	director      *level.RealityDirector
+	realityResend int          // ticks left to re-broadcast the active reality (UDP reliability)
+	reality       core.Reality // mu
+	seed          int64        // mu: current forest seed, shared in welcome/reality
 
 	mu      sync.Mutex
 	clients map[string]*udpClient
@@ -78,6 +86,10 @@ type Server struct {
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
 }
+
+// realityResends spreads a reality switch over a few ticks so a dropped datagram
+// doesn't leave a client stuck in the old place (clients ignore redundant ones).
+const realityResends = 6
 
 // RunServer starts the authoritative headless co-op server on addr (blocks),
 // hosting the named world.
@@ -96,23 +108,28 @@ func RunServer(addr, worldName string) error {
 
 	core.Headless = true // build the world without ebiten sprites
 
-	seed := time.Now().UnixNano()
-
 	eng := engine.NewEngine(level.ViewW, level.ViewH)
-	eng.Physics = &engine.PhysicsWorld{} // zero gravity: integrate velocity + wall push-out
-
-	eng.Scenes.Goto(level.BuildServerFloor(seed))
+	eng.Physics = &engine.PhysicsWorld{}  // zero gravity: integrate velocity + wall push-out
+	eng.Scenes.Persistent.SetZIndex(1000) // so the director updates after the scene
 
 	s := &Server{
 		eng:       eng,
 		conn:      conn,
 		addCh:     make(chan *player.Player, 16),
 		world:     world.NewWorld(worldName),
-		seed:      seed,
+		reality:   core.City,
+		seed:      time.Now().UnixNano(),
 		clients:   make(map[string]*udpClient),
 		lastIDs:   make(map[uint64]bool),
 		announced: make(map[uint64]bool),
 	}
+
+	// Everyone starts in the city hub; the forest is generated when the party
+	// gathers at the gate. The same director runs single-player -- only the host
+	// (a serverHost: broadcasts switches, builds headless scenes) differs.
+	s.director = level.NewRealityDirector(eng, &serverHost{s: s})
+	eng.Scenes.Persistent.AddChild(s.director)
+	s.director.EnterCity()
 
 	go s.readLoop()
 
@@ -149,11 +166,66 @@ func (s *Server) gameLoop() {
 
 	for now := range ticker.C {
 		s.drainJoins()
-		s.eng.Simulate(dt)
+		s.eng.Simulate(dt) // ticks the director (Persistent): may switch reality + broadcast
 		s.announceDeaths()
+		s.resendReality()
 		s.timeoutClients(now)
 		s.broadcast()
 	}
+}
+
+// resendReality re-broadcasts the active reality for a few ticks after a switch,
+// so a dropped switch datagram can't strand a client (clients ignore the ones
+// that match where they already are).
+func (s *Server) resendReality() {
+	if s.realityResend <= 0 {
+		return
+	}
+
+	s.realityResend--
+
+	s.mu.Lock()
+	r, seed := s.reality, s.seed
+	s.mu.Unlock()
+
+	s.sendToAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
+}
+
+// serverHost adapts the co-op server to level.RealityHost: the shared reality
+// director carries the spawned players, builds headless scenes, logs to every
+// client, and broadcasts each switch (mirroring reality+seed for the welcome).
+type serverHost struct{ s *Server }
+
+func (h *serverHost) Players() []*player.Player {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+
+	ps := make([]*player.Player, 0, len(h.s.clients))
+
+	for _, c := range h.s.clients {
+		if c.player.Parent() != nil { // spawned; a player still creating is left out
+			ps = append(ps, c.player)
+		}
+	}
+
+	return ps
+}
+
+func (h *serverHost) BuildScene(
+	r core.Reality, seed int64, players []*player.Player,
+) (*engine.Scene, *level.ForestGate) {
+	return level.BuildAuthoritativeReality(r, seed, players)
+}
+
+func (h *serverHost) Log(text string) { h.s.logAll(text) }
+
+func (h *serverHost) OnSwitch(r core.Reality, seed int64) {
+	h.s.mu.Lock()
+	h.s.reality, h.s.seed = r, seed
+	h.s.mu.Unlock()
+
+	h.s.realityResend = realityResends
+	h.s.sendToAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
 }
 
 // announceDeaths posts a global log line the first time each player dies. Edge-
@@ -184,9 +256,9 @@ func (s *Server) announceDeaths() {
 	}
 }
 
-// logAll broadcasts a game-log line to every connected client.
-func (s *Server) logAll(text string, kind core.LogKind) {
-	s.sendToAll(logFrame(text, kind))
+// logAll broadcasts a global game-log line to every connected client.
+func (s *Server) logAll(text string) {
+	s.sendToAll(logFrame(text, core.LogGlobal))
 }
 
 // logTo sends a game-log line to one client (e.g. a personal "You died").
@@ -252,7 +324,7 @@ func (s *Server) timeoutClients(now time.Time) {
 		// Only announce a leave for a player who was announced joining -- a hero
 		// that disconnected mid-naming was never named, so it leaves silently.
 		if name := c.player.Username(); name != "" {
-			s.logAll(fmt.Sprintf("%s left", name), core.LogGlobal)
+			s.logAll(fmt.Sprintf("%s left", name))
 		}
 	}
 }
@@ -422,14 +494,18 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		if !isNew {
 			s.addCh <- p
 
-			s.logAll(fmt.Sprintf("%s joined", p.Username()), core.LogGlobal)
+			s.logAll(fmt.Sprintf("%s joined", p.Username()))
 		}
 	}
 
+	s.mu.Lock()
+	reality, seed := s.reality, s.seed
+	s.mu.Unlock()
+
 	pos := spawnPos()
 	welcome := encodeFrame([]Msg{{
-		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y, Seed: s.seed,
-		New: c.newHero,
+		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y,
+		Seed: seed, New: c.newHero, Reality: uint8(reality),
 	}})
 	_, _ = s.conn.WriteToUDP(welcome, addr)
 
@@ -447,6 +523,16 @@ func (s *Server) setName(c *udpClient, name string) {
 
 		s.addCh <- c.player // creation done: spawn into the world now
 
-		s.logAll(fmt.Sprintf("%s joined", final), core.LogGlobal)
+		s.logAll(fmt.Sprintf("%s joined", final))
+
+		// Tell this client the current reality: if the party moved while it was
+		// still creating, its welcome's reality is stale and this corrects it.
+		s.mu.Lock()
+		r, seed := s.reality, s.seed
+		s.mu.Unlock()
+
+		_, _ = s.conn.WriteToUDP(
+			encodeFrame([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}}), c.addr,
+		)
 	}
 }

@@ -4,9 +4,37 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/level"
+	"osen/examples/roguelike/internal/player"
 )
+
+// TestServerHostPlayers checks the co-op host hands the reality director only
+// the spawned players -- a peer still in character creation (not in the tree) is
+// left out, so a mid-creation switch doesn't drag it onto the map.
+func TestServerHostPlayers(t *testing.T) { //nolint:paralleltest // toggles the global core.Headless
+	core.Headless = true
+
+	eng := engine.NewEngine(level.ViewW, level.ViewH)
+	scene := engine.NewScene()
+	eng.Scenes.Goto(scene)
+
+	spawned := player.New()
+	creating := player.New() // never added to a scene: still naming
+
+	scene.AddChild(spawned)
+
+	s := &Server{eng: eng, clients: map[string]*udpClient{}}
+	s.clients["a"] = &udpClient{player: spawned}
+	s.clients["b"] = &udpClient{player: creating}
+
+	got := (&serverHost{s: s}).Players()
+	require.Len(t, got, 1, "only the spawned player travels")
+	assert.Same(t, spawned, got[0])
+}
 
 // fakeSync is a minimal server-authority Synchronizable for the collector tests.
 type fakeSync struct {
