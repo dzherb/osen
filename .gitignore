@@ -1,3 +1,24 @@
+# IDE
 .idea/
+*.iml
+
+# Go build/test artifacts
 *.exe
+*.exe~
+*.dll
+*.so
+*.dylib
 *.test
+*.out
+/bin/
+/dist/
+
+# Env / local secrets
+.env
+.env.local
+
+# OS
+.DS_Store
+
+# graphify (locally generated knowledge graph)
+graphify-out/
