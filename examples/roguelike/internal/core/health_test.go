@@ -39,6 +39,12 @@ func TestResist(t *testing.T) {
 	assert.Equal(t, engine.Vector2{X: 50}, Resist(impulse, 2))
 	assert.Equal(t, impulse, Resist(impulse, 0))
 	assert.Equal(t, impulse, Resist(impulse, -3))
+
+	// Magnitude is capped at MaxKnockback (anti-tunneling), direction preserved.
+	big := engine.Vector2{X: 3 * MaxKnockback, Y: 0}
+	assert.Equal(t, engine.Vector2{X: MaxKnockback}, Resist(big, 1))
+	// Cap applies even through the mass <= 0 guard.
+	assert.Equal(t, engine.Vector2{X: MaxKnockback}, Resist(big, 0))
 }
 
 func TestHealthIFrames(t *testing.T) {

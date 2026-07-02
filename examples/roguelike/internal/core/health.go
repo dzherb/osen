@@ -2,16 +2,22 @@ package core
 
 import "osen/engine"
 
+const MaxKnockback = 900
+
 // Resist scales an incoming knockback impulse by 1/mass, so a heavier body
 // (higher mass) is shoved less while the hit direction is unchanged. mass <= 0
 // is treated as 1 (no resistance) -- a guard against a zero default sending a
-// body to infinity.
+// body to infinity. The result is capped at MaxKnockback.
 func Resist(impulse engine.Vector2, mass float64) engine.Vector2 {
-	if mass <= 0 {
-		return impulse
+	if mass > 0 {
+		impulse = impulse.Scale(1 / mass)
 	}
 
-	return impulse.Scale(1 / mass)
+	if l := impulse.Length(); l > MaxKnockback {
+		impulse = impulse.Scale(MaxKnockback / l)
+	}
+
+	return impulse
 }
 
 // Health is an embeddable mixin (like engine.CollisionState): HP plus an

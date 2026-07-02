@@ -6,6 +6,7 @@ package level
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -24,7 +25,11 @@ const (
 	ViewH = 480
 
 	wallThick = 16
-	roomGap   = 256 // world-space gap between adjacent rooms (keeps them isolated)
+	wallDepth = 160 // collider extends this far *outward* past the visible wall so a
+	// hard knockback can't tunnel through the thin (16px) visible slab in one
+	// physics step: the body would have to cross wallDepth/2 of solid in a frame,
+	// far more than any capped knockback travels. Visual stays wallThick.
+	roomGap = 256 // world-space gap between adjacent rooms (keeps them isolated)
 
 	zoomMax = 3.0 // closest zoom-in; zoom-out is clamped to "view fits the room"
 )
@@ -95,6 +100,25 @@ func roomWorldOrigin(c cell) engine.Vector2 {
 		X: float64(c.gx) * (RoomW + roomGap),
 		Y: float64(c.gy) * (RoomH + roomGap),
 	}
+}
+
+// InVoid reports whether a world position lies outside every room cell: rooms
+// tile a grid of RoomW x RoomH cells separated by roomGap, so a position whose
+// cell-local coordinates fall in the gap is in the void between rooms. Nothing
+// should ever live there -- the server watchdog and the knockback regression
+// test use this to catch bodies escaping through walls.
+func InVoid(pos engine.Vector2) bool {
+	rx := math.Mod(pos.X, RoomW+roomGap)
+	if rx < 0 {
+		rx += RoomW + roomGap
+	}
+
+	ry := math.Mod(pos.Y, RoomH+roomGap)
+	if ry < 0 {
+		ry += RoomH + roomGap
+	}
+
+	return rx > RoomW || ry > RoomH
 }
 
 // puddleSpots are a couple of reflective puddles per room, for testing the
@@ -182,29 +206,41 @@ func checkerImage(dark, light color.RGBA) *ebiten.Image {
 	return img
 }
 
-// borderWalls returns the four static bodies framing the room.
+// borderWalls returns the four static bodies framing the room. Each `out` is the
+// unit normal pointing out of the room, along which the collider is thickened.
 func borderWalls() []*engine.Body {
 	return []*engine.Body{
-		wall(RoomW/2, wallThick/2, RoomW, wallThick),       // top
-		wall(RoomW/2, RoomH-wallThick/2, RoomW, wallThick), // bottom
-		wall(wallThick/2, RoomH/2, wallThick, RoomH),       // left
-		wall(RoomW-wallThick/2, RoomH/2, wallThick, RoomH), // right
+		wall(RoomW/2, wallThick/2, RoomW, wallThick, engine.Vector2{Y: -1}),      // top
+		wall(RoomW/2, RoomH-wallThick/2, RoomW, wallThick, engine.Vector2{Y: 1}), // bottom
+		wall(wallThick/2, RoomH/2, wallThick, RoomH, engine.Vector2{X: -1}),      // left
+		wall(RoomW-wallThick/2, RoomH/2, wallThick, RoomH, engine.Vector2{X: 1}), // right
 	}
 }
 
-func wall(x, y, w, h float64) *engine.Body {
-	b := engine.NewStaticBody(engine.RectShape{HalfWidth: w / 2, HalfHeight: h / 2})
-	b.Transform().Position = engine.Vector2{X: x, Y: y}
+// wall builds one border body. The collider is grown by wallDepth along `out`
+// (the outward normal) with its inner face kept where the visible slab is; the
+// body sits at the thickened collider's centre and the sprite is offset back so
+// only the original wallThick slab is drawn.
+func wall(x, y, w, h float64, out engine.Vector2) *engine.Body {
+	cw := w + math.Abs(out.X)*wallDepth
+	ch := h + math.Abs(out.Y)*wallDepth
+	shift := out.Scale(wallDepth / 2) // collider centre moves outward by half the growth
+
+	b := engine.NewStaticBody(engine.RectShape{HalfWidth: cw / 2, HalfHeight: ch / 2})
+	b.Transform().Position = engine.Vector2{X: x + shift.X, Y: y + shift.Y}
 	b.SetLayer(core.LayerWall)
 	b.SetMask(0) // static; the moving body's mask drives push-out
 	b.SetName("Wall")
 
-	core.AttachSprite(b, func() *ebiten.Image {
+	spr := core.AttachSprite(b, func() *ebiten.Image {
 		img := ebiten.NewImage(int(w), int(h))
 		img.Fill(color.RGBA{R: 70, G: 70, B: 90, A: 255})
 
 		return img
 	})
+	if spr != nil { // nil on a headless server (no graphics)
+		spr.Transform().Position = shift.Scale(-1) // draw the thin slab at the inner face
+	}
 
 	return b
 }
