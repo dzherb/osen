@@ -1,7 +1,6 @@
 package netcode
 
 import (
-	"fmt"
 	"log"
 	"net"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/player"
 	"osen/examples/roguelike/internal/world"
@@ -394,7 +394,7 @@ func (s *Server) timeoutClients(now time.Time) {
 		// Only announce a leave for a player who was announced joining -- a hero
 		// that disconnected mid-naming was never named, so it leaves silently.
 		if name := c.player.Username(); name != "" {
-			s.logAll(fmt.Sprintf("%s left", name))
+			s.logAll(i18n.Tf("hero.left", name))
 		}
 	}
 }
@@ -591,7 +591,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		if !isNew {
 			s.addCh <- c
 
-			s.logAll(fmt.Sprintf("%s joined", p.Username()))
+			s.logAll(i18n.Tf("hero.joined", p.Username()))
 		}
 	}
 
@@ -620,7 +620,7 @@ func (s *Server) setName(c *udpClient, name string) {
 
 		s.addCh <- c // creation done: spawn into the world now
 
-		s.logAll(fmt.Sprintf("%s joined", final))
+		s.logAll(i18n.Tf("hero.joined", final))
 
 		// Tell this client the current reality: if the party moved while it was
 		// still creating, its welcome's reality is stale and this corrects it.

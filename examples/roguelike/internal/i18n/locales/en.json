@@ -48,6 +48,11 @@
   "disconnect.message": "The server stopped responding.",
   "disconnect.reconnect": "Reconnect",
 
+  "hero.joined": "%s joined",
+  "hero.left": "%s left",
+  "hero.you_died": "You died",
+  "hero.died": "%s died",
+
   "reality.rerun": "Rerunning the forest run.",
   "reality.party_fallen": "The party has fallen. Back to the city.",
   "reality.into_forest": "Into the forest!"

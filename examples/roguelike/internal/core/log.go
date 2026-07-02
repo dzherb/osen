@@ -1,5 +1,7 @@
 package core
 
+import "osen/examples/roguelike/internal/i18n"
+
 // LogKind is a game-log line's recipient scope, which also drives its colour.
 // Visibility is enforced by the server (a personal line is sent only to its
 // target's socket); the kind tells the client how to colour what it received.
@@ -18,9 +20,9 @@ const (
 // (toOthers nil: there is no one else), targeted/broadcast sends on the co-op
 // server -- so neither call site repeats the rule.
 func AnnounceDeath(name string, toVictim, toOthers func(text string)) {
-	toVictim("You died")
+	toVictim(i18n.T("hero.you_died"))
 
 	if toOthers != nil {
-		toOthers(name + " died")
+		toOthers(i18n.Tf("hero.died", name))
 	}
 }

@@ -48,6 +48,11 @@
   "disconnect.message": "Сервер перестал отвечать.",
   "disconnect.reconnect": "Переподключиться",
 
+  "hero.joined": "%s подключился",
+  "hero.left": "%s вышел",
+  "hero.you_died": "Вы погибли",
+  "hero.died": "%s погиб",
+
   "reality.rerun": "Перезапуск вылазки в лес.",
   "reality.party_fallen": "Отряд пал. Возвращение в город.",
   "reality.into_forest": "В лес!"
