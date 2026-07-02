@@ -67,6 +67,38 @@ func TestResolvePushesOutOfStaticAndRests(t *testing.T) {
 	assert.Equal(t, Vector2{X: 0, Y: 100}, floor.Transform().Position) // static unmoved
 }
 
+func TestResolveSqueezeNoTunnel(t *testing.T) {
+	t.Parallel()
+
+	// A victim pinned between a static wall and a body shoving it into that wall
+	// (a knockback chaser). A single resolve pass can't satisfy both contacts --
+	// the shove undoes the wall push-out each frame and the victim creeps through.
+	// Resolve must iterate so the victim stays pinned at the wall's inner face.
+	wall := NewStaticBody(RectShape{HalfWidth: 50, HalfHeight: 50})
+	wall.Transform().Position = Vector2{X: 100, Y: 0} // spans x 50..150; inner face x=50
+
+	victim := makeBody(Vector2{X: 39, Y: 0}, 10, 10) // right edge 49, just inside
+	pusher := makeBody(Vector2{X: 15, Y: 0}, 10, 10)
+
+	root, p := setupPhysics(wall, victim, pusher)
+	p.Gravity = Vector2{} // top-down: no falling to muddy the X squeeze
+
+	for range 120 {
+		pusher.Velocity = Vector2{X: 600} // sustained shove toward the wall each frame
+
+		p.Integrate(root, 1.0/60)
+		refreshTransforms(root, NewTransform())
+
+		if p.Resolve(root) {
+			refreshTransforms(root, NewTransform())
+		}
+	}
+
+	// Victim stays on the interior side pinned near the inner face (center ~40,
+	// right edge ~50) -- never squeezed through to the far side (center > 150).
+	assert.Less(t, victim.Transform().Position.X, 45.0)
+}
+
 func TestResolveLeastPenetrationAxis(t *testing.T) {
 	t.Parallel()
 
@@ -76,4 +108,26 @@ func TestResolveLeastPenetrationAxis(t *testing.T) {
 	mtv := aabbMTV(a, b)
 	assert.Zero(t, mtv.X)
 	assert.InDelta(t, -2, mtv.Y, 1e-9) // push a up out of b
+}
+
+// TestMTVDeepPenetrationKeepsEntryAxis: a small body sunk into a big wall deeper
+// than its own height must still be pushed back out the way it came (X), not
+// sideways. Intersection-based overlap caps at the body's height and flips the
+// axis here -- the knockback-through-wall tunnel (one 30Hz server tick moved a
+// body further than its height, then the wall stopped resisting along X).
+func TestMTVDeepPenetrationKeepsEntryAxis(t *testing.T) {
+	t.Parallel()
+
+	// Wall spans x [-160,16], full room height. Body 20x16, sunk 18.7px past the
+	// inner face: intersection overlapX=18.7 > overlapY=16 (its height), but the
+	// true center penetration on Y is huge, so X must win.
+	wall := Rect{Min: Vector2{-160, 0}, Max: Vector2{16, 768}}
+	body := Rect{Min: Vector2{-12.7, 376}, Max: Vector2{7.3, 392}}
+
+	mtv := aabbMTV(body, wall)
+	assert.Zero(t, mtv.Y, "deep penetration must not flip the push to the perpendicular axis")
+	// Center-based penetration = half-extents sum (10+88) - center distance
+	// (69.3) = 28.7: exactly what lands the body's left edge back on the inner
+	// face (-12.7 + 28.7 = 16).
+	assert.InDelta(t, 28.7, mtv.X, 1e-9)
 }

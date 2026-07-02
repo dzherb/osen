@@ -88,24 +88,46 @@ func (p *PhysicsWorld) Integrate(root Node, dt float64) {
 // Resolve pushes overlapping bodies apart along the axis of least penetration
 // and cancels velocity into the contact. Returns true if anything moved, so the
 // caller can re-settle transforms. Needs an up-to-date transform sweep first
-// (worldAABB reads globalCache).
+// (static boxes read globalCache).
 //
-// ponytail: single O(n²) pass over bodies, AABB-only (circles resolve as their
-// boxes). Add a broad-phase / iteration count / real circle MTV if a profile or
-// jitter ever demands it.
+// It iterates: a single pass can't satisfy a body pinned between a wall and
+// another body (a shove squeezing someone into a wall) -- the second contact
+// undoes the first push and the squeezed body creeps through the wall a few px
+// per frame. A handful of passes converge on both contacts, so the wall wins
+// and the body stays pinned instead of tunnelling. Each move recomputes the two
+// boxes so a later pair in the same pass sees it.
+//
+// ponytail: O(iter·n²), AABB-only (circles resolve as their boxes). Add a
+// broad-phase or real circle MTV if a profile ever demands it.
 func (p *PhysicsWorld) Resolve(root Node) bool {
 	var bodies []physicsBody
 
 	forEachBody(root, func(b physicsBody) { bodies = append(bodies, b) })
 
-	// One transform per body up front: separate() only writes local Transforms,
-	// it never touches globalCache, so every worldAABB in this pass would return
-	// the same box anyway (it is re-settled by the caller after Resolve).
 	boxes := make([]Rect, len(bodies))
 	for i, b := range bodies {
-		boxes[i] = worldAABB(b)
+		boxes[i] = resolveBox(b)
 	}
 
+	const maxIter = 4
+
+	moved := false
+
+	for range maxIter {
+		if !resolvePass(bodies, boxes) {
+			break
+		}
+
+		moved = true
+	}
+
+	return moved
+}
+
+// resolvePass runs one push-out sweep over every body pair, updating boxes in
+// place as it moves bodies so a later pair sees the move. Returns whether it
+// moved anything, so Resolve can stop iterating once the configuration settles.
+func resolvePass(bodies []physicsBody, boxes []Rect) bool {
 	moved := false
 
 	for i := range bodies {
@@ -125,12 +147,27 @@ func (p *PhysicsWorld) Resolve(root Node) bool {
 			}
 
 			separate(a, b, mtv)
-
+			boxes[i] = resolveBox(a)
+			boxes[j] = resolveBox(b)
 			moved = true
 		}
 	}
 
 	return moved
+}
+
+// resolveBox boxes a body mid-Resolve, before the caller re-sweeps globalCache.
+// A static body never moves in Resolve, so its globalCache box stays valid (and
+// accounts for a transformed parent, e.g. a room-offset wall). A dynamic body may
+// have just been translated locally; it is a direct scene child by convention
+// (see Body), so its local Transform is its world box and reflects a move that
+// globalCache does not have yet.
+func resolveBox(b physicsBody) Rect {
+	if b.rigidBody().Static {
+		return worldAABB(b)
+	}
+
+	return transformedAABB(b.Shape().AABB(), *b.Transform())
 }
 
 // ResolveStatic pushes a single body out of every static body it overlaps, by
@@ -206,28 +243,46 @@ func cancelVelocity(b physicsBody, mtv Vector2) {
 }
 
 // aabbMTV returns the vector that moves a out of b along the axis of least
-// overlap, or the zero vector if they don't overlap.
+// penetration, or the zero vector if they don't overlap.
+//
+// Penetration is measured from the CENTERS (sum of half-extents minus center
+// distance), not as the intersection box. For partial overlaps the two are
+// identical, but when a small box sinks deep into a big one the intersection
+// caps at the small box's size and flips the MTV to the perpendicular axis --
+// a fast body knocked into a thick wall then stops being resisted along its
+// motion and swims through sideways. Center-based penetration keeps growing
+// with depth, so the push stays on the entry axis until the body genuinely
+// crosses the big box's center.
 func aabbMTV(a, b Rect) Vector2 {
-	overlapX := math.Min(a.Max.X, b.Max.X) - math.Max(a.Min.X, b.Min.X)
-	overlapY := math.Min(a.Max.Y, b.Max.Y) - math.Max(a.Min.Y, b.Min.Y)
+	const half = 0.5
 
-	if overlapX <= 0 || overlapY <= 0 {
+	dx := (a.Min.X + a.Max.X - b.Min.X - b.Max.X) * half // center distance, X
+	px := (a.Max.X-a.Min.X+b.Max.X-b.Min.X)*half - math.Abs(dx)
+
+	if px <= 0 {
 		return Vector2{}
 	}
 
-	if overlapX < overlapY {
-		if (a.Min.X + a.Max.X) < (b.Min.X + b.Max.X) {
-			return Vector2{X: -overlapX}
+	dy := (a.Min.Y + a.Max.Y - b.Min.Y - b.Max.Y) * half // center distance, Y
+	py := (a.Max.Y-a.Min.Y+b.Max.Y-b.Min.Y)*half - math.Abs(dy)
+
+	if py <= 0 {
+		return Vector2{}
+	}
+
+	if px < py {
+		if dx < 0 {
+			return Vector2{X: -px}
 		}
 
-		return Vector2{X: overlapX}
+		return Vector2{X: px}
 	}
 
-	if (a.Min.Y + a.Max.Y) < (b.Min.Y + b.Max.Y) {
-		return Vector2{Y: -overlapY}
+	if dy < 0 {
+		return Vector2{Y: -py}
 	}
 
-	return Vector2{Y: overlapY}
+	return Vector2{Y: py}
 }
 
 func forEachBody(n Node, fn func(physicsBody)) {
