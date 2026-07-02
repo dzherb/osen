@@ -387,15 +387,16 @@ func (m *mainMenu) launch() error {
 	case choicePlay:
 		m.app.cur = buildSP(m.app, m.world())
 	case choiceHost:
-		srv, err := startServer(m.app.addr, m.world())
+		srv, addr, err := startServer(m.app.addr, m.world())
 		if err != nil {
 			return err
 		}
 
 		m.app.server = srv
 
-		// join-retry covers the server's startup race
-		if err := m.app.connectClient(m.app.addr); err != nil {
+		// connect to the address the server actually bound (may differ from the
+		// requested one if that port was taken); join-retry covers the startup race
+		if err := m.app.connectClient(addr); err != nil {
 			return err
 		}
 	case choiceJoin:

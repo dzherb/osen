@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"flag"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 
@@ -58,8 +59,20 @@ func main() {
 	engine.DebugLabel = core.DebugLabel
 
 	if *mode == "server" {
-		// Headless: no window, no app wrapper, just the authoritative sim.
-		if err := netcode.RunServer(*addr, *worldName); err != nil {
+		// Headless: no window, no app wrapper, just the authoritative sim. An
+		// explicit -addr must bind exactly (or fail, so a fixed-port deployment is
+		// predictable); without it we fall back to a free port if the default is
+		// taken.
+		bindAddr := *addr
+
+		if !flagPassed("addr") {
+			var err error
+			if bindAddr, err = freeUDPAddr(*addr); err != nil {
+				log.Fatal(err)
+			}
+		}
+
+		if err := netcode.RunServer(bindAddr, *worldName); err != nil {
 			log.Fatal(err)
 		}
 
@@ -172,20 +185,77 @@ func runApp(addr, worldName string, start startMode) error {
 // fighting over core.Headless -- a process-global -- and over ebiten init. It's
 // SIGKILLed when the host window closes; fine until the server has state worth
 // saving on shutdown.
-func startServer(addr, worldName string) (*exec.Cmd, error) {
+func startServer(addr, worldName string) (*exec.Cmd, string, error) {
+	// If the requested port is taken (another server, or a stale one), fall back
+	// to a free port so hosting still works -- otherwise the child dies on bind
+	// and connectClient silently joins the pre-existing server. We return the
+	// chosen address so the caller points its own client at it.
+	// ponytail: probe-then-release leaves a tiny TOCTOU window before the child
+	// rebinds; fine for a local co-op menu, hand the socket off if it ever bites.
+	addr, err := freeUDPAddr(addr)
+	if err != nil {
+		return nil, "", err
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	srv := exec.Command(exe, "-mode=server", "-addr="+addr, "-world="+worldName)
 	srv.Stdout, srv.Stderr = os.Stdout, os.Stderr
 
 	if err := srv.Start(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	return srv, nil
+	return srv, addr, nil
+}
+
+// freeUDPAddr returns addr if its port is free, otherwise addr's host with a
+// free port. It probes the port on all interfaces (":port"), matching how
+// RunServer binds -- it ignores the host and listens everywhere -- so the probe
+// reflects the real bind. The listener is closed before returning so the server
+// can bind it (a tiny race, see startServer's ponytail note).
+func freeUDPAddr(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+
+	if l, err := net.ListenPacket("udp", ":"+port); err == nil {
+		_ = l.Close()
+
+		return addr, nil
+	}
+
+	l, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		return "", err
+	}
+
+	_ = l.Close()
+
+	_, free, err := net.SplitHostPort(l.LocalAddr().String())
+	if err != nil {
+		return "", err
+	}
+
+	return net.JoinHostPort(host, free), nil
+}
+
+// flagPassed reports whether the named flag was set on the command line (vs left
+// at its default), so an explicit -addr can be told apart from the default.
+func flagPassed(name string) bool {
+	found := false
+
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+
+	return found
 }
 
 // buildSP constructs the single-player engine without starting an ebiten loop, so
