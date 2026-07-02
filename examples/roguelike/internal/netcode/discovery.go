@@ -66,9 +66,7 @@ func (s *Server) serveDiscovery(gamePort int) {
 // newlines -- world and hero names are typed in one-line inputs, so they carry
 // none.
 func (s *Server) discoveryInfo(gamePort int) []byte {
-	s.mu.Lock()
-	host := s.hostHero
-	s.mu.Unlock()
+	host := s.peers.host()
 
 	hero := ""
 

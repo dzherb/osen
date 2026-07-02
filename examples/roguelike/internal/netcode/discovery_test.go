@@ -22,7 +22,7 @@ func TestDiscoveryRoundTrip(t *testing.T) {
 	pid := core.PlayerID("host-1")
 	world.NameHero(w, pid, player.New(), "Conan")
 
-	s := &Server{world: w, hostHero: pid}
+	s := &Server{world: w, peers: &peers{hostHero: pid}}
 
 	srv, ok := parseReply(s.discoveryInfo(7777), net.IPv4(192, 168, 1, 5))
 	require.True(t, ok)
@@ -36,7 +36,7 @@ func TestDiscoveryRoundTrip(t *testing.T) {
 func TestDiscoveryNoHero(t *testing.T) {
 	t.Parallel()
 
-	s := &Server{world: world.NewWorld("Fresh")} // no hostHero set
+	s := &Server{world: world.NewWorld("Fresh"), peers: &peers{}} // no hostHero set
 
 	srv, ok := parseReply(s.discoveryInfo(9000), net.IPv4(10, 0, 0, 2))
 	require.True(t, ok)

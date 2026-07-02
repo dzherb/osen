@@ -30,7 +30,9 @@ func newDirector(t *testing.T) (*engine.Engine, *player.Player, *RealityDirector
 	eng.Scenes.Persistent.SetZIndex(1000)
 
 	p := player.New()
-	d := NewRealityDirector(eng, NewSinglePlayerHost(eng.Camera, NewGameLog(), p))
+	gameLog := NewGameLog()
+	host := NewSinglePlayerHost(eng.Camera, gameLog, p)
+	d := NewRealityDirector(eng, host, NewLocalLog(gameLog))
 	eng.Scenes.Persistent.AddChild(d)
 
 	return eng, p, d

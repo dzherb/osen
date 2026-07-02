@@ -7,6 +7,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/player"
 )
 
@@ -73,6 +74,17 @@ func (g *GameLog) Push(text string, kind core.LogKind) {
 func (g *GameLog) PushChat(name string, nameColor color.RGBA, body string) {
 	g.push(logLine{name: name, nameColor: nameColor, text: body, kind: core.LogGlobal})
 }
+
+// localLog is the single-player Log: one local player, so Broadcast and To both
+// push to the on-screen log, and ToOthers is a no-op (there is no one else).
+type localLog struct{ log *GameLog }
+
+// NewLocalLog adapts a GameLog to the single-player Log.
+func NewLocalLog(g *GameLog) Log { return localLog{log: g} }
+
+func (w localLog) Broadcast(text string, kind core.LogKind)            { w.log.Push(text, kind) }
+func (w localLog) To(_ *player.Player, text string, kind core.LogKind) { w.log.Push(text, kind) }
+func (w localLog) ToOthers(*player.Player, string, core.LogKind)       {}
 
 // Update ages each line for the fade. Lines are kept (not dropped) so opening
 // the chat can show the last logMaxLines again even after they faded out -- the
@@ -159,18 +171,21 @@ func fadeColor(c color.RGBA, a float64) color.RGBA {
 	}
 }
 
-// DeathWatcher pushes a death line to the log the first time its player dies.
-// Single-player only: the co-op server detects deaths and sends the line over
-// the wire instead (the client has no authoritative combat to watch).
+// DeathWatcher announces its player's death the first time it dies, through the
+// mode's Log: the victim gets a personal "You died", everyone else a global
+// "<name> died" (in single-player there is no one else, so only the victim
+// line). It re-arms on revive, so a later run announces again. This is the one
+// place death wording -- and any future post-death logic -- lives, shared by
+// single-player and the co-op server, which attaches one per player.
 type DeathWatcher struct {
 	engine.BaseNode
 
 	player    *player.Player
-	log       *GameLog
+	log       Log
 	announced bool
 }
 
-func newDeathWatcher(p *player.Player, log *GameLog) *DeathWatcher {
+func NewDeathWatcher(p *player.Player, log Log) *DeathWatcher {
 	w := engine.InitNode(&DeathWatcher{player: p, log: log})
 	w.SetName("DeathWatcher")
 
@@ -178,11 +193,17 @@ func newDeathWatcher(p *player.Player, log *GameLog) *DeathWatcher {
 }
 
 func (w *DeathWatcher) Update(float64) {
-	if !w.announced && w.player.IsDead() {
-		w.announced = true
-		// Single-player: only the victim (you), so no global line.
-		core.AnnounceDeath(w.player.Username(), func(text string) {
-			w.log.Push(text, core.LogPersonal)
-		}, nil)
+	if !w.player.IsDead() {
+		w.announced = false // revived (or never died): re-arm for the next death
+
+		return
 	}
+
+	if w.announced {
+		return
+	}
+
+	w.announced = true
+	w.log.To(w.player, i18n.T("hero.you_died"), core.LogPersonal)
+	w.log.ToOthers(w.player, i18n.Tf("hero.died", w.player.Username()), core.LogGlobal)
 }

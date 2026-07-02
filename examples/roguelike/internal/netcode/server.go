@@ -56,7 +56,6 @@ type udpClient struct {
 	player   *player.Player
 	input    *netInput
 	lastSeen atomic.Int64 // unix nanos; read-loop writes, gameLoop reads
-	dead     bool         // death already announced to the log (gameLoop only)
 	newHero  bool         // hero was created on this join -> welcome asks for a name
 }
 
@@ -67,7 +66,7 @@ type udpClient struct {
 // routes input, ticks, and broadcasts every server-owned Synchronizable node.
 type Server struct {
 	eng   *engine.Engine
-	conn  *net.UDPConn
+	peers *peers // client roster + UDP transport (the one place that reaches clients)
 	addCh chan *udpClient
 	world *world.World // the save: holds the heroes joined clients map to
 
@@ -76,6 +75,8 @@ type Server struct {
 	// the director's current place under mu because the read loop reads them for
 	// the welcome (the director updates the mirror via serverHost.OnSwitch).
 	director      *level.RealityDirector
+	host          *serverHost  // level.RealityHost adapter (reality lifecycle)
+	log           serverLog    // level.Log adapter, for broadcasts from server code
 	realityResend int          // ticks left to re-broadcast the active reality (UDP reliability)
 	reality       core.Reality // mu
 	seed          int64        // mu: current forest seed, shared in welcome/reality
@@ -83,9 +84,7 @@ type Server struct {
 	commands *level.CommandSet // slash-commands; gated by world.CommandsEnabled
 	cmdCh    chan pendingCmd   // commands queued by the read loop, run on the gameLoop
 
-	mu       sync.Mutex
-	clients  map[string]*udpClient
-	hostHero core.PlayerID // first hero to join: whose world this is, shown in LAN discovery
+	mu sync.Mutex // guards the reality + seed mirror only; the roster locks in peers
 
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
@@ -130,14 +129,13 @@ func RunServer(addr, worldName string) error {
 
 	s := &Server{
 		eng:       eng,
-		conn:      conn,
+		peers:     newPeers(conn),
 		addCh:     make(chan *udpClient, 16),
 		world:     world.NewWorld(worldName),
 		reality:   core.City,
 		seed:      time.Now().UnixNano(),
 		commands:  level.DefaultCommands(),
 		cmdCh:     make(chan pendingCmd, 16),
-		clients:   make(map[string]*udpClient),
 		lastIDs:   make(map[uint64]bool),
 		announced: make(map[uint64]bool),
 	}
@@ -145,7 +143,9 @@ func RunServer(addr, worldName string) error {
 	// Everyone starts in the city hub; the forest is generated when the party
 	// gathers at the gate. The same director runs single-player -- only the host
 	// (a serverHost: broadcasts switches, builds headless scenes) differs.
-	s.director = level.NewRealityDirector(eng, &serverHost{s: s})
+	s.host = &serverHost{s: s}
+	s.log = serverLog{peers: s.peers}
+	s.director = level.NewRealityDirector(eng, s.host, s.log)
 	eng.Scenes.Persistent.AddChild(s.director)
 	s.director.EnterCity()
 
@@ -185,9 +185,8 @@ func (s *Server) gameLoop() {
 
 	for now := range ticker.C {
 		s.drainJoins()
-		s.drainCommands()  // run queued slash-commands here, where scene mutation is safe
-		s.eng.Simulate(dt) // ticks the director (Persistent): may switch reality + broadcast
-		s.announceDeaths()
+		s.drainCommands() // run queued slash-commands here, where scene mutation is safe
+		s.eng.Simulate(dt)
 		s.resendReality()
 		s.timeoutClients(now)
 		s.broadcast()
@@ -208,36 +207,57 @@ func (s *Server) resendReality() {
 	r, seed := s.reality, s.seed
 	s.mu.Unlock()
 
-	s.sendToAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
+	s.peers.sendAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
 }
 
 // serverHost adapts the co-op server to level.RealityHost: the shared reality
-// director carries the spawned players, builds headless scenes, logs to every
-// client, and broadcasts each switch (mirroring reality+seed for the welcome).
+// director carries the spawned players, builds headless scenes, and broadcasts
+// each switch (mirroring reality+seed for the welcome). Log lines are a separate
+// concern -- see serverLog.
 type serverHost struct{ s *Server }
 
-func (h *serverHost) Players() []*player.Player {
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-
-	ps := make([]*player.Player, 0, len(h.s.clients))
-
-	for _, c := range h.s.clients {
-		if c.player.Parent() != nil { // spawned; a player still creating is left out
-			ps = append(ps, c.player)
-		}
-	}
-
-	return ps
-}
+func (h *serverHost) Players() []*player.Player { return h.s.peers.spawnedPlayers() }
 
 func (h *serverHost) BuildScene(
 	r core.Reality, seed int64, players []*player.Player,
 ) (*engine.Scene, *level.ForestGate) {
-	return level.BuildAuthoritativeReality(r, seed, players)
+	scene, gate := level.BuildAuthoritativeReality(r, seed, players)
+
+	// One DeathWatcher per player, same as single-player: it edge-detects death
+	// in Simulate and announces via the Log below. No combat in the safe city, so
+	// forest-only. (A client that joins mid-forest is a ghost until the next city
+	// return rebuilds the forest with it in the party, and gets a watcher then.)
+	if r == core.Forest {
+		for _, p := range players {
+			scene.AddChild(level.NewDeathWatcher(p, h.s.log))
+		}
+	}
+
+	return scene, gate
 }
 
-func (h *serverHost) Log(text string) { h.s.logAll(text) }
+// serverLog is the co-op level.Log: Broadcast hits every client, To sends a
+// personal line to one player's socket, ToOthers broadcasts to everyone but that
+// player (the seam that gives the victim its personal "You died" in place of the
+// global line). It depends only on peers -- the roster that turns a player into
+// its socket and delivers the frame -- never on the whole Server.
+type serverLog struct{ peers *peers }
+
+func (l serverLog) Broadcast(text string, kind core.LogKind) {
+	l.peers.sendAll(logFrame(text, kind))
+}
+
+func (l serverLog) To(p *player.Player, text string, kind core.LogKind) {
+	if addr, ok := l.peers.addrOf(p); ok {
+		l.peers.sendTo(addr, logFrame(text, kind))
+	}
+}
+
+func (l serverLog) ToOthers(p *player.Player, text string, kind core.LogKind) {
+	if addr, ok := l.peers.addrOf(p); ok {
+		l.peers.sendExcept(addr, logFrame(text, kind))
+	}
+}
 
 func (h *serverHost) OnSwitch(r core.Reality, seed int64) {
 	h.s.mu.Lock()
@@ -245,86 +265,19 @@ func (h *serverHost) OnSwitch(r core.Reality, seed int64) {
 	h.s.mu.Unlock()
 
 	h.s.realityResend = realityResends
-	h.s.sendToAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
-}
-
-// announceDeaths posts a global log line the first time each player dies. Edge-
-// detected via udpClient.dead so a corpse (which stays in the tree) is announced
-// once, not every tick.
-func (s *Server) announceDeaths() {
-	var dead []*udpClient
-
-	s.mu.Lock()
-
-	for _, c := range s.clients {
-		if !c.player.IsDead() {
-			c.dead = false // alive again (revived): re-arm so a later death announces
-
-			continue
-		}
-
-		if !c.dead {
-			c.dead = true
-			dead = append(dead, c)
-		}
-	}
-
-	s.mu.Unlock()
-
-	// Same rule as single-player (core.AnnounceDeath): the victim gets the personal
-	// "You died", everyone else the global line. Here the sinks are network sends,
-	// and the victim is simply not sent the global -- nothing for the client to
-	// skip. This is the one place that knows each player's addr.
-	for _, c := range dead {
-		core.AnnounceDeath(c.player.Username(),
-			func(text string) { s.logTo(c.addr, text, core.LogPersonal) },
-			func(text string) { s.logExcept(c.addr, text, core.LogGlobal) })
-	}
-}
-
-// logAll broadcasts a global game-log line to every connected client.
-func (s *Server) logAll(text string) {
-	s.sendToAll(logFrame(text, core.LogGlobal))
+	h.s.peers.sendAll([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
 }
 
 // chatExcept broadcasts a chat line to every client but the sender, who already
 // echoed it locally on send (so there's no send->server->back round-trip gap).
 // The name travels with the body; each client colours it from the name itself.
+// Same "everyone but one" routing as a personal log line's ToOthers, only the
+// frame carries a name -- so it shares peers.sendExcept but stays its own entry.
 func (s *Server) chatExcept(sender *net.UDPAddr, name, body string) {
-	data := encodeFrame([]Msg{{T: msgLog, Text: body, LogKind: uint8(core.LogGlobal), Name: name}})
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, c := range s.clients {
-		if c.addr.String() == sender.String() {
-			continue
-		}
-
-		_, _ = s.conn.WriteToUDP(data, c.addr)
-	}
-}
-
-// logTo sends a game-log line to one client (e.g. a personal "You died").
-func (s *Server) logTo(addr *net.UDPAddr, text string, kind core.LogKind) {
-	_, _ = s.conn.WriteToUDP(encodeFrame(logFrame(text, kind)), addr)
-}
-
-// logExcept broadcasts a game-log line to every client but one -- the seam that
-// gives the addressed player a personal line in place of the global one.
-func (s *Server) logExcept(addr *net.UDPAddr, text string, kind core.LogKind) {
-	data := encodeFrame(logFrame(text, kind))
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, c := range s.clients {
-		if c.addr.String() == addr.String() {
-			continue
-		}
-
-		_, _ = s.conn.WriteToUDP(data, c.addr)
-	}
+	s.peers.sendExcept(
+		sender,
+		[]Msg{{T: msgLog, Text: body, LogKind: uint8(core.LogGlobal), Name: name}},
+	)
 }
 
 func logFrame(text string, kind core.LogKind) []Msg {
@@ -333,9 +286,10 @@ func logFrame(text string, kind core.LogKind) []Msg {
 
 // drainJoins attaches newly joined players in the gameLoop so it can't race
 // Simulate. Joining mid-run (the forest) drops you in as a spectator ghost until
-// the next city return revives the party. Marking the client already-dead keeps
-// announceDeaths from reporting the ghost as a death (the join is logged instead).
-// Reality is read here on the gameLoop goroutine, the only one that writes it.
+// the next city return revives the party -- and only that rebuild gives the
+// ghost a DeathWatcher, so the mid-forest join is never reported as a death (the
+// join is logged instead). Reality is read here on the gameLoop goroutine, the
+// only one that writes it.
 func (s *Server) drainJoins() {
 	for {
 		select {
@@ -344,7 +298,6 @@ func (s *Server) drainJoins() {
 
 			if s.reality == core.Forest {
 				c.player.EnterGhost()
-				c.dead = true
 			}
 		default:
 			return
@@ -361,7 +314,7 @@ func (s *Server) drainCommands() {
 		case pc := <-s.cmdCh:
 			s.commands.Dispatch(pc.text, s.world.CommandsEnabled, level.CommandContext{
 				Director: s.director,
-				Reply:    func(line string) { s.logTo(pc.addr, line, core.LogPersonal) },
+				Reply:    func(line string) { s.peers.sendTo(pc.addr, logFrame(line, core.LogPersonal)) },
 			})
 		default:
 			return
@@ -370,31 +323,15 @@ func (s *Server) drainCommands() {
 }
 
 func (s *Server) timeoutClients(now time.Time) {
-	s.mu.Lock()
-
-	gone := make([]*udpClient, 0, len(s.clients))
-
-	for key, c := range s.clients {
-		if now.UnixNano()-c.lastSeen.Load() <= int64(clientTimeout) {
-			continue
-		}
-
-		gone = append(gone, c)
-
-		delete(s.clients, key)
-	}
-
-	s.mu.Unlock()
-
-	for _, c := range gone {
+	for _, c := range s.peers.timedOut(now, clientTimeout) {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
-		s.sendToAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
+		s.peers.sendAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
 
 		// Only announce a leave for a player who was announced joining -- a hero
 		// that disconnected mid-naming was never named, so it leaves silently.
 		if name := c.player.Username(); name != "" {
-			s.logAll(i18n.Tf("hero.left", name))
+			s.log.Broadcast(i18n.Tf("hero.left", name), core.LogGlobal)
 		}
 	}
 }
@@ -425,7 +362,7 @@ func (s *Server) broadcast() {
 	s.lastIDs = sc.cur
 
 	if len(snaps) > 0 {
-		s.sendToAll(snaps)
+		s.peers.sendAll(snaps)
 	}
 }
 
@@ -485,22 +422,11 @@ func snapMsg(sync engine.Synchronizable) Msg {
 	}
 }
 
-func (s *Server) sendToAll(frame []Msg) {
-	data := encodeFrame(frame)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, c := range s.clients {
-		_, _ = s.conn.WriteToUDP(data, c.addr)
-	}
-}
-
 func (s *Server) readLoop() {
 	buf := make([]byte, 2048)
 
 	for {
-		n, addr, err := s.conn.ReadFromUDP(buf)
+		n, addr, err := s.peers.conn.ReadFromUDP(buf)
 		if err != nil {
 			return
 		}
@@ -516,10 +442,7 @@ func (s *Server) readLoop() {
 
 func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 	key := addr.String()
-
-	s.mu.Lock()
-	c := s.clients[key]
-	s.mu.Unlock()
+	c := s.peers.get(key)
 
 	for _, m := range msgs {
 		if m.T == msgJoin { // the only message that creates/reassigns the client
@@ -574,14 +497,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		c = &udpClient{addr: addr, player: p, input: in, newHero: isNew}
 		c.lastSeen.Store(time.Now().UnixNano())
 
-		s.mu.Lock()
-
-		if s.hostHero == "" {
-			s.hostHero = pid // first to join is the host (it dials in before discovery can find it)
-		}
-
-		s.clients[key] = c
-		s.mu.Unlock()
+		s.peers.add(key, c, pid)
 
 		log.Printf("player %d joined (%s)", p.ID(), addr)
 
@@ -591,7 +507,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 		if !isNew {
 			s.addCh <- c
 
-			s.logAll(i18n.Tf("hero.joined", p.Username()))
+			s.log.Broadcast(i18n.Tf("hero.joined", p.Username()), core.LogGlobal)
 		}
 	}
 
@@ -600,11 +516,10 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 	s.mu.Unlock()
 
 	pos := spawnPos()
-	welcome := encodeFrame([]Msg{{
+	s.peers.sendTo(addr, []Msg{{
 		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y,
 		Seed: seed, New: c.newHero, Reality: uint8(reality),
 	}})
-	_, _ = s.conn.WriteToUDP(welcome, addr)
 
 	return c
 }
@@ -620,7 +535,7 @@ func (s *Server) setName(c *udpClient, name string) {
 
 		s.addCh <- c // creation done: spawn into the world now
 
-		s.logAll(i18n.Tf("hero.joined", final))
+		s.log.Broadcast(i18n.Tf("hero.joined", final), core.LogGlobal)
 
 		// Tell this client the current reality: if the party moved while it was
 		// still creating, its welcome's reality is stale and this corrects it.
@@ -628,8 +543,6 @@ func (s *Server) setName(c *udpClient, name string) {
 		r, seed := s.reality, s.seed
 		s.mu.Unlock()
 
-		_, _ = s.conn.WriteToUDP(
-			encodeFrame([]Msg{{T: msgReality, Reality: uint8(r), Seed: seed}}), c.addr,
-		)
+		s.peers.sendTo(c.addr, []Msg{{T: msgReality, Reality: uint8(r), Seed: seed}})
 	}
 }

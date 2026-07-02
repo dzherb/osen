@@ -27,11 +27,11 @@ func TestServerHostPlayers(t *testing.T) { //nolint:paralleltest // toggles the 
 
 	scene.AddChild(spawned)
 
-	s := &Server{eng: eng, clients: map[string]*udpClient{}}
-	s.clients["a"] = &udpClient{player: spawned}
-	s.clients["b"] = &udpClient{player: creating}
+	p := &peers{clients: map[string]*udpClient{}}
+	p.clients["a"] = &udpClient{player: spawned}
+	p.clients["b"] = &udpClient{player: creating}
 
-	got := (&serverHost{s: s}).Players()
+	got := (&serverHost{s: &Server{eng: eng, peers: p}}).Players()
 	require.Len(t, got, 1, "only the spawned player travels")
 	assert.Same(t, spawned, got[0])
 }

@@ -208,15 +208,27 @@ func BuildClientReality(
 
 // --- Director ---------------------------------------------------------------
 
+// Log routes game-log lines for whichever mode is running: single-player pushes
+// to the on-screen log, the co-op server sends over the wire. Broadcast reaches
+// everyone; To addresses one player personally; ToOthers everyone but that
+// player (a no-op in single-player, where there is no one else). One interface
+// so cross-mode callers -- the director, a DeathWatcher -- never branch on mode;
+// the right implementation (SinglePlayerHost / serverHost) is substituted.
+type Log interface {
+	Broadcast(text string, kind core.LogKind)
+	To(p *player.Player, text string, kind core.LogKind)
+	ToOthers(p *player.Player, text string, kind core.LogKind)
+}
+
 // RealityHost abstracts what a RealityDirector needs that differs between
 // single-player and the co-op server: who travels between realities, how a
 // reality's scene is built (with a local view in single-player, headless on the
-// server), where game-log lines go, and what to do after a switch (the server
-// broadcasts it). The director owns the rules, so SP and co-op behave the same.
+// server), and what to do after a switch (the server broadcasts it). The
+// director owns the rules, so SP and co-op match. Where game-log lines go is a
+// separate concern -- see Log, which the director also holds.
 type RealityHost interface {
 	Players() []*player.Player
 	BuildScene(r core.Reality, seed int64, players []*player.Player) (*engine.Scene, *ForestGate)
-	Log(text string)
 	OnSwitch(r core.Reality, seed int64)
 }
 
@@ -229,6 +241,7 @@ type RealityDirector struct {
 
 	eng  *engine.Engine
 	host RealityHost
+	log  Log // where transition/rerun lines go; orthogonal to host
 
 	started bool
 	reality core.Reality
@@ -236,8 +249,8 @@ type RealityDirector struct {
 	seed    int64
 }
 
-func NewRealityDirector(eng *engine.Engine, host RealityHost) *RealityDirector {
-	d := engine.InitNode(&RealityDirector{eng: eng, host: host})
+func NewRealityDirector(eng *engine.Engine, host RealityHost, log Log) *RealityDirector {
+	d := engine.InitNode(&RealityDirector{eng: eng, host: host, log: log})
 	d.SetName("RealityDirector")
 
 	return d
@@ -288,7 +301,7 @@ func (d *RealityDirector) Rerun() bool {
 	scene, gate := d.host.BuildScene(core.Forest, d.seed, players)
 	d.gate = gate
 
-	d.host.Log(i18n.T("reality.rerun"))
+	d.log.Broadcast(i18n.T("reality.rerun"), core.LogGlobal)
 	d.eng.Scenes.Goto(scene)
 
 	return true
@@ -318,7 +331,7 @@ func (d *RealityDirector) switchTo(r core.Reality) {
 	d.gate, d.reality = gate, r
 
 	if d.started { // no line for the very first city entry (start / after creation)
-		d.host.Log(transitionLine(r))
+		d.log.Broadcast(transitionLine(r), core.LogGlobal)
 	}
 
 	d.started = true
@@ -360,8 +373,8 @@ func (d *RealityDirector) allDead() bool {
 }
 
 // SinglePlayerHost drives a RealityDirector for single-player: one local player,
-// scenes built with the camera/HUD/minimap, log lines into the on-screen game
-// log, and no post-switch broadcast.
+// scenes built with the camera/HUD/minimap, and no post-switch broadcast. Log
+// lines are a separate concern -- see NewLocalLog.
 type SinglePlayerHost struct {
 	cam     *engine.Camera
 	gameLog *GameLog
@@ -384,12 +397,11 @@ func (h *SinglePlayerHost) BuildScene(
 
 	attachView(scene, h.cam, h.player, r, cells)
 
-	if r == core.Forest { // co-op gets death lines from the server's announce instead
-		scene.AddChild(newDeathWatcher(h.player, h.gameLog))
+	if r == core.Forest { // no combat (so no death) in the safe city hub
+		scene.AddChild(NewDeathWatcher(h.player, NewLocalLog(h.gameLog)))
 	}
 
 	return scene, gate
 }
 
-func (h *SinglePlayerHost) Log(text string)              { h.gameLog.Push(text, core.LogGlobal) }
 func (h *SinglePlayerHost) OnSwitch(core.Reality, int64) {}
