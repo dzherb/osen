@@ -2,28 +2,6 @@ package core
 
 import "osen/engine"
 
-// Damageable is anything a hit can land on. Entities talk through this
-// interface, never through concrete *Player/*Enemy types -- that is what keeps
-// the package split (enemy, player) free of import cycles. It is the union of
-// the two narrower contracts a Hitbox cares about.
-type Damageable interface {
-	engine.Node
-	Hittable
-}
-
-// Hittable takes a damaging hit (enemies, players hurt by enemies).
-type Hittable interface {
-	TakeHit(dmg int, knockback engine.Vector2)
-}
-
-// Shovable takes a knockback impulse with no damage -- the co-op PvP rule. A
-// Hitbox shoves a target that implements this instead of damaging it, so a
-// player's swing knocks a teammate around but can't hurt them. Only Player
-// implements it, so the Hitbox needs no concrete-type knowledge.
-type Shovable interface {
-	Shove(impulse engine.Vector2)
-}
-
 // Resist scales an incoming knockback impulse by 1/mass, so a heavier body
 // (higher mass) is shoved less while the hit direction is unchanged. mass <= 0
 // is treated as 1 (no resistance) -- a guard against a zero default sending a

@@ -20,7 +20,7 @@ import (
 const (
 	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
 	contactDamage    = 1
-	contactRange     = 28  // touch radius around the player's AimPoint (its torso)
+	contactRange     = 10  // touch radius around the player's AimPoint (its torso)
 	contactKnockback = 280 // beats player speed briefly so a touch shoves the player
 	enemySize        = 22
 
@@ -67,6 +67,12 @@ type Enemy struct {
 	kbVel engine.Vector2
 	room  engine.Node // which room this enemy belongs to (world.*Room, opaque here)
 
+	// contact is a persistent hitbox child dealing touch damage; contactOn gates
+	// it per state (a wandering or winding-up enemy doesn't hurt). syncContact
+	// wires both from the FSM each server tick.
+	contact   *core.Hitbox
+	contactOn bool
+
 	aggro core.State[*Enemy] // state entered when a player appears (the kind's behaviour)
 
 	wanderDir   engine.Vector2 // current idle heading (zero = pausing)
@@ -106,6 +112,33 @@ func New(k Kind) *Enemy {
 		e.sprite = engine.NewSprite(e.imgIdle)
 		e.AddChild(e.sprite)
 	}
+
+	// Hurt area: a detect-only region a player swing lands on (LayerEnemyHurt),
+	// keeping the body's own layer (LayerEnemy) purely physical -- walls, push-out,
+	// separation. Off once dead so a corpse takes no more hits.
+	e.AddChild(core.NewHurtbox(
+		e,
+		e.Shape(),
+		core.LayerEnemyHurt,
+		func() bool { return !e.IsDead() },
+	))
+
+	// Contact damage: a persistent radial hitbox centred on the body. syncContact
+	// enables it and sets its payload per state; Enabled also keeps it inert on a
+	// client copy (only the server resolves hits).
+	e.contact = core.NewHitbox(core.HitboxParams{
+		Hit: core.Hit{
+			Damage:    contactDamage,
+			Knockback: engine.Vector2{X: contactKnockback},
+			Source:    e,
+		},
+		Shape:   engine.CircleShape{Radius: contactRange},
+		Layer:   core.LayerEnemyHit,
+		Mask:    core.LayerPlayerHurt,
+		Radial:  true,
+		Enabled: func() bool { return e.IsServer() && e.contactOn },
+	})
+	e.AddChild(e.contact)
 
 	e.fsm.Start(e, stateEnemyWander)
 	e.SetName("Enemy")
@@ -157,20 +190,26 @@ func (e *Enemy) Mask() uint32 {
 func (e *Enemy) Room() engine.Node        { return e.room }
 func (e *Enemy) SetRoom(room engine.Node) { e.room = room }
 
-// TakeHit satisfies core.Hittable: a player's swing lands here, drawing blood.
-func (e *Enemy) TakeHit(dmg int, knockback engine.Vector2) {
-	if !e.Hurt(dmg, enemyIFrames) {
-		return
+// TakeHit satisfies core.Hittable: a player's swing lands on the enemy's hurtbox
+// and routes here, drawing blood. Reports whether it landed (i-frames can swallow
+// it). Enemy i-frames are tiny (0.05s), so the Health gate -- not a hurtbox
+// layer-off like the player's -- is what dedupes; a swing overlapping longer than
+// that would otherwise re-hit.
+func (e *Enemy) TakeHit(hit core.Hit) bool {
+	if !e.Hurt(hit.Damage, enemyIFrames) {
+		return false
 	}
 
-	e.kbVel = core.Resist(knockback, e.Stats.Mass)
+	e.kbVel = core.Resist(hit.Knockback, e.Stats.Mass)
 
 	// Hang the blood off the enemy itself so the spray rides the body while the
 	// knockback slides it. In single-player it just renders; in co-op it's a
 	// OneShot Synchronizable the server replicates (anchored to this enemy) to
 	// every client. Same call either way -- gameplay never sees the network. A
 	// harder hit bleeds more.
-	e.QueueAddChild(NewBloodBurst(knockback, float64(dmg)))
+	e.QueueAddChild(NewBloodBurst(hit.Knockback, float64(hit.Damage)))
+
+	return true
 }
 
 func (e *Enemy) Update(dt float64) {
@@ -190,6 +229,7 @@ func (e *Enemy) Update(dt float64) {
 	e.TickInvuln(dt)
 	e.kbVel = e.kbVel.Scale(core.KnockbackDecay)
 	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
+	e.syncContact()
 	e.updateView()
 }
 
@@ -206,6 +246,31 @@ func (e *Enemy) NetworkSnapshot() engine.Snapshot {
 func (e *Enemy) ApplyNetworkSnapshot(s engine.Snapshot) {
 	e.Transform().Position = s.Pos
 	e.netState = int(math.Round(s.Extra["state"]))
+}
+
+// syncContact drives the contact hitbox from the current state: on (with the
+// right damage) only while the enemy is actively pressing an attack. This is the
+// one place per-state contact damage lives, so the state Updates stay pure AI --
+// no distance-check-then-TakeHit sprinkled through them.
+func (e *Enemy) syncContact() {
+	switch e.fsm.Current() {
+	case stateChaserChase, stateDasherChase:
+		e.contactOn = true
+		e.contact.SetHit(core.Hit{
+			Damage:    contactDamage,
+			Knockback: engine.Vector2{X: contactKnockback},
+			Source:    e,
+		})
+	case stateDasherCharge:
+		e.contactOn = true
+		e.contact.SetHit(core.Hit{
+			Damage:    dasherDashDamage,
+			Knockback: engine.Vector2{X: dasherDashKnock},
+			Source:    e,
+		})
+	default: // wander, dasher aim/recover, shooter track, dead: no contact damage
+		e.contactOn = false
+	}
 }
 
 // The three states the view (and depth sort) collapse to; this is what crosses

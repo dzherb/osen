@@ -8,44 +8,49 @@ import (
 	"osen/engine"
 )
 
-// Melee tuning shared by every swing. One place so the feel is adjustable
-// without hunting through entity code.
-const (
-	attackW, attackH = 44.0, 44.0 // swing area
-	hitboxLife       = 0.15       // seconds the swing stays active
-	KnockbackDecay   = 0.85       // per-frame decay of a knockback impulse
-)
+// KnockbackDecay is the per-frame decay of a knockback impulse, shared by every
+// entity that carries one (players, enemies).
+const KnockbackDecay = 0.85
 
-// Hitbox is a short-lived swing area: a Collidable (so CollisionWorld reports
-// overlaps) that is deliberately NOT a RigidBody, so PhysicsWorld never pushes
-// anything with it. It damages each target once -- JustEntered fires only on the
-// frame an overlap begins -- then frees itself.
-//
-// It carries no concrete-type knowledge: a target that is Shovable is shoved
-// (co-op PvP, no damage), otherwise a Hittable is damaged.
+// HitboxParams configures a Hitbox. It is a struct rather than a long argument
+// list so a call site reads as named fields and a new knob doesn't churn every
+// caller. Only Hit and Shape are really required; the rest have sane zero values
+// (Life 0 = persistent, no Tint = invisible, not Server = inert).
+type HitboxParams struct {
+	Hit    Hit
+	Shape  engine.Shape
+	Layer  uint32
+	Mask   uint32      // which hurtbox layers this box hits
+	Life   float64     // > 0: transient, frees itself when it runs out; <= 0: persistent
+	Radial bool        // knockback points outward from the box to each target (contact/AoE)
+	Tint   color.Color // draw colour; nil = invisible logic region (contact boxes, hazards)
+	Server bool        // authoritative copy resolves hits; a client-only visual passes false
+
+	// Enabled, when set, is a live gate replacing the Server check: the box
+	// participates and resolves only while it returns true. Lets a persistent box
+	// owned by a networked entity follow that entity's authority AND its state
+	// (e.g. an enemy's contact box: on only on the server, only while aggressive).
+	Enabled func() bool
+}
+
+// Hitbox is a reusable area that deals a Hit on contact: damage + knockback (+
+// future effects, via Hit). Spawn one for a melee swing, a boss AoE burst, or a
+// lingering hazard; attach a persistent one as a child for continuous contact
+// damage. It is a Collidable but never a RigidBody, so PhysicsWorld never pushes
+// anything with it -- it only detects and delivers.
 type Hitbox struct {
 	engine.BaseNode
 	engine.CollisionState
-	NetRole // server resolves hits; a remote copy is drawn-only
+	NetRole // authoritative copy resolves; a remote/visual copy stays out of the collision world
 
-	dmg   int
-	kb    engine.Vector2 // knockback impulse handed to whatever it hits
-	life  float64
-	owner engine.Node // the wielder, excluded so a swing can't hit itself
+	p   HitboxParams
+	img *ebiten.Image // lazily built from Shape+Tint on first Draw (never headless)
 }
 
-// NewHitbox builds a swing owned by owner. server=true makes it authoritative
-// (resolves hits); a client visual swing passes false and stays out of the
-// collision world entirely.
-func NewHitbox(dmg int, knockback engine.Vector2, owner engine.Node, server bool) *Hitbox {
-	h := engine.InitNode(&Hitbox{
-		dmg:   dmg,
-		kb:    knockback,
-		life:  hitboxLife,
-		owner: owner,
-	})
-
-	if server {
+// NewHitbox builds a hitbox from p.
+func NewHitbox(p HitboxParams) *Hitbox {
+	h := engine.InitNode(&Hitbox{p: p})
+	if p.Server {
 		h.SetServer()
 	}
 
@@ -54,87 +59,105 @@ func NewHitbox(dmg int, knockback engine.Vector2, owner engine.Node, server bool
 	return h
 }
 
-func (h *Hitbox) Shape() engine.Shape {
-	return engine.RectShape{HalfWidth: attackW / 2, HalfHeight: attackH / 2}
-}
+// SetHit swaps the payload on a live (usually persistent) hitbox -- e.g. an enemy
+// varying its contact damage between chasing and charging.
+func (h *Hitbox) SetHit(hit Hit) { h.p.Hit = hit }
 
-// Layer/Mask are live only on the authoritative copy; a client-side swing
-// (spawned for the visual) stays out of the collision world entirely.
+func (h *Hitbox) Shape() engine.Shape { return h.p.Shape }
+
+// Layer/Mask collapse to 0 while inactive, so an inert copy is simply absent from
+// the collision world -- no overlaps, nothing to resolve.
 func (h *Hitbox) Layer() uint32 {
-	if h.IsRemote() {
+	if !h.active() {
 		return 0
 	}
 
-	return LayerPlayerHit
+	return h.p.Layer
 }
 
 func (h *Hitbox) Mask() uint32 {
-	if h.IsRemote() {
+	if !h.active() {
 		return 0
 	}
 
-	return LayerEnemy | LayerPlayerHurt // damages enemies; shoves teammates (via their torso hurtbox)
+	return h.p.Mask
 }
 
-// Update resolves hits only on the authoritative copy; every copy (server, SP,
-// client visual) ticks its own lifetime and frees itself, so the swing isn't a
-// networked entity -- each machine spawns it as a child of the swinging player,
-// exactly like single-player, so it rides the player's transform.
 func (h *Hitbox) Update(dt float64) {
-	if h.IsServer() {
-		for _, c := range h.JustEntered() {
-			// Skip the wielder and, now that swings land on a player's torso
-			// hurtbox (a child) rather than the player node itself, the wielder's
-			// own hurtbox -- otherwise a swing would shove its owner.
-			if c == h.owner || c.Parent() == h.owner {
-				continue
-			}
-
-			switch t := c.(type) {
-			case Shovable: // co-op: knock a teammate back, no damage
-				t.Shove(h.kb)
-			case Hittable:
-				t.TakeHit(h.dmg, h.kb)
-			}
-		}
+	if h.active() {
+		h.resolve()
 	}
 
-	h.life -= dt
-	if h.life <= 0 {
-		h.QueueFree()
+	// Persistent boxes (Life <= 0) live and die with their owner; only a transient
+	// box counts down and frees itself.
+	if h.p.Life > 0 {
+		h.p.Life -= dt
+		if h.p.Life <= 0 {
+			h.QueueFree()
+		}
 	}
 }
 
 func (h *Hitbox) Draw(screen *ebiten.Image) {
-	img := hitboxImage()
-	gt := h.GlobalTransform()
+	if h.p.Tint == nil {
+		return // invisible logic region
+	}
 
-	// Match Sprite.Draw: center pivot, then the node's full world transform.
-	// During a camera DrawTree that transform carries the zoom (scale) and
-	// rotation, so the swing scales with the view instead of being a fixed
-	// pixel size.
+	ab := h.p.Shape.AABB()
+
+	if h.img == nil {
+		h.img = ebiten.NewImage(int(ab.Max.X-ab.Min.X), int(ab.Max.Y-ab.Min.Y))
+		h.img.Fill(h.p.Tint)
+	}
+
+	// Match Sprite.Draw: place the shape's local box, then the node's full world
+	// transform, so during a camera DrawTree the box scales/rotates with the view.
+	gt := h.GlobalTransform()
 	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Translate(-attackW/2, -attackH/2)
+	op.GeoM.Translate(ab.Min.X, ab.Min.Y)
 	op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
 	op.GeoM.Rotate(gt.Rotation)
 	op.GeoM.Translate(gt.Position.X, gt.Position.Y)
-	screen.DrawImage(img, op)
+	screen.DrawImage(h.img, op)
 }
 
-// hitboxImage lazily builds the one translucent swing sprite, shared by every
-// Hitbox. Lazy (not a package-init var) so the ebiten image is created at draw
-// time, after the game loop is up -- and so headless tests that never draw never
-// touch ebiten.
-//
-// ponytail: one flat yellow rect, no animation. Swap for a swing arc sprite when
-// art exists.
-var hbImg *ebiten.Image //nolint:gochecknoglobals
-
-func hitboxImage() *ebiten.Image {
-	if hbImg == nil {
-		hbImg = ebiten.NewImage(int(attackW), int(attackH))
-		hbImg.Fill(color.RGBA{R: 255, G: 230, B: 60, A: 90})
+// active reports whether this box detects and resolves this frame. Enabled wins
+// when set (persistent boxes owned by an entity); otherwise it's the net role,
+// so a client-side visual swing (Server=false) draws but never lands a hit.
+func (h *Hitbox) active() bool {
+	if h.p.Enabled != nil {
+		return h.p.Enabled()
 	}
 
-	return hbImg
+	return h.IsServer()
+}
+
+// resolve delivers the Hit to every eligible target. A transient box hits each
+// new overlap once (JustEntered); a persistent box re-checks everything it
+// overlaps each frame (CollidingWith) and relies on the target's i-frames to
+// dedupe -- which is how contact damage has always worked.
+func (h *Hitbox) resolve() {
+	targets := h.JustEntered()
+	if h.p.Life <= 0 {
+		targets = h.CollidingWith()
+	}
+
+	for _, c := range targets {
+		if c == h.p.Hit.Source || c.Parent() == h.p.Hit.Source {
+			continue // never hit the wielder or its own child hurtbox
+		}
+
+		t, ok := c.(Hittable)
+		if !ok {
+			continue
+		}
+
+		hit := h.p.Hit
+		if h.p.Radial {
+			dir := Normalize(c.GlobalTransform().Position.Sub(h.GlobalTransform().Position))
+			hit.Knockback = dir.Scale(h.p.Hit.Knockback.Length())
+		}
+
+		t.TakeHit(hit)
+	}
 }

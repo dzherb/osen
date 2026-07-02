@@ -174,10 +174,8 @@ func (chaserChase) Update(e *Enemy, _ float64) core.State[*Enemy] {
 
 	to := target.AimPoint().Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
-
-	if to.Length() < contactRange {
-		target.TakeHit(contactDamage, core.Normalize(to).Scale(contactKnockback))
-	}
+	// Contact damage is dealt by the enemy's persistent contact hitbox (see
+	// syncContact), not a range check here.
 
 	return stateChaserChase
 }
@@ -199,10 +197,7 @@ func (dasherChase) Update(e *Enemy, dt float64) core.State[*Enemy] {
 
 	to := target.AimPoint().Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
-
-	if to.Length() < contactRange {
-		target.TakeHit(contactDamage, core.Normalize(to).Scale(contactKnockback))
-	}
+	// Contact damage handled by the contact hitbox (syncContact).
 
 	e.stateTimer -= dt
 	if e.stateTimer <= 0 {
@@ -251,13 +246,8 @@ func (dasherCharge) Update(e *Enemy, dt float64) core.State[*Enemy] {
 	}
 
 	e.Velocity = e.dashDir.Scale(dasherDashSpeed).Add(e.kbVel)
-
-	if target := nearestPlayerInRoom(e); target != nil {
-		to := target.AimPoint().Sub(e.Transform().Position)
-		if to.Length() < contactRange {
-			target.TakeHit(dasherDashDamage, core.Normalize(to).Scale(dasherDashKnock))
-		}
-	}
+	// The charge's heavy contact damage is dealt by the contact hitbox, which
+	// syncContact bumps to the dash payload for this state.
 
 	e.stateTimer -= dt
 	if e.stateTimer <= 0 {

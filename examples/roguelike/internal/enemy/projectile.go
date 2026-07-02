@@ -107,7 +107,11 @@ func (p *Projectile) Update(dt float64) {
 		// A player's torso hurtbox (the only LayerPlayerHurt collidable) is a
 		// core.Hittable that routes the hit to its player; walls just stop the shot.
 		if target, ok := c.(core.Hittable); ok {
-			target.TakeHit(shotDamage, core.Normalize(p.vel).Scale(shotKnockback))
+			target.TakeHit(core.Hit{
+				Damage:    shotDamage,
+				Knockback: core.Normalize(p.vel).Scale(shotKnockback),
+				Source:    p,
+			})
 			p.QueueFree()
 
 			return

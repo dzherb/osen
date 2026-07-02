@@ -1,9 +1,9 @@
 // Package core holds the roguelike's shared simulation primitives: collision
-// layers, Health/Damageable, the melee Hitbox, the net-role mixin, the generic
-// FSM, and small tree/draw/math helpers. Every entity package (player, enemy,
-// world) imports it; core itself depends only on engine, so it never forms an
-// import cycle with the concrete entity types -- those talk to it through
-// interfaces (Damageable/Hittable/Shovable).
+// layers, Health, the Hit value with its Hitbox/Hurtbox pair, the net-role
+// mixin, the generic FSM, and small tree/draw/math helpers. Every entity package
+// (player, enemy, world) imports it; core itself depends only on engine, so it
+// never forms an import cycle with the concrete entity types -- those talk to it
+// through the Hittable interface.
 package core
 
 // Collision layers. Detection (CollisionWorld) and push-out (PhysicsWorld)
@@ -13,10 +13,12 @@ const (
 	LayerWall       uint32 = 1 << 0 // static room borders
 	LayerPlayer     uint32 = 1 << 1 // player bodies, at the feet (walls, doors, enemy push)
 	LayerEnemy      uint32 = 1 << 2 // enemy bodies (stop at walls)
-	LayerPlayerHit  uint32 = 1 << 3 // a player's swing area (detect-only)
+	LayerPlayerHit  uint32 = 1 << 3 // a player's swing hitbox (detect-only)
 	LayerDoor       uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
 	LayerEnemyShot  uint32 = 1 << 5 // enemy projectile (hits players and walls)
-	LayerPlayerHurt uint32 = 1 << 6 // a player's torso hurtbox: what shots damage (detect-only)
+	LayerPlayerHurt uint32 = 1 << 6 // a player's torso hurtbox: what enemy hits damage (detect-only)
+	LayerEnemyHurt  uint32 = 1 << 7 // an enemy's hurtbox: what player swings damage (detect-only)
+	LayerEnemyHit   uint32 = 1 << 8 // an enemy's contact/melee hitbox (detect-only)
 )
 
 // Draw layering. Living entities (players, enemies, projectiles) draw in world-Y

@@ -92,7 +92,7 @@ func TestTakeHitDamageAndKnockback(t *testing.T) { //nolint:paralleltest
 	p := New()
 	hp := p.HP
 
-	p.TakeHit(4, engine.Vector2{X: 100})
+	p.TakeHit(core.Hit{Damage: 4, Knockback: engine.Vector2{X: 100}})
 
 	assert.Equal(t, hp-4, p.HP, "damage applied")
 	assert.Equal(t, engine.Vector2{X: 100}, p.kbVel, "knockback stored (mass 1)")
@@ -100,7 +100,7 @@ func TestTakeHitDamageAndKnockback(t *testing.T) { //nolint:paralleltest
 
 func TestRevive(t *testing.T) { //nolint:paralleltest
 	p := New()
-	p.TakeHit(p.HP, engine.Vector2{}) // kill
+	p.TakeHit(core.Hit{Damage: p.HP}) // kill
 	require.True(t, p.IsDead())
 
 	p.Revive()
@@ -113,11 +113,11 @@ func TestTakeHitIFrames(t *testing.T) { //nolint:paralleltest
 	p := New()
 	require.Positive(t, p.Stats.IFrames)
 
-	p.TakeHit(4, engine.Vector2{X: 100})
+	p.TakeHit(core.Hit{Damage: 4, Knockback: engine.Vector2{X: 100}})
 	hp := p.HP
 
 	// Second hit while i-frames are open: no damage, knockback not refreshed.
-	p.TakeHit(4, engine.Vector2{X: 999})
+	p.TakeHit(core.Hit{Damage: 4, Knockback: engine.Vector2{X: 999}})
 
 	assert.Equal(t, hp, p.HP, "i-frames block the second hit")
 	assert.Equal(t, engine.Vector2{X: 100}, p.kbVel, "knockback not re-applied during i-frames")
@@ -127,21 +127,24 @@ func TestMassResistsKnockback(t *testing.T) { //nolint:paralleltest
 	p := New()
 	p.Stats.Mass = 2 // twice as sturdy: half the knockback
 
-	p.TakeHit(1, engine.Vector2{X: 100})
+	p.TakeHit(core.Hit{Damage: 1, Knockback: engine.Vector2{X: 100}})
 	assert.Equal(t, engine.Vector2{X: 50}, p.kbVel, "TakeHit divides impulse by mass")
 
 	p.ClearInvuln()
-	p.Shove(engine.Vector2{X: 100})
-	assert.Equal(t, engine.Vector2{X: 50}, p.kbVel, "Shove divides impulse by mass")
+	p.TakeHit(core.Hit{Knockback: engine.Vector2{X: 100}, Source: New()}) // teammate
+	assert.Equal(t, engine.Vector2{X: 50}, p.kbVel, "a friendly hit divides impulse by mass")
 }
 
-func TestShoveNoDamage(t *testing.T) { //nolint:paralleltest
+// TestFriendlyHitNoDamage covers the co-op rule inside TakeHit: a hit whose
+// Source is another player only shoves -- no damage, no i-frames.
+func TestFriendlyHitNoDamage(t *testing.T) { //nolint:paralleltest
 	p := New()
 	hp := p.HP
 
-	p.Shove(engine.Vector2{X: 80})
+	landed := p.TakeHit(core.Hit{Damage: 99, Knockback: engine.Vector2{X: 80}, Source: New()})
 
-	assert.Equal(t, hp, p.HP, "a shove deals no damage")
+	assert.True(t, landed, "a friendly hit still lands (as a shove)")
+	assert.Equal(t, hp, p.HP, "a teammate's hit deals no damage")
 	assert.Equal(t, engine.Vector2{X: 80}, p.kbVel)
 }
 
@@ -149,7 +152,7 @@ func TestDeathBecomesGhost(t *testing.T) { //nolint:paralleltest
 	p := New()
 	eng := simWorld(t, p)
 
-	p.TakeHit(p.HP, engine.Vector2{X: 500}) // lethal
+	p.TakeHit(core.Hit{Damage: p.HP, Knockback: engine.Vector2{X: 500}}) // lethal
 
 	for range 3 {
 		eng.Simulate(1.0 / 60.0)
@@ -173,7 +176,7 @@ func TestGhostMovesAtGhostSpeed(t *testing.T) { //nolint:paralleltest
 	})
 	eng := simWorld(t, p)
 
-	p.TakeHit(p.HP, engine.Vector2{}) // die -> ghost
+	p.TakeHit(core.Hit{Damage: p.HP}) // die -> ghost
 
 	for range 2 { // tick 1 transitions into the ghost, tick 2 it moves
 		eng.Simulate(1.0 / 60.0)
@@ -286,7 +289,9 @@ func TestSnapshotRoundTrip(t *testing.T) { //nolint:paralleltest
 	src := New()
 	src.Transform().Position = engine.Vector2{X: 42, Y: -7}
 	src.facing = engine.Vector2{X: -1}
-	src.TakeHit(5, engine.Vector2{X: 300}) // sets hp, kbVel (so the kb flag trips)
+	src.TakeHit(
+		core.Hit{Damage: 5, Knockback: engine.Vector2{X: 300}},
+	) // sets hp, kbVel (so the kb flag trips)
 
 	snap := src.NetworkSnapshot()
 

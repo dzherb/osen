@@ -56,7 +56,16 @@ const (
 	// Ghost (the spectator a dead player becomes): a pale, translucent idle pose.
 	ghostAlpha  = 0.5 // ghost sprite opacity
 	ghostWhiten = 0.6 // fraction the ghost's colour is washed toward white [0,1]
+
+	// Melee swing hitbox: a short-lived square reaching out along the facing from
+	// the torso. Size/lifetime are feel; damage/reach/knockback/cooldown are Stats.
+	swingW, swingH = 44.0, 44.0
+	swingLife      = 0.15
 )
+
+// swingTint is the translucent yellow of the swing hitbox. ponytail: one flat
+// rect, no animation -- swap for a swing-arc sprite when art exists.
+var swingTint = color.RGBA{R: 255, G: 230, B: 60, A: 90} //nolint:gochecknoglobals
 
 // Torch the player carries: a warm, near-white glow reaching a bit past a
 // screen's worth of the dim forest. Only visible under a scene's LightLayer.
@@ -296,7 +305,20 @@ func New() *Player {
 		st.Position = engine.Vector2{Y: spriteYOffset}
 	}
 
-	p.AddChild(newHurtbox(p))
+	// Torso hurtbox: a detect-only region routing hits to the player, raised onto
+	// the chest so a shot lands on the body rather than the little feet box. Its
+	// layer drops to 0 while dead or invulnerable -- that (not a Health check) is
+	// how the player's i-frames work: an invulnerable player is simply absent from
+	// the collision world, so no hit reaches it (safe because the 1s window
+	// outlasts any swing overlapping it).
+	hurt := core.NewHurtbox(
+		p,
+		engine.RectShape{HalfWidth: hurtW / 2, HalfHeight: hurtH / 2},
+		core.LayerPlayerHurt,
+		func() bool { return !p.IsDead() && !p.Invulnerable() },
+	)
+	hurt.Transform().Position = engine.Vector2{Y: hurtOffsetY}
+	p.AddChild(hurt)
 
 	// A torch the player always carries: a warm glow that follows them. It only
 	// shows where a scene has an engine.LightLayer (the dim forest); in the lit
@@ -432,18 +454,28 @@ func (p *Player) Mask() uint32 {
 	return core.LayerWall
 }
 
-// TakeHit satisfies core.Hittable. Contact damage routes here from Enemy.Update.
-func (p *Player) TakeHit(dmg int, knockback engine.Vector2) {
-	if p.Hurt(dmg, p.Stats.IFrames) {
-		p.kbVel = core.Resist(knockback, p.Stats.Mass)
+// TakeHit satisfies core.Hittable: every hit on the player routes here (through
+// its torso hurtbox). A hit from a teammate (co-op) only knocks the player back
+// -- no damage, no i-frames -- so you can shove an ally out of danger but never
+// hurt them; every other source deals its full damage. Reports whether it landed
+// so a projectile can free / a spark can spawn only on a real hit.
+func (p *Player) TakeHit(hit core.Hit) bool {
+	if hit.Source == p {
+		return false // own swing, never self-hits (also guarded at the hitbox)
 	}
-}
 
-// Shove satisfies core.Shovable: a knockback impulse with no damage and no
-// i-frames -- the player-vs-player hit in co-op. You can knock a teammate around
-// but not hurt them. (Skipping i-frames also means it never shields them from an
-// enemy.)
-func (p *Player) Shove(impulse engine.Vector2) { p.kbVel = core.Resist(impulse, p.Stats.Mass) }
+	if _, teammate := hit.Source.(*Player); teammate {
+		p.kbVel = core.Resist(hit.Knockback, p.Stats.Mass) // friendly fire: shove only
+		return true
+	}
+
+	if p.Hurt(hit.Damage, p.Stats.IFrames) {
+		p.kbVel = core.Resist(hit.Knockback, p.Stats.Mass)
+		return true
+	}
+
+	return false
+}
 
 func (p *Player) Update(dt float64) {
 	if p.IsServer() {
@@ -727,13 +759,22 @@ func (p *Player) attack() {
 	// the hitbox lines up with the directional sprite (and a future swing anim).
 	aim := cardinalUnit(p.facing)
 
-	// Server swing resolves hits; a client swing is visual only.
-	hb := core.NewHitbox(
-		p.Stats.AttackDamage,
-		aim.Scale(p.Stats.HitKnockback),
-		p,
-		p.IsServer(),
-	)
+	// Server swing resolves hits; a client swing is visual only (Server=false).
+	// It hits enemy hurtboxes (damage) and other players' hurtboxes (shove, no
+	// damage -- the co-op rule, decided in the receiver's TakeHit).
+	hb := core.NewHitbox(core.HitboxParams{
+		Hit: core.Hit{
+			Damage:    p.Stats.AttackDamage,
+			Knockback: aim.Scale(p.Stats.HitKnockback),
+			Source:    p,
+		},
+		Shape:  engine.RectShape{HalfWidth: swingW / 2, HalfHeight: swingH / 2},
+		Layer:  core.LayerPlayerHit,
+		Mask:   core.LayerEnemyHurt | core.LayerPlayerHurt,
+		Life:   swingLife,
+		Tint:   swingTint,
+		Server: p.IsServer(),
+	})
 	// Swing from the torso, not the feet origin: raise the local spawn to the
 	// hurtbox height, then reach out along facing. (hb is a child of the player.)
 	hb.Transform().Position = engine.Vector2{
@@ -847,44 +888,7 @@ func (p *Player) updateBlink() {
 	p.sprite.Alpha = blinkMin + (1-blinkMin)*wave
 }
 
-// hurtbox is the player's torso hit area: a detect-only Collidable child raised
-// onto the body, so enemy shots damage the chest rather than passing over the
-// little feet box. It carries no health of its own -- a hit routes straight to
-// the owning player. Separate from the player Body because a Collidable has one
-// Shape, and the body's is the feet (walls, doors, enemy push-out).
-type hurtbox struct {
-	engine.BaseNode
-
-	owner *Player
-}
-
-func newHurtbox(owner *Player) *hurtbox {
-	h := engine.InitNode(&hurtbox{owner: owner})
-	h.Transform().Position = engine.Vector2{Y: hurtOffsetY}
-	h.SetName("Hurtbox")
-
-	return h
-}
-
-func (h *hurtbox) Shape() engine.Shape {
-	return engine.RectShape{HalfWidth: hurtW / 2, HalfHeight: hurtH / 2}
-}
-
-// Layer drops to 0 with the owner's death, so a corpse stops taking shots --
-// mirroring Player.Layer.
-func (h *hurtbox) Layer() uint32 {
-	if h.owner.IsDead() {
-		return 0
-	}
-
-	return core.LayerPlayerHurt
-}
-
-func (h *hurtbox) Mask() uint32 { return 0 } // detect-only: shots mask it, it masks nothing
-
-// TakeHit forwards a shot's damage to the owning player (core.Hittable).
-func (h *hurtbox) TakeHit(dmg int, knockback engine.Vector2) { h.owner.TakeHit(dmg, knockback) }
-
-// Shove forwards a teammate's swing (co-op PvP, no damage) to the owning player
-// (core.Shovable), so a melee hit lands on the torso like every other hit.
-func (h *hurtbox) Shove(impulse engine.Vector2) { h.owner.Shove(impulse) }
+// The player's torso hurtbox is a core.Hurtbox attached in New (see there): a
+// detect-only region raised onto the chest that routes hits to the player. It is
+// separate from the player Body because a Collidable has one Shape and the body's
+// is the feet (walls, doors, enemy push-out).

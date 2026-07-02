@@ -30,8 +30,15 @@ func TestHitboxShovesPlayerNoDamage(t *testing.T) { //nolint:paralleltest
 	scene.AddChild(victim)
 
 	kb := engine.Vector2{X: DefaultStats.HitKnockback}
-	hb := core.NewHitbox(DefaultStats.AttackDamage, kb, attacker, true)
-	hb.Transform().Position = engine.Vector2{X: 100, Y: 100} // over both players
+	hb := core.NewHitbox(core.HitboxParams{
+		Hit:    core.Hit{Damage: DefaultStats.AttackDamage, Knockback: kb, Source: attacker},
+		Shape:  engine.RectShape{HalfWidth: 30, HalfHeight: 30},
+		Layer:  core.LayerPlayerHit,
+		Mask:   core.LayerPlayerHurt, // lands on the victim's torso hurtbox
+		Life:   0.2,
+		Server: true,
+	})
+	hb.Transform().Position = engine.Vector2{X: 100, Y: 100} // over both players' torsos
 	scene.AddChild(hb)
 
 	eng.Scenes.Goto(scene)
