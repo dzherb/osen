@@ -165,6 +165,10 @@ func attachView(
 
 	if r == core.Forest {
 		scene.AddChild(NewMinimap(cells, p))
+		// The forest is dim: composite a lightmap over it (the player carries a
+		// torch; a campfire near the start room shows two glows reinforcing).
+		scene.AddChild(newForestLighting())
+		scene.AddChild(NewCampfire(SpawnPos().Add(engine.Vector2{X: 150, Y: -40})))
 	}
 }
 

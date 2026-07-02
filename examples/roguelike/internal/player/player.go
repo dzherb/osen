@@ -58,6 +58,17 @@ const (
 	ghostWhiten = 0.6 // fraction the ghost's colour is washed toward white [0,1]
 )
 
+// Torch the player carries: a warm, near-white glow reaching a bit past a
+// screen's worth of the dim forest. Only visible under a scene's LightLayer.
+var torchColor = color.RGBA{R: 255, G: 210, B: 150, A: 255} //nolint:gochecknoglobals
+
+const (
+	// (1-d)^2 falloff has a tighter bright core than the old curve, so the reach
+	// is bumped up to keep a torch's worth of lit floor around the player.
+	torchRadius = 300.0
+	torchGlow   = 0.1
+)
+
 // GhostSpeed is the dead player's free-roam speed -- its own, independent of
 // Stats, and a touch quicker than a fresh living player so spectating never drags.
 const GhostSpeed = 210
@@ -286,6 +297,14 @@ func New() *Player {
 	}
 
 	p.AddChild(newHurtbox(p))
+
+	// A torch the player always carries: a warm glow that follows them. It only
+	// shows where a scene has an engine.LightLayer (the dim forest); in the lit
+	// city there is no lightmap, so it costs nothing visible. Parented to the
+	// player, it moves for free. Harmless on the headless server (draws nothing).
+	torch := engine.NewLight(torchColor, torchRadius)
+	torch.Glow = torchGlow // a faint bloom so the flame reads as a light, not just a reveal
+	p.AddChild(torch)
 
 	p.fsm.Start(p, statePlayerAlive)
 	p.SetName("Player")

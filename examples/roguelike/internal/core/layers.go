@@ -34,6 +34,11 @@ const (
 // outranks a default-z overlay and the player draws on top of the HUD.
 const ZOverlay = 1 << 30
 
+// ZLighting is where the engine.LightLayer sits: above every entity (so the
+// whole world is lit) but below ZOverlay (so the HUD/minimap draw on top of the
+// lightmap, unlit -- lighting must never dim the UI).
+const ZLighting = 1 << 29
+
 // depthBase lifts DepthZ clear of the fixed bands above. Rooms sit at negative
 // world Y (the floor grows up/left from the origin -- the start room is cell 0,0
 // and a door leads to 0,-1), so a raw int(Y) would go negative and sort a living

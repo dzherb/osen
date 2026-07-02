@@ -88,6 +88,9 @@ Coverage:
 - `tween_test.go` — Tween Float/Vec2, parallel vs Then sequencing, easing
   endpoints, Loop (never finishes), AutoFree, Call (on-finish, immediate, loops)
 - `debug_test.go` — debugLabel: DebugInfoer override wins over Name+ID fallback
+- `lighting_test.go` — lightFalloff (CPU reference for the shader), lightInView
+  cull, collectLights (skip disabled/off-screen, clamp intensity, zoom scales
+  radius)
 
 Node types that need ebiten (Sprite, Draw) are not unit-tested here; rely on
 the `examples/showcase` integration run (`make run`) for those.
@@ -122,6 +125,19 @@ engine/
                   culled draw; CellAt/At for game-side tile collision)
   camera.go     — Camera (Engine field, not a node): world->screen View applied
                   only during Draw; WorldToScreen/ScreenToWorld
+  lighting.go   — Stardew-style 2D lighting (Godot CanvasModulate+Light2D-ish):
+                  Light node (colour/radius/intensity/glow, parent to any node,
+                  draws nothing) + LightLayer node (composites ambient darkness
+                  + every visible Light over the frame). Place LightLayer above
+                  the world and below the HUD in z; lights combine additively
+                  and clamp. No shadows (occlusion left as a separate concern).
+                  ONE Kage pass does everything in float: per-pixel analytic
+                  falloff from light uniforms (max 32 on-screen, CPU-culled),
+                  scene*light + glow, Hoskins-hash dither, single 8-bit quantize
+                  at output. Deliberately NO intermediate lightmap texture: any
+                  8-bit buffer holding the gradient (the old stamped-brush
+                  design) re-quantizes it and bands/streaks no matter how it's
+                  dithered (and sin() hashes die on pixel-scale coords)
   timer.go      — Timer node (NewTimer(dur, oneShot); poll IsFinished/TimeLeft,
                   Reset): one-shot delay or repeating cadence, no manual elapsed
   tween.go      — Tween node + EaseFunc curves: fluent builder (Float/Vec2 +
@@ -144,6 +160,10 @@ engine/
                   space from Engine.Draw
   game.go       — Engine; Simulate (headless step) + Update (ebiten wrapper)
 examples/
+  lightlab/main.go   — isolated lighting harness: a flat checkerboard lit by one
+                       LightLayer, no game to navigate. `go run ./examples/lightlab`
+                       for a window, or `... out.png` to render one real-GPU frame
+                       and exit (for eyeballing the gradient / banding)
   showcase/          — comprehensive feature demo, split by domain:
     main.go          — Engine bootstrap, res bundle, input bindings, embed
     hud.go           — LevelManager (hotkeys) + HUD overlay (persistent)
