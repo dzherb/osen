@@ -4,14 +4,21 @@
 // formatted strings) instead. Translations live in locales/*.json — adding a
 // language is adding a file, no Go changes. Everything behind T is swappable;
 // the call sites are not, so route through it from day one.
+//
+// Locales load from the embedded set at startup; Load layers a mods directory
+// on top so players can drop in custom languages — see Load.
 package i18n
 
 import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"log"
 	"sort"
 	"strings"
+
+	"osen/engine/modfs"
 )
 
 //go:embed locales/*.json
@@ -21,34 +28,68 @@ const fallback = "en"
 
 var current = fallback //nolint:gochecknoglobals
 
-var dicts = loadDicts() //nolint:gochecknoglobals
+// sources is where loadDicts reads locales/*.json from — the embed alone until
+// Load layers a mods dir over it.
+var sources fs.FS = locales //nolint:gochecknoglobals
 
-// loadDicts reads every locales/*.json into a lang -> key -> text map. Embedded
-// data is a build asset, so a missing dir or malformed file is a panic, not a
-// recoverable error.
-func loadDicts() map[string]map[string]string {
+var dicts = loadDicts(true) //nolint:gochecknoglobals
+
+// Load layers a mods filesystem over the embedded locales and reloads. Files
+// under <mods>/locales/*.json add new languages or replace built-in ones
+// whole-file (not per-key, so ship a complete file). Bad mod files are logged
+// and skipped, never fatal. Call once at startup, before the first T().
+func Load(mods fs.FS) {
+	sources = modfs.OverlayFS{locales, mods}
+	dicts = loadDicts(false)
+}
+
+// loadDicts reads every locales/*.json from sources into a lang -> key -> text
+// map. strict is for the embedded base (a build asset: a missing dir or bad
+// file is a panic); Load passes strict=false for the untrusted mods layer,
+// where a bad file is logged and skipped.
+func loadDicts(strict bool) map[string]map[string]string {
 	out := map[string]map[string]string{}
 
-	files, err := locales.ReadDir("locales")
+	files, err := fs.ReadDir(sources, "locales")
 	if err != nil {
-		panic(err)
+		if strict {
+			panic(err)
+		}
+
+		log.Printf("i18n: %v", err)
+
+		return out
 	}
 
 	for _, f := range files {
-		data, err := locales.ReadFile("locales/" + f.Name())
+		name := "locales/" + f.Name()
+
+		data, err := fs.ReadFile(sources, name)
 		if err != nil {
-			panic(err)
+			fail(strict, name, err)
+
+			continue
 		}
 
 		d := map[string]string{}
 		if err := json.Unmarshal(data, &d); err != nil {
-			panic(fmt.Sprintf("i18n: %s: %v", f.Name(), err))
+			fail(strict, name, err)
+
+			continue
 		}
 
 		out[strings.TrimSuffix(f.Name(), ".json")] = d
 	}
 
 	return out
+}
+
+func fail(strict bool, name string, err error) {
+	if strict {
+		panic(fmt.Sprintf("i18n: %s: %v", name, err))
+	}
+
+	log.Printf("i18n: skip %s: %v", name, err)
 }
 
 // SetLang switches the active language. Unknown langs are ignored (stays put).

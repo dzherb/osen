@@ -20,6 +20,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/netcode"
 	"osen/examples/roguelike/internal/player"
@@ -35,8 +36,18 @@ func main() {
 	mode := flag.String("mode", "menu", "menu|sp|server|client")
 	addr := flag.String("addr", defaultAddr, "host:port")
 	worldName := flag.String("world", defaultWorld, "name of the world to host/play")
+	modsDir := flag.String(
+		"mods",
+		"mods",
+		"directory layered over built-in assets (custom locales, etc.)",
+	)
 
 	flag.Parse()
+
+	// Layer the mods dir over embedded locales so players can drop in custom
+	// languages under <mods>/locales/*.json. Absent dir is harmless — the
+	// overlay just falls through to the embedded set.
+	i18n.Load(os.DirFS(*modsDir))
 
 	// Bindings are global engine state; set them once up front (the headless
 	// server never reads them, so binding there is harmless).
