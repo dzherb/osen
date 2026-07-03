@@ -51,6 +51,7 @@
 
   "hero.joined": "%s подключился",
   "hero.left": "%s вышел",
+  "hero.kicked": "%s был кикнут",
   "hero.you_died": "Вы погибли",
   "hero.died": "%s погиб",
 

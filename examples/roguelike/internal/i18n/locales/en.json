@@ -51,6 +51,7 @@
 
   "hero.joined": "%s joined",
   "hero.left": "%s left",
+  "hero.kicked": "%s was kicked",
   "hero.you_died": "You died",
   "hero.died": "%s died",
 

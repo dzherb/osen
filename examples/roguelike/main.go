@@ -268,7 +268,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	level.ApplyResolution(eng) // carry the last-picked resolution into this session
 
 	w := world.NewWorld(worldName)
-	pid := core.LoadOrCreatePlayerID()
+	pid := core.LoadOrCreatePlayerIdentity()
 	p, isNew := newLocalPlayer(w, pid)
 
 	// The game log lives in Persistent so it survives scene swaps (creation,
@@ -299,7 +299,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
 		if level.IsCommand(text) {
-			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
+			commands.Dispatch(text, w.CommandsEnabled, level.ModeSinglePlayer, level.CommandContext{
 				Director: director,
 				Reply:    func(line string) { gameLog.Push(line, core.LogPersonal) },
 			})
@@ -333,7 +333,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 // newLocalPlayer spawns the single-player local player, binds it to its hero in w
 // (so its name and later its meta persist across a restart), and reports whether
 // the hero is new (first entry -> prompt for a name).
-func newLocalPlayer(w *world.World, pid core.PlayerID) (*player.Player, bool) {
+func newLocalPlayer(w *world.World, pid core.PlayerIdentity) (*player.Player, bool) {
 	p := player.New()
 	isNew := world.AdoptHero(w, pid, p)
 

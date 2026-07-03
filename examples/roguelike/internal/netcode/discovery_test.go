@@ -19,7 +19,7 @@ func TestDiscoveryRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	w := world.NewWorld("Dungeon")
-	pid := core.PlayerID("host-1")
+	pid := core.PlayerIdentity("host-1")
 	world.NameHero(w, pid, player.New(), "Conan")
 
 	s := &Server{world: w, peers: &peers{hostHero: pid}}

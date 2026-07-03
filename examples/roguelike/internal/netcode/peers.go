@@ -2,6 +2,7 @@ package netcode
 
 import (
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +22,7 @@ type peers struct {
 
 	mu       sync.Mutex
 	clients  map[string]*udpClient
-	hostHero core.PlayerID // first hero to join: whose world this is (LAN discovery)
+	hostHero core.PlayerIdentity // first hero to join: whose world this is (LAN discovery)
 }
 
 func newPeers(conn *net.UDPConn) *peers {
@@ -38,7 +39,7 @@ func (p *peers) get(key string) *udpClient {
 
 // add registers c under key and, if it is the first ever, records its hero as
 // the host (whose world this is, advertised in LAN discovery).
-func (p *peers) add(key string, c *udpClient, pid core.PlayerID) {
+func (p *peers) add(key string, c *udpClient, pid core.PlayerIdentity) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -50,7 +51,7 @@ func (p *peers) add(key string, c *udpClient, pid core.PlayerID) {
 }
 
 // host returns the host hero id (empty until the first client joins).
-func (p *peers) host() core.PlayerID {
+func (p *peers) host() core.PlayerIdentity {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -66,6 +67,31 @@ func (p *peers) timedOut(now time.Time, d time.Duration) []*udpClient {
 
 	for key, c := range p.clients {
 		if now.UnixNano()-c.lastSeen.Load() > int64(d) {
+			gone = append(gone, c)
+
+			delete(p.clients, key)
+		}
+	}
+
+	return gone
+}
+
+// removeByName removes and returns every connected client -- except the one at
+// exceptKey -- whose player's username case-insensitively matches name. Names
+// aren't unique, so several may match; exceptKey keeps the host from kicking
+// itself on a name collision. Used by /kick.
+func (p *peers) removeByName(name, exceptKey string) []*udpClient {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	var gone []*udpClient
+
+	for key, c := range p.clients {
+		if key == exceptKey {
+			continue
+		}
+
+		if strings.EqualFold(strings.TrimSpace(c.player.Username()), name) {
 			gone = append(gone, c)
 
 			delete(p.clients, key)

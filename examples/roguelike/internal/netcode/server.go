@@ -312,13 +312,52 @@ func (s *Server) drainCommands() {
 	for {
 		select {
 		case pc := <-s.cmdCh:
-			s.commands.Dispatch(pc.text, s.world.CommandsEnabled, level.CommandContext{
-				Director: s.director,
-				Reply:    func(line string) { s.peers.sendTo(pc.addr, logFrame(line, core.LogPersonal)) },
-			})
+			s.commands.Dispatch(
+				pc.text,
+				s.world.CommandsEnabled,
+				level.ModeCoop,
+				level.CommandContext{
+					Director: s.director,
+					Reply:    func(line string) { s.peers.sendTo(pc.addr, logFrame(line, core.LogPersonal)) },
+					Kick:     func(target string) { s.kick(pc.addr, target) },
+				},
+			)
 		default:
 			return
 		}
+	}
+}
+
+// kick drops the player(s) named target at the request of the client at
+// requester. Host-only: whoever holds the host hero (first to join) may kick.
+// It's a disconnect, not a ban -- the kicked client hits its DisconnectScreen
+// and may rejoin. Runs on the gameLoop goroutine (via a queued command), so
+// QueueFree and the broadcasts are safe. Failures reply privately to the caller;
+// a success is the shared "was kicked" line, so no personal echo is needed.
+func (s *Server) kick(requester *net.UDPAddr, target string) {
+	reply := func(line string) { s.peers.sendTo(requester, logFrame(line, core.LogPersonal)) }
+
+	key := requester.String()
+
+	me := s.peers.get(key)
+	if me == nil || me.player.Identity() != s.peers.host() {
+		reply("only the host can kick players")
+
+		return
+	}
+
+	gone := s.peers.removeByName(target, key)
+	if len(gone) == 0 {
+		reply("no player named " + target)
+
+		return
+	}
+
+	for _, c := range gone {
+		c.player.QueueFree()
+		s.peers.sendAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
+		s.log.Broadcast(i18n.Tf("hero.kicked", c.player.Username()), core.LogGlobal)
+		log.Printf("player %d kicked by host", c.player.ID())
 	}
 }
 
@@ -446,7 +485,7 @@ func (s *Server) handlePacket(addr *net.UDPAddr, msgs []Msg) {
 
 	for _, m := range msgs {
 		if m.T == msgJoin { // the only message that creates/reassigns the client
-			c = s.join(key, addr, c, core.PlayerID(m.PlayerID))
+			c = s.join(key, addr, c, core.PlayerIdentity(m.PlayerID))
 
 			continue
 		}
@@ -490,7 +529,12 @@ func (s *Server) handleClientMsg(c *udpClient, addr *net.UDPAddr, m Msg) {
 // idempotent: a lost welcome is fixed by the client's next join retry. The
 // player's identity comes from the world's hero for pid (its saved name, once
 // names persist).
-func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.PlayerID) *udpClient {
+func (s *Server) join(
+	key string,
+	addr *net.UDPAddr,
+	c *udpClient,
+	pid core.PlayerIdentity,
+) *udpClient {
 	if c == nil {
 		p, in := newServerPlayer(spawnPos())
 		isNew := world.AdoptHero(s.world, pid, p)
@@ -528,7 +572,7 @@ func (s *Server) join(key string, addr *net.UDPAddr, c *udpClient, pid core.Play
 // moment they finish creation and actually enter the world: the player is spawned
 // into the tree now, and the deferred "joined" line goes out with the real name.
 func (s *Server) setName(c *udpClient, name string) {
-	final := world.NameHero(s.world, c.player.HeroID(), c.player, name)
+	final := world.NameHero(s.world, c.player.Identity(), c.player, name)
 
 	if c.newHero {
 		c.newHero = false

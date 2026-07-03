@@ -28,7 +28,7 @@ func TestLoadOrCreateAtNoStorage(t *testing.T) {
 	assert.NotEqual(t, loadOrCreateAt(""), loadOrCreateAt(""))
 }
 
-func TestPlayerIDEnvOverride(t *testing.T) {
+func TestPlayerIdentityEnvOverride(t *testing.T) {
 	t.Setenv("OSEN_PLAYER_ID", "alice")
-	assert.Equal(t, PlayerID("alice"), LoadOrCreatePlayerID())
+	assert.Equal(t, PlayerIdentity("alice"), LoadOrCreatePlayerIdentity())
 }

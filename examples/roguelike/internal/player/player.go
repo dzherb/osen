@@ -235,9 +235,9 @@ type Player struct {
 
 	Stats Stats // mutable combat/movement profile (upgrades mutate this)
 
-	username string        // display name (random for now; the wire/chat use it, not the id)
-	heroID   core.PlayerID // the persistent hero this player was spawned from (server-side)
-	showName bool          // draw the name above the body (remote teammates only, not you)
+	username string              // display name (random for now; the wire/chat use it, not the id)
+	identity core.PlayerIdentity // the persistent hero this player was spawned from (server-side)
+	showName bool                // draw the name above the body (remote teammates only, not you)
 
 	fsm      core.Machine[*Player]
 	facing   engine.Vector2 // unit aim direction; defaults to right
@@ -420,13 +420,12 @@ func (p *Player) MoveSpeed() float64 {
 	return p.Stats.Speed
 }
 
-// HeroID is the persistent hero this player was spawned from. Set server-side on
-// join (see world.AdoptHero); the durable link from a runtime entity to its save
-// profile.
-func (p *Player) HeroID() core.PlayerID { return p.heroID }
+// Identity returns the persistent hero this player maps to (the server links it
+// via world.AdoptHero on join). Private -- the auth token, never sent to peers.
+func (p *Player) Identity() core.PlayerIdentity { return p.identity }
 
-// SetHeroID records which hero this player embodies.
-func (p *Player) SetHeroID(id core.PlayerID) { p.heroID = id }
+// SetIdentity binds the player to its persistent hero; server-side only.
+func (p *Player) SetIdentity(id core.PlayerIdentity) { p.identity = id }
 
 func (p *Player) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: footprintW / 2, HalfHeight: footprintH / 2}

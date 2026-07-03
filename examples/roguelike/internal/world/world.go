@@ -1,5 +1,5 @@
 // Package world is the top-level container -- a save, held in memory for now. It
-// owns the heroes (persistent player profiles, keyed by their stable PlayerID)
+// owns the heroes (persistent player profiles, keyed by their stable PlayerIdentity)
 // and will own the active reality (city or forest level) as those land.
 // ponytail: RAM only; a Load/Save to disk is the next layer, not built yet.
 package world
@@ -19,7 +19,7 @@ const MaxNameLen = 16
 // deaths and reconnects. Tiny for now (id + name); the appearance constructor and
 // meta-progression hang here later.
 type Hero struct {
-	ID   core.PlayerID
+	ID   core.PlayerIdentity
 	Name string
 }
 
@@ -35,17 +35,17 @@ type World struct {
 	CommandsEnabled bool
 
 	mu     sync.Mutex // HeroFor runs on the server's read-loop goroutine
-	heroes map[core.PlayerID]*Hero
+	heroes map[core.PlayerIdentity]*Hero
 }
 
 func NewWorld(name string) *World {
-	return &World{Name: name, CommandsEnabled: true, heroes: map[core.PlayerID]*Hero{}}
+	return &World{Name: name, CommandsEnabled: true, heroes: map[core.PlayerIdentity]*Hero{}}
 }
 
 // HeroFor returns the hero for id and whether it was created just now (a fresh
 // hero -- the player is entering this world for the first time). A new hero's
 // Name is filled by AdoptHero from the spawned player.
-func (w *World) HeroFor(id core.PlayerID) (*Hero, bool) {
+func (w *World) HeroFor(id core.PlayerIdentity) (*Hero, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -64,7 +64,7 @@ func (w *World) HeroFor(id core.PlayerID) (*Hero, bool) {
 // hero is new. A new hero is left nameless -- the player is prompted to create
 // one on connect (NameHero commits it), so no throwaway name leaks to teammates
 // or the log. A returning hero restores its saved name onto the player.
-func AdoptHero(w *World, id core.PlayerID, p *player.Player) bool {
+func AdoptHero(w *World, id core.PlayerIdentity, p *player.Player) bool {
 	h, isNew := w.HeroFor(id)
 	if isNew {
 		p.SetUsername("") // drop New()'s random default until the player picks one
@@ -72,7 +72,7 @@ func AdoptHero(w *World, id core.PlayerID, p *player.Player) bool {
 		p.SetUsername(h.Name)
 	}
 
-	p.SetHeroID(id)
+	p.SetIdentity(id)
 
 	return isNew
 }
@@ -81,7 +81,7 @@ func AdoptHero(w *World, id core.PlayerID, p *player.Player) bool {
 // hero (so it sticks across reconnects) and applies it to the live player (so the
 // next snapshot carries it to teammates). An empty/whitespace name falls back to a
 // random one, so a hero is never left nameless. Returns the final name.
-func NameHero(w *World, id core.PlayerID, p *player.Player, name string) string {
+func NameHero(w *World, id core.PlayerIdentity, p *player.Player, name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = player.RandomUsername()

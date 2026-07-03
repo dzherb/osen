@@ -23,7 +23,7 @@ reconnects). Your player is the blue square, peers are green.
 
 ### Testing several clients on one machine
 
-A client's identity is a `PlayerID` stored once per machine (in
+A client's identity is a `PlayerIdentity` stored once per machine (in
 `os.UserConfigDir()/osen-roguelike/playerid`), so two clients on the same box
 would share one hero. Override it per process to get distinct players:
 
@@ -51,7 +51,7 @@ debug overlay.
   **hit and knock each other back, but deal no damage** (friendly shove). Same
   pause menu and F3 debug as single-player. Blood stays a client-only cosmetic.
 - **World & identity:** a **world** is a save (in memory for now) holding the
-  **heroes** — one persistent profile per player, keyed by a stable `PlayerID`
+  **heroes** — one persistent profile per player, keyed by a stable `PlayerIdentity`
   the client issues itself on first launch. The server maps a joining client to
   its hero, so a hero's name (and, later, appearance and meta-progression)
   survives reconnects. New heroes are named on first connect.
@@ -63,8 +63,8 @@ internal/
   core/    — engine-only base: collision layers + z, Health (i-frames), Hitbox,
              Damageable/Hittable/Shovable, NetRole mixin, Machine[T]/State fsm,
              Collect/Root helpers, draw helpers, Kind* tags, Headless flag,
-             PlayerID + LoadOrCreatePlayerID (self-issued client identity)
-  player/  — Player node (alive/dead FSM, net methods, HeroID), Stats (upgrades
+             PlayerIdentity + LoadOrCreatePlayerIdentity (self-issued client identity)
+  player/  — Player node (alive/dead FSM, net methods, Identity), Stats (upgrades
              mutate it), hearts HUD, input axes, random name pool
   enemy/   — Enemy chassis + data-driven Kind table (chaser/dasher/shooter),
              projectile, blood particles
@@ -105,8 +105,8 @@ the server's swing resolves hits; a client swing is visual only.
   the `level` package is the playfield it puts you in. Both the forest dungeon
   and the planned city are levels inside a world. Identity is split too: a
   persistent `Hero` (in the save) vs. the runtime `Player` node spawned from it —
-  `AdoptHero` links them on join, the player carries its `HeroID`.
-- **Self-issued identity, no auth.** The client mints a random `PlayerID`
+  `AdoptHero` links them on join, the player carries its `Identity`.
+- **Self-issued identity, no auth.** The client mints a random `PlayerIdentity`
   (`crypto/rand`, no UUID dep) and stores it; whoever holds it is that player.
   Fine for co-op among friends; add a server-issued secret if it ever goes
   public. `OSEN_PLAYER_ID` overrides it for local multi-client testing.

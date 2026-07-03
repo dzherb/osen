@@ -36,6 +36,35 @@ func TestServerHostPlayers(t *testing.T) { //nolint:paralleltest // toggles the 
 	assert.Same(t, spawned, got[0])
 }
 
+// TestRemoveByName covers /kick's roster surgery: case-insensitive match, the
+// exceptKey guard (host can't self-kick on a name collision), and duplicate
+// names (kicks all of them). Names aren't unique, so this must handle several.
+func TestRemoveByName(t *testing.T) { //nolint:paralleltest // toggles the global core.Headless
+	core.Headless = true
+
+	named := func(name string) *udpClient {
+		pl := player.New()
+		pl.SetUsername(name)
+
+		return &udpClient{player: pl}
+	}
+
+	p := &peers{clients: map[string]*udpClient{
+		"host": named("Bob"), // the caller -- protected by exceptKey
+		"a":    named("bob"), // same name, different case -> matches
+		"b":    named("BOB"), // ditto
+		"c":    named("Alice"),
+	}}
+
+	gone := p.removeByName("bob", "host")
+	assert.Len(t, gone, 2, "both other bobs kicked, case-insensitively")
+	assert.Len(t, p.clients, 2, "host and Alice remain")
+	assert.NotNil(t, p.clients["host"], "caller never self-kicked")
+	assert.NotNil(t, p.clients["c"], "non-match untouched")
+
+	assert.Empty(t, p.removeByName("nobody", "host"), "no match -> nothing removed")
+}
+
 // fakeSync is a minimal server-authority Synchronizable for the collector tests.
 type fakeSync struct {
 	engine.BaseNode

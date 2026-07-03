@@ -23,7 +23,7 @@ func TestHeroFor(t *testing.T) {
 	w := NewWorld("save")
 
 	h, isNew := w.HeroFor("abc")
-	assert.Equal(t, core.PlayerID("abc"), h.ID)
+	assert.Equal(t, core.PlayerIdentity("abc"), h.ID)
 	assert.True(t, isNew, "first sight of an id is new")
 
 	again, isNew := w.HeroFor("abc")
@@ -42,7 +42,7 @@ func TestAdoptHero(t *testing.T) { //nolint:paralleltest // relies on global cor
 	p1 := player.New()
 	assert.True(t, AdoptHero(w, "id1", p1))
 	assert.Empty(t, p1.Username(), "a new hero is nameless until NameHero")
-	assert.Equal(t, core.PlayerID("id1"), p1.HeroID())
+	assert.Equal(t, core.PlayerIdentity("id1"), p1.Identity())
 
 	NameHero(w, "id1", p1, "Zara")
 

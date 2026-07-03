@@ -97,7 +97,7 @@ func BuildClient(addr string, toMenu, reconnect func()) (*ClientGame, error) {
 	g := &ClientGame{
 		Engine:    eng,
 		reg:       ClientRegistry(),
-		playerID:  string(core.LoadOrCreatePlayerID()),
+		playerID:  string(core.LoadOrCreatePlayerIdentity()),
 		spawned:   make(map[uint64]engine.Node),
 		despawned: make(map[uint64]float64),
 		predict:   newInputPredictor(stepPlayer),

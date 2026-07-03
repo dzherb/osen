@@ -8,22 +8,22 @@ import (
 	"strings"
 )
 
-// PlayerID is a client's stable, self-issued identity. The client generates one
+// PlayerIdentity is a client's stable, self-issued identity. The client generates one
 // on first launch and stores it on disk; on join it travels to the server, which
 // maps it to a persistent Hero. ponytail: no auth -- whoever holds the id is the
 // player. Fine for co-op among friends; add a server-issued secret if it ever
 // goes public.
-type PlayerID string
+type PlayerIdentity string
 
-// LoadOrCreatePlayerID returns this machine's player id, generating and saving a
+// LoadOrCreatePlayerIdentity returns this machine's player id, generating and saving a
 // random one on first launch. On any filesystem error it falls back to a fresh
 // in-memory id (identity just won't persist across restarts).
 //
 // OSEN_PLAYER_ID overrides everything: set it to run several distinct clients on
 // one machine (otherwise they'd share the single stored id and map to one hero).
-func LoadOrCreatePlayerID() PlayerID {
+func LoadOrCreatePlayerIdentity() PlayerIdentity {
 	if id := os.Getenv("OSEN_PLAYER_ID"); id != "" {
-		return PlayerID(id)
+		return PlayerIdentity(id)
 	}
 
 	path, _ := playerIDPath()
@@ -31,19 +31,19 @@ func LoadOrCreatePlayerID() PlayerID {
 	return loadOrCreateAt(path)
 }
 
-// loadOrCreateAt is the testable core of LoadOrCreatePlayerID: read the id at
+// loadOrCreateAt is the testable core of LoadOrCreatePlayerIdentity: read the id at
 // path, or mint and persist a new one. An empty path means "no storage" -- the
 // id is fresh and unsaved.
-func loadOrCreateAt(path string) PlayerID {
+func loadOrCreateAt(path string) PlayerIdentity {
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			if s := strings.TrimSpace(string(b)); s != "" {
-				return PlayerID(s)
+				return PlayerIdentity(s)
 			}
 		}
 	}
 
-	id := PlayerID(randomID())
+	id := PlayerIdentity(randomID())
 
 	if path != "" {
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
