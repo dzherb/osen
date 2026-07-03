@@ -9,4 +9,5 @@ type LogKind uint8
 const (
 	LogGlobal   LogKind = iota // broadcast to everyone (joins, deaths): neutral colour
 	LogPersonal                // addressed to one player (level-up, loot): highlighted
+	LogCommand                 // local echo of a slash-command you typed: accent colour
 )

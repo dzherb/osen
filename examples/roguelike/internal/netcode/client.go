@@ -190,6 +190,12 @@ func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 		// and replies privately); it is never echoed or sent as chat, so commands
 		// stay out of the shared log.
 		if level.IsCommand(text) {
+			// Echo the command locally so you see what you just typed.
+			if g.local != nil {
+				name := g.local.Username()
+				g.log.PushCommand(name, core.NameColor(name), text)
+			}
+
 			g.sendOut(Msg{T: msgCmd, Text: text})
 
 			return

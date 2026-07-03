@@ -316,6 +316,8 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
 		if level.IsCommand(text) {
+			// Echo the command locally so you see what you just typed.
+			gameLog.PushCommand(p.Username(), core.NameColor(p.Username()), text)
 			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
 				Mode:     level.ModeSinglePlayer,
 				Director: director,

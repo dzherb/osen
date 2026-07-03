@@ -26,6 +26,7 @@ const (
 var logColors = map[core.LogKind]color.RGBA{ //nolint:gochecknoglobals
 	core.LogGlobal:   {R: 220, G: 220, B: 225, A: 255},
 	core.LogPersonal: {R: 235, G: 225, B: 90, A: 255},
+	core.LogCommand:  {R: 120, G: 200, B: 230, A: 255},
 }
 
 type logLine struct {
@@ -73,6 +74,13 @@ func (g *GameLog) Push(text string, kind core.LogKind) {
 // colour), then the body in the neutral global colour.
 func (g *GameLog) PushChat(name string, nameColor color.RGBA, body string) {
 	g.push(logLine{name: name, nameColor: nameColor, text: body, kind: core.LogGlobal})
+}
+
+// PushCommand echoes a slash-command you just typed: the sender's name in
+// nameColor, then the command text (as typed) in the accent LogCommand colour.
+// Local-only -- other players never see your commands.
+func (g *GameLog) PushCommand(name string, nameColor color.RGBA, text string) {
+	g.push(logLine{name: name, nameColor: nameColor, text: text, kind: core.LogCommand})
 }
 
 // localLog is the single-player Log: one local player, so Broadcast and To both
