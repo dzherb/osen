@@ -8,6 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestSameName(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, SameName("Bob", "bob"), "case-insensitive")
+	assert.True(t, SameName(" Bob ", "bob"), "trims both sides")
+	assert.False(t, SameName("Bob", "Bobby"), "different names")
+	assert.False(t, SameName("", "bob"))
+}
+
 func TestClampChatText(t *testing.T) {
 	t.Parallel()
 

@@ -258,6 +258,14 @@ func flagPassed(name string) bool {
 	return found
 }
 
+// spComplete is single-player chat completion: /commands only, filtered to the
+// single-player scope, with no roster (no other players to /kick).
+func spComplete(cs *level.CommandSet) func(string) string {
+	return func(text string) string {
+		return cs.Complete(text, level.CompletionContext{Mode: level.ModeSinglePlayer})
+	}
+}
+
 // buildSP constructs the single-player engine without starting an ebiten loop, so
 // the app can swap it in. The world holds the local hero; the player is spawned
 // from it (newLocalPlayer) so its identity survives a restart.
@@ -308,7 +316,8 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
 		if level.IsCommand(text) {
-			commands.Dispatch(text, w.CommandsEnabled, level.ModeSinglePlayer, level.CommandContext{
+			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
+				Mode:     level.ModeSinglePlayer,
 				Director: director,
 				Reply:    func(line string) { gameLog.Push(line, core.LogPersonal) },
 			})
@@ -319,6 +328,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 		gameLog.PushChat(p.Username(), core.NameColor(p.Username()), text)
 	})
 	chat.SuppressWhile(func() bool { return menu.IsOpen() || nameEntry.IsOpen() })
+	chat.SuggestWith(spComplete(commands)) // ghost-text + Tab completion for /commands
 	gameLog.PinWhile(chat.IsOpen)
 	core.InputCaptured = chat.IsOpen
 

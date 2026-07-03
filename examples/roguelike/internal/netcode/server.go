@@ -3,7 +3,6 @@ package netcode
 import (
 	"log"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -316,8 +315,8 @@ func (s *Server) drainCommands() {
 			s.commands.Dispatch(
 				pc.text,
 				s.world.CommandsEnabled,
-				level.ModeCoop,
 				level.CommandContext{
+					Mode:     level.ModeCoop,
 					Director: s.director,
 					Reply:    func(line string) { s.peers.sendTo(pc.addr, logFrame(line, core.LogPersonal)) },
 					Kick:     func(target string) { s.kick(pc.addr, target) },
@@ -351,7 +350,7 @@ func (s *Server) kick(requester *net.UDPAddr, target string) {
 	if len(gone) == 0 {
 		// removeByName skipped the caller, so a target that only matches the host's
 		// own name lands here -- report the real reason instead of "not found".
-		if strings.EqualFold(strings.TrimSpace(me.player.Username()), strings.TrimSpace(target)) {
+		if core.SameName(me.player.Username(), target) {
 			reply(i18n.T("hero.kick_self"))
 
 			return

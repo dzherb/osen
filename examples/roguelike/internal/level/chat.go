@@ -5,10 +5,16 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 )
+
+// ghostColor is the dim inline completion hint drawn after the typed text (the
+// suffix Tab would fill in). Alpha-premultiplied (RGB == A), so ebiten's
+// ColorScale actually renders it translucent instead of full white.
+var ghostColor = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0x66}
 
 // Chat is the in-world chat line: press the "chat" action (Enter) to open an
 // input field, type a message, Enter again to send it (an empty line just
@@ -27,7 +33,8 @@ type Chat struct {
 	open     bool
 	field    core.TextField
 	send     func(string)
-	suppress func() bool // while true (pause menu open), yield input + drawing
+	suppress func() bool         // while true (pause menu open), yield input + drawing
+	complete func(string) string // ghost-text completion for the current line ("" = none)
 }
 
 func NewChat(send func(string)) *Chat {
@@ -42,6 +49,10 @@ func NewChat(send func(string)) *Chat {
 // field, stop pinning the log) whenever fn returns true -- so an open pause menu
 // takes input priority and its keypresses don't leak into the message.
 func (c *Chat) SuppressWhile(fn func() bool) { c.suppress = fn }
+
+// SuggestWith wires the completion source (typically CommandSet.Complete): given
+// the current line it returns the suffix to show as ghost text and fill on Tab.
+func (c *Chat) SuggestWith(fn func(string) string) { c.complete = fn }
 
 // IsOpen reports whether the chat is actively capturing input. False while
 // suppressed, so callers (the log pin, the input gate) treat a chat hidden
@@ -73,6 +84,13 @@ func (c *Chat) Update(float64) {
 		return
 	}
 
+	// Tab fills in the current suggestion (command name or argument).
+	if inpututil.IsKeyJustPressed(ebiten.KeyTab) {
+		c.field.Text += c.suggestion()
+
+		return
+	}
+
 	c.field.Update()
 }
 
@@ -86,9 +104,34 @@ func (c *Chat) Draw(screen *ebiten.Image) {
 	// glyphs from clipping off the bottom edge.
 	y := float64(screen.Bounds().Dy()) - logPad - logLineH
 
-	engine.DrawText(screen, "> "+c.field.Render(), engine.TextOptions{
-		X: logPad, Y: y, Color: color.White,
-	})
+	// Typed text, then the greyed ghost suffix, then the blink cursor layered on
+	// top at the boundary (over the first ghost glyph, or at the line end when
+	// there's no ghost) -- so the completion never hides the cursor.
+	engine.DrawText(
+		screen,
+		"> "+c.field.Text,
+		engine.TextOptions{X: logPad, Y: y, Color: color.White},
+	)
+
+	x := logPad + engine.TextWidth("> "+c.field.Text)
+
+	if ghost := c.suggestion(); ghost != "" {
+		engine.DrawText(screen, ghost, engine.TextOptions{X: x, Y: y, Color: ghostColor})
+	}
+
+	if c.field.CursorOn() {
+		engine.DrawText(screen, "_", engine.TextOptions{X: x, Y: y, Color: color.White})
+	}
+}
+
+// suggestion is the current ghost-text suffix, or "" when there's no completer
+// or nothing matches.
+func (c *Chat) suggestion() string {
+	if c.complete == nil {
+		return ""
+	}
+
+	return c.complete(c.field.Text)
 }
 
 func (c *Chat) suppressed() bool { return c.suppress != nil && c.suppress() }

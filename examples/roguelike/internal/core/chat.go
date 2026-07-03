@@ -3,6 +3,7 @@ package core
 import (
 	"hash/fnv"
 	"image/color"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -21,6 +22,13 @@ func ClampChatText(s string) string {
 	r := []rune(s)
 
 	return string(r[:ChatMaxLen])
+}
+
+// SameName reports whether two player names refer to the same player: the one
+// rule for matching hero names everywhere (/kick's target, the roster, self
+// checks). Trimmed and case-insensitive, so " Bob " and "bob" are the same.
+func SameName(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // namePalette is a set of readable, distinct colours on the dark log

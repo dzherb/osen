@@ -113,7 +113,7 @@ func (w *World) claimName(pid core.PlayerIdentity, name string) bool {
 	defer w.mu.Unlock()
 
 	for hid, h := range w.heroes {
-		if hid != pid && strings.EqualFold(h.Name, name) {
+		if hid != pid && core.SameName(h.Name, name) {
 			return false
 		}
 	}

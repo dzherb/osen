@@ -49,6 +49,7 @@ type ClientGame struct {
 	menu      *level.PauseMenu        // gameplay input is blocked while it's open
 	nameEntry *level.NameEntry        // first-connect hero-naming prompt
 	chat      *level.Chat             // chat input; gameplay input is blocked while open
+	commands  *level.CommandSet       // suggestion-only set behind the chat's completion
 	disc      *level.DisconnectScreen // shown when the server goes silent
 	lastRecv  atomic.Int64            // UnixNano of the last datagram (see disconnectTimeout)
 	conn      net.Conn
@@ -205,9 +206,50 @@ func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 		g.sendOut(Msg{T: msgChat, Text: text})
 	})
 	g.chat.SuppressWhile(func() bool { return menu.IsOpen() || g.nameEntry.IsOpen() })
+	g.commands = level.DefaultCommands()
+	g.chat.SuggestWith(g.completeCommand)
 	g.log.PinWhile(g.chat.IsOpen)
 	core.InputCaptured = g.chat.IsOpen
 	g.Scenes.Persistent.AddChild(g.chat)
+}
+
+// completeCommand drives the chat's ghost-text/Tab completion. The client
+// doesn't dispatch (the server does), but it completes co-op commands locally:
+// the context feeds /kick the live roster and this client's own name (which
+// /kick's Suggest drops), so "/kick b" suggests a connected player that isn't you.
+func (g *ClientGame) completeCommand(text string) string {
+	return g.commands.Complete(text, level.CompletionContext{
+		Mode:    level.ModeCoop,
+		Players: g.playerNames,
+		Self:    g.selfName(),
+	})
+}
+
+// playerNames is the current roster of connected players' names, read off the
+// spawned entities (players + local) for /kick's argument suggestions. Runs on
+// the Update goroutine, same as the spawned map's writers.
+func (g *ClientGame) playerNames() []string {
+	var names []string
+
+	for _, n := range g.spawned {
+		if p, ok := n.(*player.Player); ok {
+			if name := p.Username(); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+
+	return names
+}
+
+// selfName is this client's own hero name (empty before the local player exists),
+// so /kick's suggestions can leave it out.
+func (g *ClientGame) selfName() string {
+	if g.local == nil {
+		return ""
+	}
+
+	return g.local.Username()
 }
 
 // sendOut queues a message for the write goroutine, dropping it if the buffer is

@@ -57,9 +57,16 @@ func backspaceFires(d int) bool {
 // DrawText. The cursor holds its column when blinked off (a space, not nothing)
 // so the line width doesn't twitch.
 func (f *TextField) Render() string {
-	if (time.Now().UnixMilli()/cursorBlinkMs)%2 == 0 {
+	if f.CursorOn() {
 		return f.Text + "_"
 	}
 
 	return f.Text + " "
+}
+
+// CursorOn reports whether the blink cursor is in its visible half this instant,
+// for a caller that draws the cursor itself (e.g. layered over completion ghost
+// text) instead of using Render's trailing glyph.
+func (f *TextField) CursorOn() bool {
+	return (time.Now().UnixMilli()/cursorBlinkMs)%2 == 0
 }

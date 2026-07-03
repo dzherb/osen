@@ -1,8 +1,10 @@
 package level
 
 import (
+	"sort"
 	"strings"
 
+	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
 )
 
@@ -57,6 +59,10 @@ func (s CommandScope) requires() GameMode {
 // the general log). The same context is built in single-player (local director,
 // local log) and on the co-op server (its director, a targeted send).
 type CommandContext struct {
+	// Mode is where the line is being dispatched (single-player or the co-op
+	// server); Dispatch matches it against a command's Scope so a command never
+	// checks the mode itself.
+	Mode     GameMode
 	Director *RealityDirector
 	Reply    func(text string)
 
@@ -64,6 +70,18 @@ type CommandContext struct {
 	// co-op server supplies it; the /kick command is ScopeCoop, so Dispatch never
 	// reaches its Run outside co-op and this is always set when it does.
 	Kick func(target string)
+}
+
+// CompletionContext is what Complete and a command's Suggest read to propose
+// argument values: the current game Mode (so a command the mode would reject is
+// never suggested), the live roster, and the asking player's own name (so /kick
+// can drop it, mirroring its no-self-kick rule). Separate from CommandContext
+// because completion runs on the typing client for hints, while dispatch runs
+// where the command executes -- different sides, data, and lifetime.
+type CompletionContext struct {
+	Mode    GameMode
+	Players func() []string
+	Self    string
 }
 
 // Command is one slash-command. Run receives the whitespace-split arguments
@@ -74,6 +92,13 @@ type Command struct {
 	Help  string // one-line usage, for a future /help
 	Scope CommandScope
 	Run   func(ctx CommandContext, args []string)
+
+	// Suggest lists the candidate values for the argument at position argIndex
+	// (0-based), for input completion only (the chat's ghost text + Tab), never
+	// dispatch. Defined right in the command (like Run) and reads live data off
+	// ctx, so a multi-arg command completes each position differently (/ban's
+	// player at 0, its period at 1). nil, or nil for a position, means no hint.
+	Suggest func(ctx CompletionContext, argIndex int) []string
 }
 
 // CommandSet is the command registry: register more Commands to extend it. Both
@@ -86,6 +111,58 @@ func NewCommandSet() *CommandSet { return &CommandSet{byName: map[string]Command
 
 func (s *CommandSet) Register(c Command) { s.byName[c.Name] = c }
 
+// Complete returns the greyed-out suffix that finishes the partially typed line
+// -- the one suggestion mechanism behind the chat's ghost text and Tab-complete.
+// It completes the command name while it's being typed ("/k" -> "ick"), then the
+// argument once a name and space are in ("/kick b" -> "ob"), picking the
+// alphabetically-first match when several fit. Only commands whose Scope covers
+// mode are offered, and argument candidates come from the command's Suggest fed
+// with ctx. Returns "" when nothing matches or the line is already complete.
+func (s *CommandSet) Complete(text string, ctx CompletionContext) string {
+	if !strings.HasPrefix(strings.TrimLeft(text, " "), "/") {
+		return ""
+	}
+
+	// Work on the raw text after the slash: a trailing space means "start of the
+	// next token", which strings.Fields would swallow. Cut on the first space so a
+	// present space (even trailing) puts us in argument mode.
+	name, rest, typingArg := strings.Cut(strings.TrimPrefix(strings.TrimLeft(text, " "), "/"), " ")
+	if !typingArg {
+		if name == "" {
+			return "" // a bare "/" -- wait for at least one character to match on
+		}
+
+		return firstMatch(s.names(ctx.Mode), name) // still typing the command name
+	}
+
+	cmd, ok := s.byName[name]
+	if !ok || cmd.Suggest == nil || !cmd.Scope.allows(ctx.Mode) {
+		return "" // unknown, out-of-mode, or no argument hints
+	}
+
+	// The tokens after the name are the args typed so far; the last one is the one
+	// being typed now (its index picks which argument Suggest completes).
+	args := strings.Split(rest, " ")
+	argIndex := len(args) - 1
+
+	return firstMatch(cmd.Suggest(ctx, argIndex), args[argIndex])
+}
+
+// firstMatch returns the completion suffix of the alphabetically-first candidate
+// that starts with prefix (and is longer than it), or "" if none do. Matching is
+// case-sensitive; command names and hero names are typed as shown.
+func firstMatch(candidates []string, prefix string) string {
+	sort.Strings(candidates)
+
+	for _, c := range candidates {
+		if len(c) > len(prefix) && strings.HasPrefix(c, prefix) {
+			return c[len(prefix):]
+		}
+	}
+
+	return ""
+}
+
 // IsCommand reports whether typed text is a slash-command rather than a chat
 // message -- the seam where the app routes a submitted line to Dispatch instead
 // of the chat log.
@@ -94,11 +171,11 @@ func IsCommand(text string) bool {
 }
 
 // Dispatch parses a "/name arg arg..." line and runs the matching command in
-// mode. enabled gates the whole command system for the world: when off, any
+// ctx.Mode. enabled gates the whole command system for the world: when off, any
 // command gets the disabled notice instead of running. An unknown command, or
-// one whose scope doesn't cover mode, gets a private notice too. Every reply
+// one whose scope doesn't cover the mode, gets a private notice too. Every reply
 // goes to ctx.Reply (personal), never the shared log.
-func (s *CommandSet) Dispatch(text string, enabled bool, mode GameMode, ctx CommandContext) {
+func (s *CommandSet) Dispatch(text string, enabled bool, ctx CommandContext) {
 	if !enabled {
 		ctx.Reply(i18n.T("cmd.disabled"))
 
@@ -117,7 +194,7 @@ func (s *CommandSet) Dispatch(text string, enabled bool, mode GameMode, ctx Comm
 		return
 	}
 
-	if !cmd.Scope.allows(mode) {
+	if !cmd.Scope.allows(ctx.Mode) {
 		key := "cmd.only_coop"
 		if cmd.Scope.requires() == ModeSinglePlayer {
 			key = "cmd.only_single_player"
@@ -129,6 +206,19 @@ func (s *CommandSet) Dispatch(text string, enabled bool, mode GameMode, ctx Comm
 	}
 
 	cmd.Run(ctx, fields[1:])
+}
+
+// names is the registered command names runnable in mode, for suggestion
+// matching -- so a command the current mode would reject is never suggested.
+func (s *CommandSet) names(mode GameMode) []string {
+	out := make([]string, 0, len(s.byName))
+	for n, c := range s.byName {
+		if c.Scope.allows(mode) {
+			out = append(out, n)
+		}
+	}
+
+	return out
 }
 
 // DefaultCommands is the built-in command set, shared by single-player and the
@@ -150,6 +240,23 @@ func DefaultCommands() *CommandSet {
 			}
 
 			ctx.Kick(name) // ScopeCoop guarantees Kick is set; server authorizes + replies
+		},
+		// One argument: a connected player's name, minus yourself (the server
+		// rejects a self-kick, so don't offer it).
+		Suggest: func(ctx CompletionContext, argIndex int) []string {
+			if argIndex != 0 || ctx.Players == nil {
+				return nil
+			}
+
+			var out []string
+
+			for _, name := range ctx.Players() {
+				if !core.SameName(name, ctx.Self) {
+					out = append(out, name)
+				}
+			}
+
+			return out
 		},
 	})
 

@@ -35,17 +35,20 @@ func TestCommandDispatch(t *testing.T) {
 
 	var replies []string
 
-	ctx := CommandContext{Reply: func(line string) { replies = append(replies, line) }}
+	ctx := CommandContext{
+		Mode:  ModeSinglePlayer,
+		Reply: func(line string) { replies = append(replies, line) },
+	}
 
 	// Disabled: any command yields the notice and never runs.
-	s.Dispatch("/echo a b", false, ModeSinglePlayer, ctx)
+	s.Dispatch("/echo a b", false, ctx)
 	assert.False(t, ran)
 	assert.Equal(t, []string{i18n.T("cmd.disabled")}, replies)
 
 	// Enabled + known: runs with the parsed args, no reply.
 	replies = nil
 
-	s.Dispatch("/echo a b", true, ModeSinglePlayer, ctx)
+	s.Dispatch("/echo a b", true, ctx)
 	assert.True(t, ran)
 	assert.Equal(t, []string{"a", "b"}, gotArgs)
 	assert.Empty(t, replies)
@@ -53,7 +56,7 @@ func TestCommandDispatch(t *testing.T) {
 	// Unknown command: private notice.
 	replies = nil
 
-	s.Dispatch("/nope", true, ModeSinglePlayer, ctx)
+	s.Dispatch("/nope", true, ctx)
 	assert.Equal(t, []string{i18n.Tf("cmd.unknown", "nope")}, replies)
 }
 
@@ -77,25 +80,27 @@ func TestCommandScope(t *testing.T) {
 
 	var replies []string
 
-	ctx := CommandContext{Reply: func(line string) { replies = append(replies, line) }}
+	reply := func(line string) { replies = append(replies, line) }
+	sp := CommandContext{Mode: ModeSinglePlayer, Reply: reply}
+	coop := CommandContext{Mode: ModeCoop, Reply: reply}
 
 	// A co-op command in single-player is rejected with a generic notice, not run.
-	s.Dispatch("/coop", true, ModeSinglePlayer, ctx)
+	s.Dispatch("/coop", true, sp)
 	assert.Equal(t, 0, ran)
 	assert.Equal(t, []string{i18n.Tf("cmd.only_coop", "coop")}, replies)
 
 	// A single-player command on the server is rejected the same way.
 	replies = nil
 
-	s.Dispatch("/sponly", true, ModeCoop, ctx)
+	s.Dispatch("/sponly", true, coop)
 	assert.Equal(t, 0, ran)
 	assert.Equal(t, []string{i18n.Tf("cmd.only_single_player", "sponly")}, replies)
 
 	// In its own mode each runs.
 	replies = nil
 
-	s.Dispatch("/coop", true, ModeCoop, ctx)
-	s.Dispatch("/sponly", true, ModeSinglePlayer, ctx)
+	s.Dispatch("/coop", true, coop)
+	s.Dispatch("/sponly", true, sp)
 	assert.Equal(t, 2, ran)
 	assert.Empty(t, replies)
 }
@@ -113,13 +118,14 @@ func TestKickCommand(t *testing.T) {
 	reply := func(line string) { replies = append(replies, line) }
 
 	// Single-player: /kick is ScopeCoop, so it's rejected before Run.
-	s.Dispatch("/kick bob", true, ModeSinglePlayer, CommandContext{Reply: reply})
+	s.Dispatch("/kick bob", true, CommandContext{Mode: ModeSinglePlayer, Reply: reply})
 	assert.Equal(t, []string{i18n.Tf("cmd.only_coop", "kick")}, replies)
 
 	// Co-op, no target: usage notice, Kick never called.
 	replies = nil
 
-	s.Dispatch("/kick", true, ModeCoop, CommandContext{
+	s.Dispatch("/kick", true, CommandContext{
+		Mode:  ModeCoop,
 		Reply: reply,
 		Kick:  func(target string) { kicked = target },
 	})
@@ -129,12 +135,79 @@ func TestKickCommand(t *testing.T) {
 	// Co-op with a target: the whole name (spaces included) reaches the server.
 	replies = nil
 
-	s.Dispatch("/kick Bob The Builder", true, ModeCoop, CommandContext{
+	s.Dispatch("/kick Bob The Builder", true, CommandContext{
+		Mode:  ModeCoop,
 		Reply: reply,
 		Kick:  func(target string) { kicked = target },
 	})
 	assert.Equal(t, "Bob The Builder", kicked)
 	assert.Empty(t, replies)
+}
+
+func TestCommandComplete(t *testing.T) {
+	t.Parallel()
+
+	s := NewCommandSet()
+	s.Register(
+		Command{
+			Name:  "kick",
+			Scope: ScopeCoop,
+			Suggest: func(ctx CompletionContext, i int) []string {
+				if i != 0 {
+					return nil
+				}
+
+				return ctx.Players()
+			},
+		},
+	)
+	s.Register(Command{Name: "kill", Scope: ScopeCoop})
+	s.Register(Command{Name: "rerun", Scope: ScopeAny})
+
+	ctx := CompletionContext{
+		Mode:    ModeCoop,
+		Players: func() []string { return []string{"carol", "bob", "alice"} },
+	}
+	comp := func(text string) string { return s.Complete(text, ctx) }
+
+	// Command-name completion: alphabetically-first prefix match.
+	assert.Equal(t, "erun", comp("/r"))
+	assert.Equal(t, "ck", comp("/ki")) // "kick" before "kill"
+	assert.Equal(t, "l", comp("/kil"))
+	assert.Empty(t, comp("/kick"), "exact name, no space -> no ghost yet")
+	assert.Empty(t, comp("/"), "bare slash -> wait for a character")
+	assert.Empty(t, comp("hello"), "not a command")
+
+	// Argument completion: alphabetically-first roster name with the prefix.
+	assert.Equal(t, "lice", comp("/kick a")) // alice before others
+	assert.Equal(t, "ob", comp("/kick b"))
+	assert.Equal(t, "alice", comp("/kick "), "empty arg -> first name whole")
+	assert.Empty(t, comp("/kick zzz"), "no matching name")
+	assert.Empty(t, comp("/rerun x"), "command has no Suggest -> no arg ghost")
+
+	// Out-of-mode commands are never suggested (kick/kill are co-op only).
+	sp := ctx
+	sp.Mode = ModeSinglePlayer
+
+	assert.Empty(t, s.Complete("/ki", sp), "co-op command hidden in single-player")
+	assert.Equal(t, "erun", s.Complete("/r", sp), "any-scope command still suggested")
+	assert.Empty(t, s.Complete("/kick b", sp), "co-op command's args hidden too")
+}
+
+func TestKickSuggestExcludesSelf(t *testing.T) {
+	t.Parallel()
+
+	s := DefaultCommands()
+	ctx := CompletionContext{
+		Mode:    ModeCoop,
+		Self:    "bob",
+		Players: func() []string { return []string{"alice", "bob", "carol"} },
+	}
+
+	// "bob" is the caller: never offered, even when it's the only prefix match.
+	assert.Empty(t, s.Complete("/kick b", ctx), "no self-kick suggestion")
+	assert.Equal(t, "lice", s.Complete("/kick a", ctx))
+	assert.Equal(t, "alice", s.Complete("/kick ", ctx), "self dropped from the roster")
 }
 
 func TestRerunRestartsForestSameSeed(t *testing.T) {

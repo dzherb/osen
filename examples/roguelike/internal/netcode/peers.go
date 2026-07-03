@@ -2,7 +2,6 @@ package netcode
 
 import (
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -91,7 +90,7 @@ func (p *peers) removeByName(name, exceptKey string) []*udpClient {
 			continue
 		}
 
-		if strings.EqualFold(strings.TrimSpace(c.player.Username()), name) {
+		if core.SameName(c.player.Username(), name) {
 			gone = append(gone, c)
 
 			delete(p.clients, key)
