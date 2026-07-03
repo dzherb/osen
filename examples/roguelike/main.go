@@ -265,6 +265,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Physics = &engine.PhysicsWorld{}
 	eng.Camera = engine.NewCamera(level.ViewW, level.ViewH)
+	level.ApplyResolution(eng) // carry the last-picked resolution into this session
 
 	w := world.NewWorld(worldName)
 	pid := core.LoadOrCreatePlayerID()

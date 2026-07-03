@@ -77,6 +77,7 @@ func BuildClient(addr string, toMenu, reconnect func()) (*ClientGame, error) {
 	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
 	eng.Camera = engine.NewCamera(level.ViewW, level.ViewH)
+	level.ApplyResolution(eng)         // carry the last-picked resolution into this session
 	eng.Scenes.Goto(engine.NewScene()) // empty until the welcome builds the floor
 
 	// Same pause menu + F3 debug as single-player, but pausable=false: a client

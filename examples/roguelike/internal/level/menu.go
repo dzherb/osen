@@ -89,7 +89,44 @@ type PauseMenu struct {
 	mode      menuMode
 	selected  int
 	rebinding string // action currently capturing a key, "" if none
-	resIndex  int    // index into resolutions; 0 == the 640x480 startup size
+}
+
+// resolutionIndex is the chosen entry in resolutions, shared process-wide.
+// Resolution is really a property of the OS window (one per process), not of any
+// one Engine, so it lives here rather than in a PauseMenu field: a new session
+// (single-player, co-op client) applies the current pick when it builds its
+// Engine, instead of resetting to the 640x480 default. 0 == the startup size.
+var resolutionIndex int //nolint:gochecknoglobals
+
+// ResolutionSize is the current logical render size. The main menu (which has no
+// Engine/camera) uses it for Layout so it renders at the chosen size too.
+func ResolutionSize() (w, h int) {
+	r := resolutions[resolutionIndex]
+
+	return r.w, r.h
+}
+
+// ApplyResolution sets eng's logical resolution + the window to the current pick
+// and re-centers its camera. Whoever builds an Engine calls this so the choice
+// carries across sessions; the pause menu calls it again when the player cycles
+// the setting.
+func ApplyResolution(eng *engine.Engine) {
+	r := resolutions[resolutionIndex]
+
+	eng.ScreenWidth, eng.ScreenHeight = r.w, r.h
+
+	if eng.Camera != nil {
+		eng.Camera.Offset = engine.Vector2{X: float64(r.w) / 2, Y: float64(r.h) / 2}
+
+		// Bump zoom to the new minimum right away: while the menu is open the
+		// (paused) CameraRig isn't running to do it, so a wider view could
+		// otherwise peek past the walls behind the overlay.
+		if minZ := minZoom(float64(r.w), float64(r.h)); eng.Camera.Zoom < minZ {
+			eng.Camera.Zoom = minZ
+		}
+	}
+
+	ebiten.SetWindowSize(r.w, r.h)
 }
 
 func NewPauseMenu(eng *engine.Engine, pausable bool, toMenu func()) *PauseMenu {
@@ -194,7 +231,7 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 			engine.TextOptions{X: x, Y: y - menuLineH},
 		)
 
-		res := resolutions[m.resIndex]
+		res := resolutions[resolutionIndex]
 
 		m.drawRow(screen, x, y, settingControls, i18n.T("settings.controls"))
 		m.drawRow(
@@ -273,8 +310,8 @@ func (m *PauseMenu) activateSettings() {
 	case settingFullscreen:
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	case settingResolution:
-		m.resIndex = (m.resIndex + 1) % len(resolutions)
-		m.applyResolution()
+		resolutionIndex = (resolutionIndex + 1) % len(resolutions)
+		ApplyResolution(m.eng)
 	case settingLanguage:
 		i18n.SetLang(i18n.NextLang())
 	case settingBack:
@@ -291,28 +328,6 @@ func (m *PauseMenu) activateControls() {
 	}
 
 	m.setMode(menuSettings) // "Back"
-}
-
-// applyResolution sets the logical render resolution (so it takes effect in
-// fullscreen, not just the window size) and re-centers the camera Offset. The
-// CameraRig re-derives its zoom limits from Offset next frame.
-func (m *PauseMenu) applyResolution() {
-	r := resolutions[m.resIndex]
-
-	m.eng.ScreenWidth, m.eng.ScreenHeight = r.w, r.h
-
-	if m.eng.Camera != nil {
-		m.eng.Camera.Offset = engine.Vector2{X: float64(r.w) / 2, Y: float64(r.h) / 2}
-
-		// Bump zoom to the new minimum right away: while the menu is open the
-		// (paused) CameraRig isn't running to do it, so a wider view could
-		// otherwise peek past the walls behind the overlay.
-		if minZ := minZoom(float64(r.w), float64(r.h)); m.eng.Camera.Zoom < minZ {
-			m.eng.Camera.Zoom = minZ
-		}
-	}
-
-	ebiten.SetWindowSize(r.w, r.h)
 }
 
 func onOff(b bool) string {

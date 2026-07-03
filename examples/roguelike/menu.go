@@ -148,7 +148,10 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	}
 }
 
-func (m *mainMenu) Layout(int, int) (int, int) { return level.ViewW, level.ViewH }
+// Layout reports the chosen resolution (not a fixed size) so the menu renders at
+// the picked size too -- it has no Engine/camera, it just centres text on the
+// screen, so this is all it needs to honour the setting.
+func (m *mainMenu) Layout(int, int) (int, int) { return level.ResolutionSize() }
 
 func (m *mainMenu) items() []string {
 	if m.page == 0 {
