@@ -8,6 +8,85 @@ import (
 	"osen/engine"
 )
 
+// rippleAt fires on the FEET, not the sprite centre, and marks the wake there --
+// the rest of the trail effect is GPU draw.
+func TestRippleAt(t *testing.T) {
+	t.Parallel()
+
+	pgt := engine.NewTransform()
+
+	// Centred over a 100x60 puddle: wake at the feet (cy + imgH/2 = 30+10=40).
+	sgt := engine.NewTransform()
+	x, y, ok := rippleAt(pgt, sgt, 100, 60, 20)
+	assert.True(t, ok)
+	assert.InDelta(t, 50.0, x, 1e-9)
+	assert.InDelta(t, 40.0, y, 1e-9)
+
+	// Body centre above the puddle (cy = -5) but feet in it (5): still a wake.
+	sgt.Position = engine.Vector2{Y: -35}
+	x, y, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	assert.True(t, ok)
+	assert.InDelta(t, 50.0, x, 1e-9)
+	assert.InDelta(t, 5.0, y, 1e-9)
+
+	// Feet below the puddle: no wake.
+	sgt.Position = engine.Vector2{Y: 40}
+	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	assert.False(t, ok)
+
+	// Feet off to the side: no wake.
+	sgt.Position = engine.Vector2{X: 200}
+	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	assert.False(t, ok)
+}
+
+// stepPhase gives every node a stable per-id offset inside [0, stepDist), so
+// entities that start walking together don't splash in lockstep.
+func TestStepPhase(t *testing.T) {
+	t.Parallel()
+
+	a := engine.InitNode(&engine.BaseNode{})
+	b := engine.InitNode(&engine.BaseNode{})
+
+	pa, pb := stepPhase(a), stepPhase(b)
+
+	assert.GreaterOrEqual(t, pa, 0.0)
+	assert.Less(t, pa, stepDist)
+	assert.Equal(t, pa, stepPhase(a)) // stable for the same node
+	assert.NotEqual(t, pa, pb)        // different nodes get different phases
+}
+
+// maskAt reads the silhouette bitmap and treats out-of-bounds as outside, so
+// footsteps in the sprite's transparent corners spawn nothing.
+func TestMaskAt(t *testing.T) {
+	t.Parallel()
+
+	// 2x2 mask, only the bottom-left cell (0,1) is water.
+	mask := []bool{false, false, true, false}
+
+	assert.True(t, maskAt(mask, 2, 2, 0, 1))   // opaque cell
+	assert.False(t, maskAt(mask, 2, 2, 1, 1))  // transparent cell
+	assert.False(t, maskAt(mask, 2, 2, -1, 0)) // out of bounds
+	assert.False(t, maskAt(mask, 2, 2, 2, 0))  // out of bounds
+}
+
+// addRipple caps the trail at maxRipples, dropping the oldest; ageRipples ages
+// them and drops the expired.
+func TestRippleBuffer(t *testing.T) {
+	t.Parallel()
+
+	p := &Puddle{}
+	for i := range maxRipples + 3 {
+		p.addRipple(float64(i), 0)
+	}
+
+	assert.Len(t, p.ripples, maxRipples)
+	assert.Equal(t, 3.0, p.ripples[0].x) // first three dropped as oldest
+
+	p.ageRipples(rippleLife) // every wake now at/over its lifetime
+	assert.Empty(t, p.ripples)
+}
+
 // reflectPlace is the only puddle logic that isn't GPU draw: it maps a sprite
 // into the puddle's local buffer and finds the feet line to mirror about. The
 // composite/wobble is ebiten and covered by the `make run` integration pass.
