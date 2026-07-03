@@ -1,11 +1,25 @@
 package level
 
 import (
+	"fmt"
+	"math/rand"
 	"sort"
+	"strconv"
 	"strings"
 
+	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
+	"osen/examples/roguelike/internal/pickup"
+)
+
+// /rocks and /coins tuning: debug/test commands, not real gameplay features --
+// they spawn a cluster of one pickup kind so its behaviour (push-apart for
+// rocks, magnet/collect for coins) can be eyeballed live.
+const (
+	defaultSpawnCount = 15
+	maxSpawnCount     = 60
+	spawnJitter       = 40 // spawn radius: small, so they start piled up and visibly spread out
 )
 
 // GameMode is where a command line is being dispatched: single-player or the
@@ -262,6 +276,10 @@ func DefaultCommands() *CommandSet {
 		},
 	})
 
+	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
+	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
+	s.Register(spawnPickupsCommand("hearts", pickup.Heart, "hearts"))
+
 	s.Register(Command{
 		Name:  "rerun",
 		Help:  "cmd.rerun.help",
@@ -276,6 +294,48 @@ func DefaultCommands() *CommandSet {
 	})
 
 	return s
+}
+
+// spawnPickupsCommand builds a debug/test command (plain text reply, no i18n
+// key) named name that spawns n (default defaultSpawnCount, capped at
+// maxSpawnCount) pickups of kind k clustered near the caller -- the shared
+// shape behind /rocks and /coins; only the kind and the reply's noun differ.
+func spawnPickupsCommand(name string, k pickup.Kind, noun string) Command {
+	return Command{
+		Name: name,
+		Run: func(ctx CommandContext, args []string) {
+			players := ctx.Director.Players()
+			if len(players) == 0 {
+				ctx.Reply("no player to spawn " + noun + " near")
+
+				return
+			}
+
+			n := defaultSpawnCount
+
+			if len(args) > 0 {
+				if v, err := strconv.Atoi(args[0]); err == nil {
+					n = v
+				}
+			}
+
+			n = min(max(n, 1), maxSpawnCount)
+
+			scene := ctx.Director.Scene()
+			origin := players[0].Transform().Position
+
+			for range n {
+				it := pickup.New(k)
+				it.Transform().Position = origin.Add(engine.Vector2{
+					X: (rand.Float64()*2 - 1) * spawnJitter,
+					Y: (rand.Float64()*2 - 1) * spawnJitter,
+				})
+				scene.QueueAddChild(it)
+			}
+
+			ctx.Reply(fmt.Sprintf("spawned %d %s", n, noun))
+		},
+	}
 }
 
 // helpCommand is /help: with no argument it lists every command the current

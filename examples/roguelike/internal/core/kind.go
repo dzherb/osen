@@ -19,6 +19,9 @@ const (
 	KindShooter = "shooter"
 	KindShot    = "shot"
 	KindBlood   = "blood"
+	KindHeart   = "heart"
+	KindCoin    = "coin"
+	KindRock    = "rock"
 )
 
 // OneShot marks a Synchronizable as fire-and-forget: the server replicates its

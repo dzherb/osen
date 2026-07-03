@@ -4,6 +4,7 @@ import (
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/enemy"
+	"osen/examples/roguelike/internal/pickup"
 	"osen/examples/roguelike/internal/player"
 )
 
@@ -28,6 +29,15 @@ func ClientRegistry() *engine.SpawnRegistry {
 			e, _ := enemy.NewNet(tag)
 
 			return e
+		})
+	}
+
+	for _, k := range pickup.Kinds {
+		tag := k.Tag
+		reg.Register(tag, func() engine.Synchronizable {
+			it, _ := pickup.NewNet(tag)
+
+			return it
 		})
 	}
 

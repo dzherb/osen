@@ -50,6 +50,19 @@ func (h *Health) Hurt(dmg int, iframes float64) bool {
 	return true
 }
 
+// Heal restores hp, capped at Max. A no-op (returns false) if dead or already
+// full, symmetric with Hurt reporting whether it actually landed -- a pickup
+// uses the return value to decide whether a heart was "used".
+func (h *Health) Heal(hp int) bool {
+	if h.IsDead() || h.HP >= h.Max {
+		return false
+	}
+
+	h.HP = min(h.HP+hp, h.Max)
+
+	return true
+}
+
 // TickInvuln counts down the i-frame window; call it from the owner's Update.
 func (h *Health) TickInvuln(dt float64) {
 	if h.invuln > 0 {

@@ -5,6 +5,7 @@ import (
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/pickup"
 )
 
 // Kind is a data-driven enemy variant: stats + colour + the aggro state its
@@ -144,6 +145,10 @@ func (enemyDead) Enter(e *Enemy) {
 	}
 
 	e.SetZIndex(core.ZCorpse)
+
+	if parent := e.Parent(); parent != nil {
+		pickup.Drop(parent, e.Transform().Position)
+	}
 }
 
 // Update keeps the corpse coasting on the killing blow's knockback until the

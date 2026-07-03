@@ -64,6 +64,25 @@ func TestHealthIFrames(t *testing.T) {
 	assert.Equal(t, 4, h.HP)
 }
 
+func TestHealthHeal(t *testing.T) {
+	t.Parallel()
+
+	h := NewHealth(10)
+	h.HP = 4
+
+	assert.True(t, h.Heal(3))
+	assert.Equal(t, 7, h.HP)
+
+	assert.True(t, h.Heal(100), "heal still lands even if it overshoots Max")
+	assert.Equal(t, 10, h.HP, "HP caps at Max")
+
+	assert.False(t, h.Heal(1), "already full: no-op")
+	assert.Equal(t, 10, h.HP)
+
+	h.HP = 0 // dead
+	assert.False(t, h.Heal(5), "a dead target can't be healed")
+}
+
 // TestHitboxDamagesOnce drives a real headless Simulate: a Hitbox overlapping a
 // target must apply damage exactly once (JustEntered fires only on overlap
 // start), even across several frames while the swing is still alive.

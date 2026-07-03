@@ -261,6 +261,12 @@ func NewRealityDirector(eng *engine.Engine, host RealityHost, log Log) *RealityD
 func (d *RealityDirector) Reality() core.Reality { return d.reality }
 func (d *RealityDirector) Seed() int64           { return d.seed }
 
+// Players and Scene expose who's in the run and the live world root, for
+// debug/admin commands that need to find a player or spawn something into the
+// current scene (e.g. /rocks).
+func (d *RealityDirector) Players() []*player.Player { return d.host.Players() }
+func (d *RealityDirector) Scene() engine.Node        { return d.eng.Scenes.Current() }
+
 // EnterCity starts (or restarts) the cycle in the city hub. Call once after
 // character creation; a forest wipe also lands here.
 func (d *RealityDirector) EnterCity() { d.switchTo(core.City) }

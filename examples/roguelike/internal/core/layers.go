@@ -19,6 +19,7 @@ const (
 	LayerPlayerHurt uint32 = 1 << 6 // a player's torso hurtbox: what enemy hits damage (detect-only)
 	LayerEnemyHurt  uint32 = 1 << 7 // an enemy's hurtbox: what player swings damage (detect-only)
 	LayerEnemyHit   uint32 = 1 << 8 // an enemy's contact/melee hitbox (detect-only)
+	LayerPickup     uint32 = 1 << 9 // a dropped item: pushes other pickups, stops at walls
 )
 
 // Draw layering. Living entities (players, enemies, projectiles) draw in world-Y
