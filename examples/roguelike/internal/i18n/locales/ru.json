@@ -4,6 +4,7 @@
   "game.title": "OSEN ROGUELIKE",
   "menu.play": "Играть",
   "menu.play_coop": "Кооператив",
+  "menu.settings": "Настройки",
   "menu.host": "Создать игру",
   "menu.join": "Подключиться",
   "menu.back": "Назад",

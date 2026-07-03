@@ -51,9 +51,17 @@ type mainMenu struct {
 	worldName core.TextField // typed world name (page 3); empty means the default
 	worldNext mainChoice     // what to launch after naming the world (Play or Host)
 	worldBack int            // page to return to if naming is cancelled
+
+	settings *level.SettingsMenu // non-nil while the settings screen is up
 }
 
 func (m *mainMenu) Update() error {
+	if m.settings != nil {
+		m.settings.Update()
+
+		return nil
+	}
+
 	if m.page == 3 {
 		return m.updateWorldName()
 	}
@@ -97,6 +105,12 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 	h := float64(screen.Bounds().Dy())
 
 	core.FillRect(screen, 0, 0, w, h, color.RGBA{R: 12, G: 12, B: 16, A: 255})
+
+	if m.settings != nil {
+		m.settings.Draw(screen)
+
+		return
+	}
 
 	x := w/2 - 90
 	y := h/2 - 48
@@ -155,7 +169,12 @@ func (m *mainMenu) Layout(int, int) (int, int) { return level.ResolutionSize() }
 
 func (m *mainMenu) items() []string {
 	if m.page == 0 {
-		return []string{i18n.T("menu.play"), i18n.T("menu.play_coop"), i18n.T("menu.exit")}
+		return []string{
+			i18n.T("menu.play"),
+			i18n.T("menu.play_coop"),
+			i18n.T("menu.settings"),
+			i18n.T("menu.exit"),
+		}
 	}
 
 	return []string{i18n.T("menu.host"), i18n.T("menu.join"), i18n.T("menu.back")}
@@ -171,6 +190,10 @@ func (m *mainMenu) activate() {
 		case 1:
 			m.page, m.sel = 1, 0
 		case 2:
+			// Same settings screen as in-game, minus a running Engine (nil: no
+			// camera to recenter; the menu's Layout tracks resolutionIndex).
+			m.settings = level.NewSettingsMenu(nil, func() { m.settings = nil })
+		case 3:
 			m.choice, m.picked = choiceExit, true
 		}
 

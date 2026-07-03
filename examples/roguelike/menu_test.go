@@ -47,8 +47,20 @@ func TestMenuActivate(t *testing.T) {
 	assert.False(t, m.picked)
 	assert.Equal(t, 0, m.page)
 
+	// Root "Settings" -> open the shared settings screen, no pick.
+	m = &mainMenu{page: 0, sel: 2}
+	m.activate()
+	assert.False(t, m.picked)
+	assert.NotNil(t, m.settings)
+
+	// Root "Exit" -> terminal pick.
+	m = &mainMenu{page: 0, sel: 3}
+	m.activate()
+	assert.True(t, m.picked)
+	assert.Equal(t, choiceExit, m.choice)
+
 	// items() length matches each page's option count.
-	assert.Len(t, (&mainMenu{page: 0}).items(), 3)
+	assert.Len(t, (&mainMenu{page: 0}).items(), 4)
 	assert.Len(t, (&mainMenu{page: 1}).items(), 3)
 
 	// world() falls back to the default when the name field is empty.
