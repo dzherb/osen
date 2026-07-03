@@ -45,11 +45,16 @@ type ClientGame struct {
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
 	predict   inputPredictor
-	log       *level.GameLog          // server log lines (joins/deaths/chat) render here
-	menu      *level.PauseMenu        // gameplay input is blocked while it's open
-	nameEntry *level.NameEntry        // first-connect hero-naming prompt
-	chat      *level.Chat             // chat input; gameplay input is blocked while open
-	commands  *level.CommandSet       // suggestion-only set behind the chat's completion
+	log       *level.GameLog    // server log lines (joins/deaths/chat) render here
+	menu      *level.PauseMenu  // gameplay input is blocked while it's open
+	nameEntry *level.NameEntry  // first-connect hero-naming prompt
+	chat      *level.Chat       // chat input; gameplay input is blocked while open
+	commands  *level.CommandSet // suggestion-only set behind the chat's completion
+
+	// historyFor maps a world id to its per-world command-recall buffer; bound to
+	// the chat on the welcome, once the joined world's id is known.
+	historyFor func(core.WorldIdentity) *core.CmdHistory
+
 	disc      *level.DisconnectScreen // shown when the server goes silent
 	lastRecv  atomic.Int64            // UnixNano of the last datagram (see disconnectTimeout)
 	conn      net.Conn
@@ -64,7 +69,11 @@ type ClientGame struct {
 // caller drives it; ebiten allows only one RunGame per process). toMenu is the
 // pause menu's "Main Menu" action; reconnect rebuilds the client (the disconnect
 // screen's "Reconnect"). Key bindings are expected to be set by the caller.
-func BuildClient(addr string, toMenu, reconnect func()) (*ClientGame, error) {
+func BuildClient(
+	addr string,
+	historyFor func(core.WorldIdentity) *core.CmdHistory,
+	toMenu, reconnect func(),
+) (*ClientGame, error) {
 	raddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return nil, err
@@ -96,35 +105,22 @@ func BuildClient(addr string, toMenu, reconnect func()) (*ClientGame, error) {
 	eng.Scenes.Persistent.AddChild(gameLog)
 
 	g := &ClientGame{
-		Engine:    eng,
-		reg:       ClientRegistry(),
-		playerID:  string(core.LoadOrCreatePlayerIdentity()),
-		spawned:   make(map[uint64]engine.Node),
-		despawned: make(map[uint64]float64),
-		predict:   newInputPredictor(stepPlayer),
-		log:       gameLog,
-		menu:      menu,
-		conn:      conn,
-		inCh:      make(chan Msg, 256),
-		outCh:     make(chan Msg, 64),
-		done:      make(chan struct{}),
+		Engine:     eng,
+		reg:        ClientRegistry(),
+		historyFor: historyFor,
+		playerID:   string(core.LoadOrCreatePlayerIdentity()),
+		spawned:    make(map[uint64]engine.Node),
+		despawned:  make(map[uint64]float64),
+		predict:    newInputPredictor(stepPlayer),
+		log:        gameLog,
+		menu:       menu,
+		conn:       conn,
+		inCh:       make(chan Msg, 256),
+		outCh:      make(chan Msg, 64),
+		done:       make(chan struct{}),
 	}
 
-	// The naming prompt is the client-only character-creation scene shown to a new
-	// hero before it spawns into the world. Submitting ships the name to the server
-	// (which then spawns the authoritative player) and builds the local world.
-	// ponytail: setname has no ack/retry -- negligible loss on localhost/LAN.
-	g.nameEntry = level.NewNameEntry(func(name string) {
-		select {
-		case g.outCh <- Msg{T: msgSetName, Name: name}:
-		default:
-		}
-
-		g.enterReality(g.spawnReality, g.spawnSeed)
-	})
-	g.nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
-	eng.Scenes.Persistent.AddChild(g.nameEntry)
-
+	g.setupNameEntry(menu)
 	g.setupChat(menu)
 
 	// Disconnect overlay, added last so it draws on top of the menu/log/chat.
@@ -179,6 +175,23 @@ drain:
 	return g.Engine.Update()
 }
 
+// setupNameEntry builds the client-only character-creation scene shown to a new
+// hero before it spawns into the world. Submitting ships the name to the server
+// (which then spawns the authoritative player) and builds the local world.
+// ponytail: setname has no ack/retry -- negligible loss on localhost/LAN.
+func (g *ClientGame) setupNameEntry(menu *level.PauseMenu) {
+	g.nameEntry = level.NewNameEntry(func(name string) {
+		select {
+		case g.outCh <- Msg{T: msgSetName, Name: name}:
+		default:
+		}
+
+		g.enterReality(g.spawnReality, g.spawnSeed)
+	})
+	g.nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
+	g.Scenes.Persistent.AddChild(g.nameEntry)
+}
+
 // setupChat builds the chat overlay and wires it in: a sent line ships to the
 // server, which prefixes the sender's name and broadcasts it back as a log line
 // (so it renders through the same msgLog path as joins/deaths). While open the
@@ -213,7 +226,7 @@ func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 	})
 	g.chat.SuppressWhile(func() bool { return menu.IsOpen() || g.nameEntry.IsOpen() })
 	g.commands = level.DefaultCommands()
-	g.chat.SuggestWith(g.completeCommand)
+	g.chat.SuggestWith(g.completeCommand) // history is wired on the welcome (needs the world id)
 	g.log.PinWhile(g.chat.IsOpen)
 	core.InputCaptured = g.chat.IsOpen
 	g.Scenes.Persistent.AddChild(g.chat)
@@ -334,6 +347,10 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		g.localID = msg.YourID
 		g.joined.Store(true)
 		g.spawnReality, g.spawnSeed = core.Reality(msg.Reality), msg.Seed
+
+		// Bind command recall to this world (by its stable id, not the address), so
+		// it survives reconnects and a renamed world.
+		g.chat.WithHistory(g.historyFor(core.WorldIdentity(msg.WorldID)))
 
 		if msg.New {
 			g.nameEntry.Open() // create the hero first; entering waits for the name

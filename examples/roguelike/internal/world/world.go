@@ -26,6 +26,10 @@ type Hero struct {
 // World is one save: a name plus its heroes. The active level (city or forest)
 // will be owned here too once realities exist.
 type World struct {
+	// ID is the world's stable identity, minted at creation and (once worlds
+	// persist) saved with it. It outlives renames and the SP->host handoff, so it's
+	// the key for anything bound to the world -- e.g. the client's command history.
+	ID   core.WorldIdentity
 	Name string
 
 	// CommandsEnabled gates slash-commands for this world (default on). A future
@@ -39,7 +43,12 @@ type World struct {
 }
 
 func NewWorld(name string) *World {
-	return &World{Name: name, CommandsEnabled: true, heroes: map[core.PlayerIdentity]*Hero{}}
+	return &World{
+		ID:              core.NewWorldIdentity(),
+		Name:            name,
+		CommandsEnabled: true,
+		heroes:          map[core.PlayerIdentity]*Hero{},
+	}
 }
 
 // HeroFor returns the hero for id and whether it was created just now (a fresh

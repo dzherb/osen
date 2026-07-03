@@ -106,11 +106,33 @@ type app struct {
 	addr   string
 	cur    ebiten.Game
 	server *exec.Cmd
+
+	// histories is the per-world command-recall buffer, kept on the app so it
+	// outlives a co-op client rebuilt on reconnect. Keyed by the world's stable
+	// identity (single-player reads it locally; co-op learns it from the welcome),
+	// so it holds across a rename and an SP->host handoff.
+	histories map[core.WorldIdentity]*core.CmdHistory
 }
 
 func (a *app) Update() error              { return a.cur.Update() }
 func (a *app) Draw(screen *ebiten.Image)  { a.cur.Draw(screen) }
 func (a *app) Layout(w, h int) (int, int) { return a.cur.Layout(w, h) }
+
+// historyFor returns the command-recall buffer for a world, creating it once.
+// ponytail: kept in memory only; the map is where a disk load/save slots in later.
+func (a *app) historyFor(id core.WorldIdentity) *core.CmdHistory {
+	if a.histories == nil {
+		a.histories = map[core.WorldIdentity]*core.CmdHistory{}
+	}
+
+	h := a.histories[id]
+	if h == nil {
+		h = &core.CmdHistory{}
+		a.histories[id] = h
+	}
+
+	return h
+}
 
 // toMenu drops the current game back to the main menu, stopping the host server
 // if this was a hosted session and tearing down a co-op client. Passed into every
@@ -134,7 +156,14 @@ func (a *app) closeCur() {
 // (which just rebuilds the client against the same address). The previous game,
 // if any, is torn down first. A failed re-dial leaves the current game in place.
 func (a *app) connectClient(addr string) error {
-	g, err := netcode.BuildClient(addr, a.toMenu, func() { _ = a.connectClient(addr) })
+	// The world id isn't known until the welcome, so hand the client the lookup and
+	// let it bind history once it learns which world it joined.
+	g, err := netcode.BuildClient(
+		addr,
+		a.historyFor,
+		a.toMenu,
+		func() { _ = a.connectClient(addr) },
+	)
 	if err != nil {
 		return err
 	}
@@ -331,6 +360,7 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	})
 	chat.SuppressWhile(func() bool { return menu.IsOpen() || nameEntry.IsOpen() })
 	chat.SuggestWith(spComplete(commands)) // ghost-text + Tab completion for /commands
+	chat.WithHistory(a.historyFor(w.ID))   // Up/Down recall, keyed by the world's stable id
 	gameLog.PinWhile(chat.IsOpen)
 	core.InputCaptured = chat.IsOpen
 

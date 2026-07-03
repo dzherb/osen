@@ -15,6 +15,15 @@ import (
 // goes public.
 type PlayerIdentity string
 
+// WorldIdentity is a world's stable, self-issued id, minted when the world is
+// created and (once worlds persist) saved with it. Unlike the world's name or the
+// server address it never changes -- so it's the right key for anything bound to a
+// world across renames and an SP->host handoff, like the client's command history.
+type WorldIdentity string
+
+// NewWorldIdentity mints a fresh random world id.
+func NewWorldIdentity() WorldIdentity { return WorldIdentity(randomID()) }
+
 // LoadOrCreatePlayerIdentity returns this machine's player id, generating and saving a
 // random one on first launch. On any filesystem error it falls back to a fresh
 // in-memory id (identity just won't persist across restarts).

@@ -57,6 +57,7 @@ type Msg struct {
 	New      bool    // welcome: true when this is a fresh hero (prompt for a name)
 	Reality  uint8   // welcome/reality: which place is active (core.Reality)
 	YourID   uint64  // welcome: the id of your own player
+	WorldID  string  // welcome: the world's stable identity (core.WorldIdentity)
 	Kind     string  // snap: entity kind
 	X, Y     float64 // position (snap/welcome), relative to the parent
 	Rot      float64 // snap: rotation
@@ -88,14 +89,7 @@ func appendMsg(b []byte, m Msg) []byte {
 
 		return appendStr(b, m.PlayerID)
 	case msgWelcome:
-		b = append(b, pktWelcome)
-		b = appendU64(b, m.YourID)
-		b = appendF64(b, m.X)
-		b = appendF64(b, m.Y)
-		b = appendU64(b, uint64(m.Seed))
-		b = append(b, boolByte(m.New))
-
-		return append(b, m.Reality)
+		return appendWelcome(b, m)
 	case msgReality:
 		b = append(b, pktReality)
 		b = append(b, m.Reality)
@@ -131,6 +125,20 @@ func appendMsg(b []byte, m Msg) []byte {
 	default:
 		return b
 	}
+}
+
+// appendWelcome writes the welcome body (the mirror of decodeWelcome). Split out
+// so appendMsg's switch stays under the statement cap.
+func appendWelcome(b []byte, m Msg) []byte {
+	b = append(b, pktWelcome)
+	b = appendU64(b, m.YourID)
+	b = appendF64(b, m.X)
+	b = appendF64(b, m.Y)
+	b = appendU64(b, uint64(m.Seed))
+	b = append(b, boolByte(m.New))
+	b = append(b, m.Reality)
+
+	return appendStr(b, m.WorldID)
 }
 
 // appendLog writes a log line (the mirror of decodeLog): a chat body can exceed
@@ -191,12 +199,7 @@ func decodeMsg(c *cursor) (Msg, error) {
 		m.T = msgJoin
 		m.PlayerID = c.str()
 	case pktWelcome:
-		m.T = msgWelcome
-		m.YourID = c.u64()
-		m.X, m.Y = c.f64(), c.f64()
-		m.Seed = int64(c.u64())
-		m.New = c.u8() != 0
-		m.Reality = c.u8()
+		m = decodeWelcome(c)
 	case pktReality:
 		m.T = msgReality
 		m.Reality = c.u8()
@@ -227,6 +230,19 @@ func decodeMsg(c *cursor) (Msg, error) {
 	}
 
 	return m, nil
+}
+
+// decodeWelcome reads the welcome body (the mirror of appendWelcome).
+func decodeWelcome(c *cursor) Msg {
+	m := Msg{T: msgWelcome}
+	m.YourID = c.u64()
+	m.X, m.Y = c.f64(), c.f64()
+	m.Seed = int64(c.u64())
+	m.New = c.u8() != 0
+	m.Reality = c.u8()
+	m.WorldID = c.str()
+
+	return m
 }
 
 // decodeLog reads a log line (the mirror of appendLog).

@@ -35,6 +35,13 @@ type Chat struct {
 	send     func(string)
 	suppress func() bool         // while true (pause menu open), yield input + drawing
 	complete func(string) string // ghost-text completion for the current line ("" = none)
+
+	// Bash-style command recall (Up/Down). history is shared/owned by the app (per
+	// world) so it survives reconnects; histIdx and draft are this open session's
+	// browse state. histIdx == history.Len() means "not browsing" (showing draft).
+	history *core.CmdHistory
+	histIdx int
+	draft   string
 }
 
 func NewChat(send func(string)) *Chat {
@@ -54,6 +61,11 @@ func (c *Chat) SuppressWhile(fn func() bool) { c.suppress = fn }
 // the current line it returns the suffix to show as ghost text and fill on Tab.
 func (c *Chat) SuggestWith(fn func(string) string) { c.complete = fn }
 
+// WithHistory wires the bash-style command-recall buffer walked by the Up/Down
+// arrows. Owned by the app (per world), so it outlives a client rebuilt on
+// reconnect. Only slash-commands are recorded (IsCommand), not chat messages.
+func (c *Chat) WithHistory(h *core.CmdHistory) { c.history = h }
+
 // IsOpen reports whether the chat is actively capturing input. False while
 // suppressed, so callers (the log pin, the input gate) treat a chat hidden
 // behind the menu as closed.
@@ -68,6 +80,7 @@ func (c *Chat) Update(float64) {
 		if engine.IsActionJustPressed("chat") {
 			c.open = true
 			c.field.Text = ""
+			c.resetRecall()
 		}
 
 		return
@@ -77,6 +90,11 @@ func (c *Chat) Update(float64) {
 	if engine.IsActionJustPressed("chat") {
 		if t := strings.TrimSpace(c.field.Text); t != "" {
 			c.send(core.ClampChatText(t))
+
+			// Record only commands, bash-style, for Up/Down recall next time.
+			if c.history != nil && IsCommand(t) {
+				c.history.Add(t)
+			}
 		}
 
 		c.open = false
@@ -87,6 +105,20 @@ func (c *Chat) Update(float64) {
 	// Tab fills in the current suggestion (command name or argument).
 	if inpututil.IsKeyJustPressed(ebiten.KeyTab) {
 		c.field.Text += c.suggestion()
+
+		return
+	}
+
+	// Up/Down walk the command history (bash-style): Up goes older, Down newer,
+	// past the newest restores the line you were typing.
+	if inpututil.IsKeyJustPressed(ebiten.KeyArrowUp) {
+		c.recallOlder()
+
+		return
+	}
+
+	if inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) {
+		c.recallNewer()
 
 		return
 	}
@@ -135,3 +167,46 @@ func (c *Chat) suggestion() string {
 }
 
 func (c *Chat) suppressed() bool { return c.suppress != nil && c.suppress() }
+
+// resetRecall parks the history cursor past the newest entry (not browsing), for
+// a freshly opened chat.
+func (c *Chat) resetRecall() {
+	if c.history != nil {
+		c.histIdx = c.history.Len()
+	}
+
+	c.draft = ""
+}
+
+// recallOlder steps back to an older command (Up). The first step stashes the
+// in-progress line so Down can bring it back.
+func (c *Chat) recallOlder() {
+	if c.history == nil || c.histIdx == 0 {
+		return
+	}
+
+	if c.histIdx == c.history.Len() {
+		c.draft = c.field.Text
+	}
+
+	c.histIdx--
+	c.field.Text = c.history.At(c.histIdx)
+}
+
+// recallNewer steps toward a newer command (Down); past the newest it restores
+// the stashed draft.
+func (c *Chat) recallNewer() {
+	if c.history == nil || c.histIdx >= c.history.Len() {
+		return
+	}
+
+	c.histIdx++
+
+	if c.histIdx == c.history.Len() {
+		c.field.Text = c.draft
+
+		return
+	}
+
+	c.field.Text = c.history.At(c.histIdx)
+}

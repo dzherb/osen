@@ -571,6 +571,7 @@ func (s *Server) join(
 	s.peers.sendTo(addr, []Msg{{
 		T: msgWelcome, YourID: uint64(c.player.ID()), X: pos.X, Y: pos.Y,
 		Seed: seed, New: c.newHero, Reality: uint8(reality),
+		WorldID: string(s.world.ID),
 	}})
 
 	return c
