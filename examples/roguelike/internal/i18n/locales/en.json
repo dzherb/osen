@@ -63,8 +63,16 @@
   "cmd.unknown": "unknown command: %s",
   "cmd.only_single_player": "/%s only works in single-player",
   "cmd.only_coop": "/%s only works in co-op",
-  "cmd.kick_usage": "usage: /kick <name>",
-  "cmd.rerun_forest_only": "/rerun only works in the forest",
+
+  "cmd.help.header": "available commands:",
+  "cmd.help.no_description": "/%s has no help description",
+  "cmd.help.help": "/help [command] — list commands, or show usage for one",
+
+  "cmd.kick.help": "/kick [name] — disconnect a player (host only)",
+  "cmd.kick.usage": "usage: /kick [name]",
+
+  "cmd.rerun.help": "/rerun — restart the current forest run with the same layout",
+  "cmd.rerun.forest_only": "/rerun only works in the forest",
 
   "reality.rerun": "Rerunning the forest run.",
   "reality.party_fallen": "The party has fallen. Back to the city.",

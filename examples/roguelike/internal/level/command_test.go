@@ -129,7 +129,7 @@ func TestKickCommand(t *testing.T) {
 		Reply: reply,
 		Kick:  func(target string) { kicked = target },
 	})
-	assert.Equal(t, []string{i18n.T("cmd.kick_usage")}, replies)
+	assert.Equal(t, []string{i18n.T("cmd.kick.usage")}, replies)
 	assert.Empty(t, kicked)
 
 	// Co-op with a target: the whole name (spaces included) reaches the server.
@@ -142,6 +142,62 @@ func TestKickCommand(t *testing.T) {
 	})
 	assert.Equal(t, "Bob The Builder", kicked)
 	assert.Empty(t, replies)
+}
+
+func TestHelpCommand(t *testing.T) {
+	t.Parallel()
+
+	s := DefaultCommands()
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+
+	// No arg in single-player: header + one line per allowed command. /kick is
+	// ScopeCoop, so it's omitted; /help and /rerun (ScopeAny) are listed.
+	s.Dispatch("/help", true, CommandContext{Mode: ModeSinglePlayer, Reply: reply})
+	require.Equal(t, i18n.T("cmd.help.header"), replies[0])
+	assert.Contains(t, replies, i18n.T(s.byName["rerun"].Help))
+	assert.NotContains(
+		t,
+		replies,
+		i18n.T(s.byName["kick"].Help),
+		"co-op command hidden in single-player",
+	)
+
+	// Named command: just its one-line Help.
+	replies = nil
+
+	s.Dispatch("/help rerun", true, CommandContext{Mode: ModeSinglePlayer, Reply: reply})
+	assert.Equal(t, []string{i18n.T(s.byName["rerun"].Help)}, replies)
+
+	// Out-of-mode command by name: unknown notice, not its Help.
+	replies = nil
+
+	s.Dispatch("/help kick", true, CommandContext{Mode: ModeSinglePlayer, Reply: reply})
+	assert.Equal(t, []string{i18n.Tf("cmd.unknown", "kick")}, replies)
+}
+
+func TestHelpNoDescription(t *testing.T) {
+	t.Parallel()
+
+	s := DefaultCommands()
+	s.Register(Command{Name: "bare"}) // no Help key
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+	ctx := CommandContext{Mode: ModeSinglePlayer, Reply: reply}
+
+	// Listed by name so it's still discoverable, not silently dropped.
+	s.Dispatch("/help", true, ctx)
+	assert.Contains(t, replies, "/bare")
+
+	// Named lookup on it: a "no description" notice, not a blank line.
+	replies = nil
+
+	s.Dispatch("/help bare", true, ctx)
+	assert.Equal(t, []string{i18n.Tf("cmd.help.no_description", "bare")}, replies)
 }
 
 func TestCommandComplete(t *testing.T) {

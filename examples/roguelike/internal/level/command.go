@@ -89,7 +89,7 @@ type CompletionContext struct {
 // it runs (default ScopeAny -- both modes).
 type Command struct {
 	Name  string
-	Help  string // one-line usage, for a future /help
+	Help  string // i18n key for the one-line usage, resolved and listed by /help
 	Scope CommandScope
 	Run   func(ctx CommandContext, args []string)
 
@@ -226,15 +226,17 @@ func (s *CommandSet) names(mode GameMode) []string {
 func DefaultCommands() *CommandSet {
 	s := NewCommandSet()
 
+	s.Register(helpCommand(s))
+
 	s.Register(Command{
 		Name:  "kick",
-		Help:  "/kick <name> — disconnect a player (host only, co-op)",
+		Help:  "cmd.kick.help",
 		Scope: ScopeCoop,
 		Run: func(ctx CommandContext, args []string) {
 			// args are whitespace-split; rejoin so names with spaces work.
 			name := strings.TrimSpace(strings.Join(args, " "))
 			if name == "" {
-				ctx.Reply(i18n.T("cmd.kick_usage"))
+				ctx.Reply(i18n.T("cmd.kick.usage"))
 
 				return
 			}
@@ -262,16 +264,72 @@ func DefaultCommands() *CommandSet {
 
 	s.Register(Command{
 		Name:  "rerun",
-		Help:  "/rerun — restart the current forest run with the same layout",
+		Help:  "cmd.rerun.help",
 		Scope: ScopeAny,
 		Run: func(ctx CommandContext, _ []string) {
 			// On success the director logs the shared "Rerunning..." line (the run
 			// restarts for the whole party); only a misuse needs a private reply.
 			if !ctx.Director.Rerun() {
-				ctx.Reply(i18n.T("cmd.rerun_forest_only"))
+				ctx.Reply(i18n.T("cmd.rerun.forest_only"))
 			}
 		},
 	})
 
 	return s
+}
+
+// helpCommand is /help: with no argument it lists every command the current
+// mode can run (each one's one-line Help, alphabetical); with a name it shows
+// just that command's Help. It closes over the set so it reflects whatever's
+// registered at dispatch time. Out of DefaultCommands to keep it uncomplicated.
+func helpCommand(s *CommandSet) Command {
+	return Command{
+		Name:  "help",
+		Help:  "cmd.help.help",
+		Scope: ScopeAny,
+		Run: func(ctx CommandContext, args []string) {
+			if name := strings.TrimSpace(strings.Join(args, " ")); name != "" {
+				cmd, ok := s.byName[name]
+				if !ok || !cmd.Scope.allows(ctx.Mode) {
+					ctx.Reply(i18n.Tf("cmd.unknown", name))
+
+					return
+				}
+
+				// A command without a Help key still exists -- say so rather than
+				// resolving an empty key to a blank line.
+				if cmd.Help == "" {
+					ctx.Reply(i18n.Tf("cmd.help.no_description", cmd.Name))
+
+					return
+				}
+
+				ctx.Reply(i18n.T(cmd.Help))
+
+				return
+			}
+
+			ctx.Reply(i18n.T("cmd.help.header"))
+
+			names := s.names(ctx.Mode)
+			sort.Strings(names)
+
+			for _, n := range names {
+				// No Help key: list at least the name so the command is discoverable.
+				if h := s.byName[n].Help; h != "" {
+					ctx.Reply(i18n.T(h))
+				} else {
+					ctx.Reply("/" + n)
+				}
+			}
+		},
+		// The one argument is a command name; complete against the mode's roster.
+		Suggest: func(ctx CompletionContext, argIndex int) []string {
+			if argIndex != 0 {
+				return nil
+			}
+
+			return s.names(ctx.Mode)
+		},
+	}
 }
