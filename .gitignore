@@ -22,3 +22,5 @@
 
 # graphify (locally generated knowledge graph)
 graphify-out/
+
+.claude/
