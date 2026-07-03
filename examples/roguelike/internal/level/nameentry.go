@@ -22,6 +22,7 @@ type NameEntry struct {
 	engine.BaseNode
 
 	open     bool
+	errKey   string // i18n key of an error to show above the field (e.g. name taken); "" = none
 	field    core.TextField
 	onSubmit func(string)
 	suppress func() bool // while true (e.g. the pause menu is open), yield input + drawing
@@ -44,7 +45,15 @@ func (n *NameEntry) SuppressWhile(fn func() bool) { n.suppress = fn }
 // Open shows the prompt with an empty field.
 func (n *NameEntry) Open() {
 	n.open = true
+	n.errKey = ""
 	n.field.Text = ""
+}
+
+// Reject re-opens the prompt after the server refused the chosen name, keeping the
+// typed text so the player can edit it, and shows errKey (an i18n key) above it.
+func (n *NameEntry) Reject(errKey string) {
+	n.open = true
+	n.errKey = errKey
 }
 
 // IsOpen reports whether the prompt is capturing input (gameplay is blocked).
@@ -62,6 +71,7 @@ func (n *NameEntry) Update(float64) {
 
 		n.onSubmit(n.field.Text)
 		n.open = false
+		n.errKey = "" // clear last error; a fresh reject re-sets it
 
 		return
 	}
@@ -86,6 +96,13 @@ func (n *NameEntry) Draw(screen *ebiten.Image) {
 	engine.DrawText(screen, "> "+n.field.Render(), engine.TextOptions{
 		X: x, Y: y + menuLineH, Color: color.White,
 	})
+
+	if n.errKey != "" {
+		engine.DrawText(screen, i18n.T(n.errKey), engine.TextOptions{
+			X: x, Y: y + menuLineH*2, Color: color.RGBA{R: 220, G: 80, B: 80, A: 255},
+		})
+	}
+
 	engine.DrawText(screen, i18n.T("name.confirm"), engine.TextOptions{
 		X: x, Y: y + menuLineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})

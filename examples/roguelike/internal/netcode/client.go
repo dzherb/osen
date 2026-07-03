@@ -292,6 +292,12 @@ func (g *ClientGame) handleMsg(msg Msg) {
 		} else {
 			g.enterReality(g.spawnReality, g.spawnSeed)
 		}
+	case msgSetName:
+		// The server only sends setname to reject the chosen name (it's already
+		// taken by another, possibly offline, hero). Re-open the prompt with the
+		// error; we entered optimistically, but the overlay blocks input until a
+		// free name is picked.
+		g.nameEntry.Reject("name.taken")
 	case msgReality:
 		if g.entered.Load() { // only switch once we're actually in the world
 			g.enterReality(core.Reality(msg.Reality), msg.Seed)

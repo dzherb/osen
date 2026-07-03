@@ -44,6 +44,7 @@
 
   "name.prompt": "Name your hero:",
   "name.confirm": "Enter to confirm",
+  "name.taken": "That name is already taken.",
 
   "disconnect.title": "CONNECTION LOST",
   "disconnect.message": "The server stopped responding.",

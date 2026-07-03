@@ -284,8 +284,17 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	// First entry into this world: name the hero in a client-only creation scene
 	// (an empty backdrop for now; the appearance constructor lands here later)
 	// before the player ever spawns on the map. Submitting drops you into the city.
-	nameEntry := level.NewNameEntry(func(name string) {
-		world.NameHero(w, pid, p, name)
+	var nameEntry *level.NameEntry
+
+	nameEntry = level.NewNameEntry(func(name string) {
+		// In single-player only your own hero exists, so a name never collides;
+		// still, honour the refusal path rather than entering with a stale name.
+		if _, ok := world.NameHero(w, pid, p, name); !ok {
+			nameEntry.Reject("name.taken")
+
+			return
+		}
+
 		director.EnterCity()
 	})
 

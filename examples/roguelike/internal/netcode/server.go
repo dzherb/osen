@@ -572,7 +572,14 @@ func (s *Server) join(
 // moment they finish creation and actually enter the world: the player is spawned
 // into the tree now, and the deferred "joined" line goes out with the real name.
 func (s *Server) setName(c *udpClient, name string) {
-	final := world.NameHero(s.world, c.player.Identity(), c.player, name)
+	final, ok := world.NameHero(s.world, c.player.Identity(), c.player, name)
+	if !ok {
+		// Name already belongs to another (possibly offline) hero. Bounce an empty
+		// setname back: the client reads it as "rejected" and re-opens its prompt.
+		s.peers.sendTo(c.addr, []Msg{{T: msgSetName}})
+
+		return
+	}
 
 	if c.newHero {
 		c.newHero = false

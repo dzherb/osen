@@ -44,6 +44,7 @@
 
   "name.prompt": "Назовите героя:",
   "name.confirm": "Enter — подтвердить",
+  "name.taken": "Это имя уже занято.",
 
   "disconnect.title": "СОЕДИНЕНИЕ ПОТЕРЯНО",
   "disconnect.message": "Сервер перестал отвечать.",

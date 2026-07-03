@@ -58,14 +58,54 @@ func TestNameHero(t *testing.T) { //nolint:paralleltest // relies on global core
 	AdoptHero(w, "id1", p)
 
 	// A chosen name is saved on the hero and applied to the player.
-	assert.Equal(t, "Zara", NameHero(w, "id1", p, "  Zara  "))
+	name, ok := NameHero(w, "id1", p, "  Zara  ")
+	assert.True(t, ok)
+	assert.Equal(t, "Zara", name)
+
 	h, _ := w.HeroFor("id1")
 	assert.Equal(t, "Zara", h.Name)
 	assert.Equal(t, "Zara", p.Username())
 
 	// Empty falls back to a non-empty random name.
-	assert.NotEmpty(t, NameHero(w, "id1", p, "   "))
+	name, ok = NameHero(w, "id1", p, "   ")
+	assert.True(t, ok)
+	assert.NotEmpty(t, name)
 
 	// Over-long names are clamped.
-	assert.Len(t, NameHero(w, "id1", p, "ThisNameIsWayTooLongToFit"), MaxNameLen)
+	name, ok = NameHero(w, "id1", p, "ThisNameIsWayTooLongToFit")
+	assert.True(t, ok)
+	assert.Len(t, name, MaxNameLen)
+}
+
+// TestNameHeroUnique covers the collision rule: a name held by another hero is
+// refused (even case-insensitively, and even while that hero is offline), but
+// re-picking your own current name still succeeds.
+func TestNameHeroUnique(t *testing.T) { //nolint:paralleltest // relies on global core.Headless
+	w := NewWorld("save")
+
+	p1 := player.New()
+	AdoptHero(w, "id1", p1)
+	_, ok := NameHero(w, "id1", p1, "Zara")
+	assert.True(t, ok)
+
+	// id1 never connected a live player again, but the hero (and its name) persist:
+	// id2 can't take "Zara", nor a case variant of it.
+	p2 := player.New()
+	AdoptHero(w, "id2", p2)
+
+	_, ok = NameHero(w, "id2", p2, "Zara")
+	assert.False(t, ok, "a name held by another hero is refused")
+
+	_, ok = NameHero(w, "id2", p2, "zara")
+	assert.False(t, ok, "collision is case-insensitive")
+
+	assert.Empty(t, p2.Username(), "a refused name leaves the player nameless")
+
+	// id2 can take a free name.
+	_, ok = NameHero(w, "id2", p2, "Bryn")
+	assert.True(t, ok)
+
+	// Re-confirming your own current name is not a self-collision.
+	_, ok = NameHero(w, "id1", p1, "Zara")
+	assert.True(t, ok, "re-picking your own name is allowed")
 }

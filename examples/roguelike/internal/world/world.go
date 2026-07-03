@@ -80,20 +80,51 @@ func AdoptHero(w *World, id core.PlayerIdentity, p *player.Player) bool {
 // NameHero commits the name the player chose for their hero: it saves it on the
 // hero (so it sticks across reconnects) and applies it to the live player (so the
 // next snapshot carries it to teammates). An empty/whitespace name falls back to a
-// random one, so a hero is never left nameless. Returns the final name.
-func NameHero(w *World, id core.PlayerIdentity, p *player.Player, name string) string {
+// random one, so a hero is never left nameless. Names are unique across the world
+// (including offline heroes): a chosen name already held by another hero is
+// refused, and ok is false with an empty return so the caller can re-prompt.
+func NameHero(w *World, id core.PlayerIdentity, p *player.Player, name string) (string, bool) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		name = player.RandomUsername()
-	}
-
 	if len(name) > MaxNameLen {
 		name = name[:MaxNameLen]
 	}
 
-	h, _ := w.HeroFor(id)
-	h.Name = name
+	// ponytail: the empty->random fallback can (rarely) draw a taken name and get
+	// refused like any collision; NameEntry blocks empty submits, so only a
+	// hand-rolled client reaches it.
+	if name == "" {
+		name = player.RandomUsername()
+	}
+
+	if !w.claimName(id, name) {
+		return "", false
+	}
+
 	p.SetUsername(name)
 
-	return name
+	return name, true
+}
+
+// claimName commits name onto id's hero, but only if no other hero already holds
+// it (case-insensitive). The check and the write share one lock so two joiners
+// racing on the same name can't both win.
+func (w *World) claimName(pid core.PlayerIdentity, name string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	for hid, h := range w.heroes {
+		if hid != pid && strings.EqualFold(h.Name, name) {
+			return false
+		}
+	}
+
+	h := w.heroes[pid]
+	if h == nil {
+		h = &Hero{ID: pid}
+		w.heroes[pid] = h
+	}
+
+	h.Name = name
+
+	return true
 }
