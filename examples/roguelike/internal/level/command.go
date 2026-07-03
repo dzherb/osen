@@ -1,6 +1,10 @@
 package level
 
-import "strings"
+import (
+	"strings"
+
+	"osen/examples/roguelike/internal/i18n"
+)
 
 // GameMode is where a command line is being dispatched: single-player or the
 // co-op server. Dispatch matches it against a command's Scope so a command
@@ -11,14 +15,6 @@ const (
 	ModeSinglePlayer GameMode = iota
 	ModeCoop
 )
-
-func (m GameMode) label() string {
-	if m == ModeCoop {
-		return "co-op"
-	}
-
-	return "single-player"
-}
 
 // CommandScope declares where a command is allowed to run. The zero value
 // (ScopeAny) runs everywhere; ScopeSinglePlayer/ScopeCoop restrict it, and
@@ -104,7 +100,7 @@ func IsCommand(text string) bool {
 // goes to ctx.Reply (personal), never the shared log.
 func (s *CommandSet) Dispatch(text string, enabled bool, mode GameMode, ctx CommandContext) {
 	if !enabled {
-		ctx.Reply("commands are disabled in this world")
+		ctx.Reply(i18n.T("cmd.disabled"))
 
 		return
 	}
@@ -116,13 +112,18 @@ func (s *CommandSet) Dispatch(text string, enabled bool, mode GameMode, ctx Comm
 
 	cmd, ok := s.byName[fields[0]]
 	if !ok {
-		ctx.Reply("unknown command: " + fields[0])
+		ctx.Reply(i18n.Tf("cmd.unknown", fields[0]))
 
 		return
 	}
 
 	if !cmd.Scope.allows(mode) {
-		ctx.Reply("/" + cmd.Name + " only works in " + cmd.Scope.requires().label())
+		key := "cmd.only_coop"
+		if cmd.Scope.requires() == ModeSinglePlayer {
+			key = "cmd.only_single_player"
+		}
+
+		ctx.Reply(i18n.Tf(key, cmd.Name))
 
 		return
 	}
@@ -143,7 +144,7 @@ func DefaultCommands() *CommandSet {
 			// args are whitespace-split; rejoin so names with spaces work.
 			name := strings.TrimSpace(strings.Join(args, " "))
 			if name == "" {
-				ctx.Reply("usage: /kick <name>")
+				ctx.Reply(i18n.T("cmd.kick_usage"))
 
 				return
 			}
@@ -160,7 +161,7 @@ func DefaultCommands() *CommandSet {
 			// On success the director logs the shared "Rerunning..." line (the run
 			// restarts for the whole party); only a misuse needs a private reply.
 			if !ctx.Director.Rerun() {
-				ctx.Reply("/rerun only works in the forest")
+				ctx.Reply(i18n.T("cmd.rerun_forest_only"))
 			}
 		},
 	})

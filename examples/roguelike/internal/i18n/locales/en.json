@@ -53,8 +53,18 @@
   "hero.joined": "%s joined",
   "hero.left": "%s left",
   "hero.kicked": "%s was kicked",
+  "hero.kick_self": "you can't kick yourself",
+  "hero.kick_not_found": "no player named %s",
+  "hero.kick_host_only": "only the host can kick players",
   "hero.you_died": "You died",
   "hero.died": "%s died",
+
+  "cmd.disabled": "commands are disabled in this world",
+  "cmd.unknown": "unknown command: %s",
+  "cmd.only_single_player": "/%s only works in single-player",
+  "cmd.only_coop": "/%s only works in co-op",
+  "cmd.kick_usage": "usage: /kick <name>",
+  "cmd.rerun_forest_only": "/rerun only works in the forest",
 
   "reality.rerun": "Rerunning the forest run.",
   "reality.party_fallen": "The party has fallen. Back to the city.",

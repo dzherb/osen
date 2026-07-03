@@ -3,6 +3,7 @@ package netcode
 import (
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -341,14 +342,22 @@ func (s *Server) kick(requester *net.UDPAddr, target string) {
 
 	me := s.peers.get(key)
 	if me == nil || me.player.Identity() != s.peers.host() {
-		reply("only the host can kick players")
+		reply(i18n.T("hero.kick_host_only"))
 
 		return
 	}
 
 	gone := s.peers.removeByName(target, key)
 	if len(gone) == 0 {
-		reply("no player named " + target)
+		// removeByName skipped the caller, so a target that only matches the host's
+		// own name lands here -- report the real reason instead of "not found".
+		if strings.EqualFold(strings.TrimSpace(me.player.Username()), strings.TrimSpace(target)) {
+			reply(i18n.T("hero.kick_self"))
+
+			return
+		}
+
+		reply(i18n.Tf("hero.kick_not_found", target))
 
 		return
 	}

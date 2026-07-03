@@ -1,13 +1,16 @@
 package netcode
 
 import (
+	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/level"
 	"osen/examples/roguelike/internal/player"
 )
@@ -63,6 +66,49 @@ func TestRemoveByName(t *testing.T) { //nolint:paralleltest // toggles the globa
 	assert.NotNil(t, p.clients["c"], "non-match untouched")
 
 	assert.Empty(t, p.removeByName("nobody", "host"), "no match -> nothing removed")
+}
+
+// TestKickSelf checks the host kicking their own name gets the "can't kick
+// yourself" reply, not a misleading "no player named ..." (removeByName skips
+// the caller, so a self-target otherwise looks like a miss).
+func TestKickSelf(t *testing.T) { //nolint:paralleltest // toggles the global core.Headless
+	core.Headless = true
+
+	loopback := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+
+		return c
+	}
+
+	srv := loopback()
+	cli := loopback()
+	cliAddr := cli.LocalAddr().(*net.UDPAddr)
+
+	host := player.New()
+	host.SetUsername("Bob")
+	host.SetIdentity("host-id")
+
+	p := &peers{conn: srv, clients: map[string]*udpClient{}, hostHero: "host-id"}
+	p.clients[cliAddr.String()] = &udpClient{addr: cliAddr, player: host}
+
+	s := &Server{peers: p}
+	s.kick(cliAddr, "bob") // case-insensitive match on the caller's own name
+
+	require.NoError(t, cli.SetReadDeadline(time.Now().Add(time.Second)))
+
+	buf := make([]byte, 2048)
+
+	n, _, err := cli.ReadFromUDP(buf)
+	require.NoError(t, err)
+
+	msgs, err := decodeFrame(buf[:n])
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, i18n.T("hero.kick_self"), msgs[0].Text)
+
+	assert.Len(t, p.clients, 1, "the host is never removed")
 }
 
 // fakeSync is a minimal server-authority Synchronizable for the collector tests.

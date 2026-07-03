@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"osen/examples/roguelike/internal/core"
+	"osen/examples/roguelike/internal/i18n"
 )
 
 func TestIsCommand(t *testing.T) {
@@ -39,7 +40,7 @@ func TestCommandDispatch(t *testing.T) {
 	// Disabled: any command yields the notice and never runs.
 	s.Dispatch("/echo a b", false, ModeSinglePlayer, ctx)
 	assert.False(t, ran)
-	assert.Equal(t, []string{"commands are disabled in this world"}, replies)
+	assert.Equal(t, []string{i18n.T("cmd.disabled")}, replies)
 
 	// Enabled + known: runs with the parsed args, no reply.
 	replies = nil
@@ -53,7 +54,7 @@ func TestCommandDispatch(t *testing.T) {
 	replies = nil
 
 	s.Dispatch("/nope", true, ModeSinglePlayer, ctx)
-	assert.Equal(t, []string{"unknown command: nope"}, replies)
+	assert.Equal(t, []string{i18n.Tf("cmd.unknown", "nope")}, replies)
 }
 
 func TestCommandScope(t *testing.T) {
@@ -81,14 +82,14 @@ func TestCommandScope(t *testing.T) {
 	// A co-op command in single-player is rejected with a generic notice, not run.
 	s.Dispatch("/coop", true, ModeSinglePlayer, ctx)
 	assert.Equal(t, 0, ran)
-	assert.Equal(t, []string{"/coop only works in co-op"}, replies)
+	assert.Equal(t, []string{i18n.Tf("cmd.only_coop", "coop")}, replies)
 
 	// A single-player command on the server is rejected the same way.
 	replies = nil
 
 	s.Dispatch("/sponly", true, ModeCoop, ctx)
 	assert.Equal(t, 0, ran)
-	assert.Equal(t, []string{"/sponly only works in single-player"}, replies)
+	assert.Equal(t, []string{i18n.Tf("cmd.only_single_player", "sponly")}, replies)
 
 	// In its own mode each runs.
 	replies = nil
@@ -113,7 +114,7 @@ func TestKickCommand(t *testing.T) {
 
 	// Single-player: /kick is ScopeCoop, so it's rejected before Run.
 	s.Dispatch("/kick bob", true, ModeSinglePlayer, CommandContext{Reply: reply})
-	assert.Equal(t, []string{"/kick only works in co-op"}, replies)
+	assert.Equal(t, []string{i18n.Tf("cmd.only_coop", "kick")}, replies)
 
 	// Co-op, no target: usage notice, Kick never called.
 	replies = nil
@@ -122,7 +123,7 @@ func TestKickCommand(t *testing.T) {
 		Reply: reply,
 		Kick:  func(target string) { kicked = target },
 	})
-	assert.Equal(t, []string{"usage: /kick <name>"}, replies)
+	assert.Equal(t, []string{i18n.T("cmd.kick_usage")}, replies)
 	assert.Empty(t, kicked)
 
 	// Co-op with a target: the whole name (spaces included) reaches the server.
