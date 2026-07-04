@@ -93,7 +93,13 @@ func (b *SnapshotBuffer) Push(now float64, s Snapshot) {
 // (NetworkInterpolator) pass "now minus a small interpolation delay" so the
 // client is always drawing a smooth recent past rather than snapping to
 // whatever the latest packet said.
-func (b *SnapshotBuffer) Sample(renderTime float64) (Snapshot, bool) {
+//
+// teleportDist is how far Pos may jump between two consecutive snapshots
+// before Sample treats it as a teleport (room transition, respawn) rather
+// than movement, and snaps straight to the new position instead of lerping
+// across the gap. Zero disables the check (always lerp), matching prior
+// behaviour.
+func (b *SnapshotBuffer) Sample(renderTime, teleportDist float64) (Snapshot, bool) {
 	switch len(b.entries) {
 	case 0:
 		return Snapshot{}, false
@@ -106,6 +112,10 @@ func (b *SnapshotBuffer) Sample(renderTime float64) (Snapshot, bool) {
 		if renderTime >= a.receivedAt && renderTime <= c.receivedAt {
 			span := c.receivedAt - a.receivedAt
 			if span <= 0 {
+				return c.snap, true
+			}
+
+			if teleportDist > 0 && a.snap.Pos.Sub(c.snap.Pos).Length() > teleportDist {
 				return c.snap, true
 			}
 
@@ -151,6 +161,13 @@ type NetworkInterpolator struct {
 	// in seconds (e.g. 0.1) -- trades a little extra latency for smoothness.
 	InterpDelay float64
 
+	// TeleportDist is the world-unit jump between consecutive snapshots above
+	// which a Remote node snaps to the new position instead of interpolating
+	// (a room transition, respawn, or any other instant reposition). Zero
+	// (the default) disables the check. Game code sets this once after
+	// construction to whatever "clearly not a walk" means for its world scale.
+	TeleportDist float64
+
 	buffers map[NodeID]*SnapshotBuffer
 	nodes   map[NodeID]Synchronizable
 }
@@ -190,7 +207,7 @@ func (ni *NetworkInterpolator) Step(now float64) {
 			continue
 		}
 
-		if snap, ok := ni.buffers[id].Sample(renderTime); ok {
+		if snap, ok := ni.buffers[id].Sample(renderTime, ni.TeleportDist); ok {
 			node.ApplyNetworkSnapshot(snap)
 		}
 	}

@@ -12,6 +12,12 @@ const (
 	tickRate    = 30   // server simulation + broadcast Hz
 	interpDelay = 0.08 // client renders this many seconds behind for smoothing
 
+	// teleportDist is how far a remote entity's Pos may jump between two snapshots
+	// before the interpolator snaps instead of lerping -- a room transition, well
+	// above anything a moving body covers in one tick even under jitter, but well
+	// below level.RoomW/RoomH so an actual teleport is never mistaken for a walk.
+	teleportDist = 150
+
 	maxPending = 1024 // caps the unacked-input buffer (only hit under total loss)
 
 	// despawnMemory is how long the client remembers a despawned network id and

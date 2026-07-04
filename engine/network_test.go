@@ -26,7 +26,7 @@ func TestSnapshotBufferEmpty(t *testing.T) {
 
 	var buf SnapshotBuffer
 
-	_, ok := buf.Sample(0)
+	_, ok := buf.Sample(0, 0)
 	assert.False(t, ok)
 }
 
@@ -37,7 +37,7 @@ func TestSnapshotBufferSingle(t *testing.T) {
 
 	snap := Snapshot{Kind: "player", Pos: Vector2{1, 2}}
 	buf.Push(0, snap)
-	got, ok := buf.Sample(0)
+	got, ok := buf.Sample(0, 0)
 	require.True(t, ok)
 	assert.Equal(t, snap, got)
 }
@@ -49,7 +49,7 @@ func TestSnapshotBufferInterpolation(t *testing.T) {
 
 	buf.Push(0, Snapshot{Pos: Vector2{0, 0}})
 	buf.Push(1, Snapshot{Pos: Vector2{10, 0}})
-	got, ok := buf.Sample(0.5)
+	got, ok := buf.Sample(0.5, 0)
 	require.True(t, ok)
 	assert.InDelta(t, 5.0, got.Pos.X, 1e-9)
 }
@@ -61,7 +61,7 @@ func TestSnapshotBufferExtraInterpolation(t *testing.T) {
 
 	buf.Push(0, Snapshot{Extra: map[string]float64{"hp": 100}})
 	buf.Push(1, Snapshot{Extra: map[string]float64{"hp": 50}})
-	got, ok := buf.Sample(0.5)
+	got, ok := buf.Sample(0.5, 0)
 	require.True(t, ok)
 	assert.InDelta(t, 75.0, got.Extra["hp"], 1e-9)
 }
@@ -87,7 +87,7 @@ func TestSnapshotBufferBeforeRange(t *testing.T) {
 
 	buf.Push(5, Snapshot{Pos: Vector2{5, 0}})
 	buf.Push(10, Snapshot{Pos: Vector2{10, 0}})
-	got, ok := buf.Sample(0) // before first entry
+	got, ok := buf.Sample(0, 0) // before first entry
 	require.True(t, ok)
 	assert.Equal(t, Vector2{5, 0}, got.Pos)
 }
@@ -99,9 +99,21 @@ func TestSnapshotBufferAfterRange(t *testing.T) {
 
 	buf.Push(0, Snapshot{Pos: Vector2{0, 0}})
 	buf.Push(1, Snapshot{Pos: Vector2{10, 0}})
-	got, ok := buf.Sample(99) // past last entry
+	got, ok := buf.Sample(99, 0) // past last entry
 	require.True(t, ok)
 	assert.Equal(t, Vector2{10, 0}, got.Pos)
+}
+
+func TestSnapshotBufferTeleportSnaps(t *testing.T) {
+	t.Parallel()
+
+	var buf SnapshotBuffer
+
+	buf.Push(0, Snapshot{Pos: Vector2{0, 0}})
+	buf.Push(1, Snapshot{Pos: Vector2{1000, 0}}) // a room jump, not a walk
+	got, ok := buf.Sample(0.5, 200)
+	require.True(t, ok)
+	assert.Equal(t, Vector2{1000, 0}, got.Pos) // snapped, not lerped to 500
 }
 
 // --- SpawnRegistry ---

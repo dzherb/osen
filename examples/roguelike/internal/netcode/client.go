@@ -87,6 +87,7 @@ func BuildClient(
 
 	eng := engine.NewEngine(level.ViewW, level.ViewH)
 	eng.Network = engine.NewNetworkInterpolator(interpDelay)
+	eng.Network.TeleportDist = teleportDist
 	eng.Camera = engine.NewCamera(level.ViewW, level.ViewH)
 	level.ApplyResolution(eng)         // carry the last-picked resolution into this session
 	eng.Scenes.Goto(engine.NewScene()) // empty until the welcome builds the floor
