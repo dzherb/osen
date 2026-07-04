@@ -6,6 +6,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -51,7 +52,10 @@ type Chat struct {
 
 func NewChat(send func(string)) *Chat {
 	c := engine.InitNode(&Chat{send: send, field: core.TextField{MaxLen: core.ChatMaxLen}})
-	c.SetZIndex(zGameLog) // same band as the log; drawn after it (added later)
+	// One below the log's z so the gradient backdrop paints behind the log's
+	// text instead of over it; the input row still reads on top fine since the
+	// log leaves that reserved bottom row blank while pinned.
+	c.SetZIndex(zGameLog - 1)
 	c.SetName("Chat")
 
 	return c
@@ -141,10 +145,16 @@ func (c *Chat) Update(float64) {
 	c.field.Update()
 }
 
+// chatBackdropLines is how many pinned log rows (plus the input row itself)
+// the darkening gradient behind the chat spans, top to bottom.
+const chatBackdropLines = logMaxLines + 1
+
 func (c *Chat) Draw(screen *ebiten.Image) {
 	if !c.IsOpen() {
 		return
 	}
+
+	drawChatBackdrop(screen)
 
 	// Bottom-left, on the row the pinned log reserves for it (GameLog.Draw shifts
 	// its history up by one line while open). One logLineH of margin keeps the
@@ -168,6 +178,37 @@ func (c *Chat) Draw(screen *ebiten.Image) {
 
 	if c.field.CursorOn() {
 		engine.DrawText(screen, "_", engine.TextOptions{X: x, Y: y, Color: color.White})
+	}
+}
+
+// drawChatBackdrop darkens the screen behind the pinned log + input row with a
+// soft gradient (transparent at the top, dark at the bottom) so the open chat
+// reads as its own layer over the game rather than floating text on top of it.
+// ebiten has no built-in gradient fill, so this fakes one with thin alpha-ramped
+// strips -- cheap and good enough at this size.
+func drawChatBackdrop(screen *ebiten.Image) {
+	const (
+		steps    = 50
+		maxAlpha = 120 // out of 255, at the very bottom
+	)
+
+	w := float32(screen.Bounds().Dx())
+	h := float32(chatBackdropLines) * logLineH
+	top := float32(screen.Bounds().Dy()) - h
+
+	// Snap edges to whole pixels and derive each strip's height from the gap
+	// between consecutive edges (not a fixed stepH) so rounding can't leave a
+	// 1px gap or overlap between strips -- either would blend twice and show
+	// up as a dark seam.
+	prevY := top
+
+	for i := 1; i <= steps; i++ {
+		y := top + h*float32(i)/steps
+		alpha := uint8(maxAlpha * i / steps)
+
+		vector.DrawFilledRect(screen, 0, prevY, w, y-prevY, color.RGBA{A: alpha}, false)
+
+		prevY = y
 	}
 }
 
