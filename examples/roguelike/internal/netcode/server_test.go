@@ -210,3 +210,32 @@ func TestRefreshDueIsPhasedByID(t *testing.T) {
 	assert.True(t, s.refreshDue(1))
 	assert.False(t, s.refreshDue(0))
 }
+
+// TestQueueDespawnResendsAcrossTicks checks a despawn goes out on
+// despawnResends consecutive broadcasts, not just once -- the whole point
+// being that losing any single one of those datagrams still leaves the client
+// caught up by the next tick.
+func TestQueueDespawnResendsAcrossTicks(t *testing.T) {
+	t.Parallel()
+
+	eng := engine.NewEngine(level.ViewW, level.ViewH)
+	eng.Scenes.Goto(engine.NewScene())
+
+	s := &Server{
+		eng:            eng,
+		peers:          &peers{clients: map[string]*udpClient{}},
+		lastIDs:        map[uint64]bool{},
+		lastSnap:       map[uint64]Msg{},
+		announced:      map[uint64]bool{},
+		pendingDespawn: map[uint64]int{},
+	}
+
+	s.queueDespawn(42)
+
+	for i := range despawnResends {
+		require.Contains(t, s.pendingDespawn, uint64(42), "still pending before tick %d", i)
+		s.broadcast()
+	}
+
+	assert.NotContains(t, s.pendingDespawn, uint64(42), "forgotten once its resends run out")
+}

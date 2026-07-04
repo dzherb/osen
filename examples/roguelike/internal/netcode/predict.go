@@ -21,6 +21,12 @@ const (
 	// a ghost.
 	despawnMemory = 2.0 // seconds
 
+	// staleTimeout drops a spawned entity that hasn't had a snapshot in this long --
+	// a backstop for the rare case where every resend of its despawn (see the
+	// server's despawnResends) was lost. Well above snapRefreshTicks (1s) so it
+	// never fires on a merely-idle entity, only a truly gone one.
+	staleTimeout = 5.0 // seconds
+
 	// disconnectTimeout is how long the client waits without any datagram before
 	// declaring the server gone. The server broadcasts snapshots every tick, so a
 	// gap this long means a real drop (matched loosely to the server's own

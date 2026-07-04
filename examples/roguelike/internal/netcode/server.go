@@ -89,6 +89,12 @@ type Server struct {
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
 
+	// pendingDespawn is id -> ticks left to resend its despawn (UDP reliability,
+	// same idea as realityResend). Every source of despawn (kick, timeout, an
+	// entity vanishing from the tree) funnels through queueDespawn instead of
+	// sending once.
+	pendingDespawn map[uint64]int
+
 	// Delta broadcast: only a snap that changed since we last sent it goes out, so
 	// a scene full of resting pickups doesn't re-flood every tick. lastSnap is the
 	// last frame we sent per id; tick drives the phased keepalive; fullResync forces
@@ -109,6 +115,10 @@ type pendingCmd struct {
 // realityResends spreads a reality switch over a few ticks so a dropped datagram
 // doesn't leave a client stuck in the old place (clients ignore redundant ones).
 const realityResends = 6
+
+// despawnResends spreads a despawn over a few ticks so a dropped datagram
+// doesn't strand a client with a dead entity forever (mirrors realityResends).
+const despawnResends = 6
 
 // RunServer starts the authoritative headless co-op server on addr (blocks),
 // hosting the named world.
@@ -136,17 +146,18 @@ func RunServer(addr, worldName string) error {
 	eng.Scenes.Persistent.SetZIndex(1000) // so the director updates after the scene
 
 	s := &Server{
-		eng:       eng,
-		peers:     newPeers(conn),
-		addCh:     make(chan *udpClient, 16),
-		world:     world.NewWorld(worldName),
-		reality:   core.City,
-		seed:      time.Now().UnixNano(),
-		commands:  level.DefaultCommands(),
-		cmdCh:     make(chan pendingCmd, 16),
-		lastIDs:   make(map[uint64]bool),
-		announced: make(map[uint64]bool),
-		lastSnap:  make(map[uint64]Msg),
+		eng:            eng,
+		peers:          newPeers(conn),
+		addCh:          make(chan *udpClient, 16),
+		world:          world.NewWorld(worldName),
+		reality:        core.City,
+		seed:           time.Now().UnixNano(),
+		commands:       level.DefaultCommands(),
+		cmdCh:          make(chan pendingCmd, 16),
+		lastIDs:        make(map[uint64]bool),
+		announced:      make(map[uint64]bool),
+		lastSnap:       make(map[uint64]Msg),
+		pendingDespawn: make(map[uint64]int),
 	}
 
 	// Everyone starts in the city hub; the forest is generated when the party
@@ -373,7 +384,7 @@ func (s *Server) kick(requester *net.UDPAddr, target string) {
 
 	for _, c := range gone {
 		c.player.QueueFree()
-		s.peers.sendAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
+		s.queueDespawn(uint64(c.player.NetworkID()))
 		s.log.Broadcast(i18n.Tf("hero.kicked", c.player.Username()), core.LogGlobal)
 		log.Printf("player %d kicked by host", c.player.ID())
 	}
@@ -383,7 +394,7 @@ func (s *Server) timeoutClients(now time.Time) {
 	for _, c := range s.peers.timedOut(now, clientTimeout) {
 		c.player.QueueFree()
 		log.Printf("player %d timed out", c.player.ID())
-		s.peers.sendAll([]Msg{{T: msgDespawn, ID: uint64(c.player.NetworkID())}})
+		s.queueDespawn(uint64(c.player.NetworkID()))
 
 		// Only announce a leave for a player who was announced joining -- a hero
 		// that disconnected mid-naming was never named, so it leaves silently.
@@ -426,16 +437,34 @@ func (s *Server) broadcast() {
 
 	for id := range s.lastIDs {
 		if !sc.cur[id] {
-			snaps = append(snaps, Msg{T: msgDespawn, ID: id})
+			s.queueDespawn(id)
 			delete(s.lastSnap, id)
 		}
 	}
 
 	s.lastIDs = sc.cur
 
+	for id, left := range s.pendingDespawn {
+		snaps = append(snaps, Msg{T: msgDespawn, ID: id})
+
+		if left--; left <= 0 {
+			delete(s.pendingDespawn, id)
+		} else {
+			s.pendingDespawn[id] = left
+		}
+	}
+
 	if len(snaps) > 0 {
 		s.peers.sendAll(snaps)
 	}
+}
+
+// queueDespawn (re)arms id to be sent as a despawn for the next despawnResends
+// ticks. Kick, timeout, and an entity vanishing from the tree all funnel
+// through here instead of sending once, so a lost datagram can't strand a
+// client with a dead entity forever.
+func (s *Server) queueDespawn(id uint64) {
+	s.pendingDespawn[id] = despawnResends
 }
 
 // snapRefreshTicks is how often an unchanged snap is re-sent anyway (once per

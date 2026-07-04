@@ -42,6 +42,7 @@ type ClientGame struct {
 	seed         int64
 
 	spawned   map[uint64]engine.Node
+	lastSeen  map[uint64]float64 // network id -> g.Now() of its last snapshot (see staleTimeout)
 	despawned map[uint64]float64 // network id -> when it was despawned (see despawnMemory)
 	local     *player.Player
 	predict   inputPredictor
@@ -168,11 +169,35 @@ drain:
 		g.disc.Show()
 	}
 
+	g.sweepStale()
+
 	// Predict + send local input before the sim, so the camera rig and collision
 	// see this frame's position.
 	g.stepLocal(1.0 / float64(ebiten.TPS()))
 
 	return g.Engine.Update()
+}
+
+// sweepStale drops a spawned entity that's gone quiet for staleTimeout -- a
+// despawn resent for a few ticks (see server's queueDespawn) still relies on
+// at least one of those getting through; this is the backstop for the rest,
+// where all of them were lost. The local player is exempt (it drives its own
+// lastSeen from nothing, since reconcileLocal never touches g.lastSeen). A
+// OneShot (blood, telegraphs) is exempt too, implicitly: spawnRemote never adds
+// it to g.spawned or g.lastSeen in the first place (it runs its own life and
+// frees itself), so this loop never even sees it, no matter how long it lives.
+func (g *ClientGame) sweepStale() {
+	now := g.Now()
+
+	for id := range g.spawned {
+		if id == g.localID {
+			continue
+		}
+
+		if now-g.lastSeen[id] > staleTimeout {
+			g.despawn(id)
+		}
+	}
 }
 
 // setupNameEntry builds the client-only character-creation scene shown to a new
@@ -398,6 +423,7 @@ func (g *ClientGame) enterReality(r core.Reality, seed int64) {
 	}
 
 	g.spawned = map[uint64]engine.Node{}
+	g.lastSeen = map[uint64]float64{}
 	g.despawned = map[uint64]float64{}
 
 	g.local = player.NewNet(true)
@@ -437,6 +463,7 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 		}
 	}
 
+	g.lastSeen[msg.ID] = g.Now()
 	g.Network.Receive(node.ID(), g.Now(), snap)
 
 	// Teammate-only: apply the synced name (shown overhead) and spawn the visual
@@ -559,6 +586,7 @@ func (g *ClientGame) despawn(serverID uint64) {
 	g.Network.Unregister(node.ID())
 	node.QueueFree()
 	delete(g.spawned, serverID)
+	delete(g.lastSeen, serverID)
 }
 
 // rememberDespawn records a despawned network id and sweeps entries past the
