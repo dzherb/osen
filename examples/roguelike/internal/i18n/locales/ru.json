@@ -71,6 +71,14 @@
   "cmd.kick.help": "/kick [имя] — отключить игрока (только хост)",
   "cmd.kick.usage": "использование: /kick [имя]",
 
+  "cmd.revive.help": "/revive [имя] — восстановить игроку здоровье (себе, если имя не указано)",
+  "cmd.revive.done": "%s воскрешён",
+
+  "cmd.kill.help": "/kill [имя] — убить игрока (себя, если имя не указано)",
+  "cmd.kill.done": "%s убит",
+
+  "cmd.player_not_found": "игрок с именем %s не найден",
+
   "cmd.rerun.help": "/rerun — перезапустить забег по лесу с той же картой",
   "cmd.rerun.forest_only": "/rerun работает только в лесу",
 

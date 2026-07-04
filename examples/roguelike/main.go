@@ -348,9 +348,8 @@ func buildSP(a *app, worldName string) *engine.Engine {
 			// Echo the command locally so you see what you just typed.
 			gameLog.PushCommand(p.Username(), core.NameColor(p.Username()), text)
 			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
-				Mode:     level.ModeSinglePlayer,
-				Director: director,
-				Reply:    func(line string) { gameLog.Push(line, core.LogPersonal) },
+				Mode: level.ModeSinglePlayer, Director: director, Caller: p.Username(),
+				Reply: func(line string) { gameLog.Push(line, core.LogPersonal) },
 			})
 
 			return

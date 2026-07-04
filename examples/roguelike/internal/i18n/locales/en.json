@@ -71,6 +71,14 @@
   "cmd.kick.help": "/kick [name] — disconnect a player (host only)",
   "cmd.kick.usage": "usage: /kick [name]",
 
+  "cmd.revive.help": "/revive [name] — bring a player back to full health (yourself if omitted)",
+  "cmd.revive.done": "%s revived",
+
+  "cmd.kill.help": "/kill [name] — kill a player (yourself if omitted)",
+  "cmd.kill.done": "%s killed",
+
+  "cmd.player_not_found": "no player named %s",
+
   "cmd.rerun.help": "/rerun — restart the current forest run with the same layout",
   "cmd.rerun.forest_only": "/rerun only works in the forest",
 

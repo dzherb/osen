@@ -401,6 +401,11 @@ func (p *Player) Revive() {
 	p.fsm.Start(p, statePlayerAlive)
 }
 
+// Kill immediately ends the player's life (HP to 0), bypassing i-frames --
+// used by the /kill command. The alive -> ghost transition and corpse drop
+// follow on the next Update tick, same as a lethal hit.
+func (p *Player) Kill() { p.HP = 0 }
+
 // EnterGhost drops the player straight into the spectator ghost without a real
 // death -- used server-side for someone who joins co-op mid-run (the forest), who
 // watches until the next city return revives the party.

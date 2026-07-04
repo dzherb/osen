@@ -333,12 +333,18 @@ func (s *Server) drainCommands() {
 	for {
 		select {
 		case pc := <-s.cmdCh:
+			caller := ""
+			if me := s.peers.get(pc.addr.String()); me != nil {
+				caller = me.player.Username()
+			}
+
 			s.commands.Dispatch(
 				pc.text,
 				s.world.CommandsEnabled,
 				level.CommandContext{
 					Mode:     level.ModeCoop,
 					Director: s.director,
+					Caller:   caller,
 					Reply:    func(line string) { s.peers.sendTo(pc.addr, logFrame(line, core.LogPersonal)) },
 					Kick:     func(target string) { s.kick(pc.addr, target) },
 				},

@@ -53,3 +53,11 @@ func TestHitboxShovesPlayerNoDamage(t *testing.T) { //nolint:paralleltest
 	assert.Equal(t, DefaultStats.MaxHP, attacker.HP, "the swing must not hit its wielder")
 	assert.Equal(t, engine.Vector2{X: 100, Y: 100}, attacker.Transform().Position)
 }
+
+func TestKillBypassesIFrames(t *testing.T) { //nolint:paralleltest
+	p := New()
+	p.Hurt(1, 100) // arm a long i-frame window; Hurt alone couldn't kill through it
+
+	p.Kill()
+	assert.True(t, p.IsDead(), "/kill must land even mid-i-frames")
+}

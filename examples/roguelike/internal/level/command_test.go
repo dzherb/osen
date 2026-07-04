@@ -6,9 +6,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
+	"osen/examples/roguelike/internal/player"
 )
+
+// stubHost is a minimal RealityHost fake so a test can hand the director
+// several players without going through a real single-player/co-op host --
+// BuildScene/OnSwitch are unused by the commands under test here.
+type stubHost struct{ players []*player.Player }
+
+func (h stubHost) Players() []*player.Player { return h.players }
+
+func (stubHost) BuildScene(core.Reality, int64, []*player.Player) (*engine.Scene, *ForestGate) {
+	return nil, nil
+}
+
+func (stubHost) OnSwitch(core.Reality, int64) {}
 
 func TestIsCommand(t *testing.T) {
 	t.Parallel()
@@ -264,6 +279,93 @@ func TestKickSuggestExcludesSelf(t *testing.T) {
 	assert.Empty(t, s.Complete("/kick b", ctx), "no self-kick suggestion")
 	assert.Equal(t, "lice", s.Complete("/kick a", ctx))
 	assert.Equal(t, "alice", s.Complete("/kick ", ctx), "self dropped from the roster")
+}
+
+func TestReviveKillCommands(t *testing.T) {
+	t.Parallel()
+
+	_, p, d := newDirector(t)
+	p.SetUsername("bob")
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+	ctx := CommandContext{Mode: ModeSinglePlayer, Director: d, Caller: "bob", Reply: reply}
+
+	s := DefaultCommands()
+
+	// No-arg /kill defaults to the caller.
+	s.Dispatch("/kill", true, ctx)
+	assert.True(t, p.IsDead())
+	assert.Equal(t, []string{i18n.Tf("cmd.kill.done", "bob")}, replies)
+
+	// No-arg /revive defaults to the caller too.
+	replies = nil
+
+	s.Dispatch("/revive", true, ctx)
+	assert.False(t, p.IsDead())
+	assert.Equal(t, []string{i18n.Tf("cmd.revive.done", "bob")}, replies)
+
+	// A named target that isn't in the roster gets a private not-found notice.
+	replies = nil
+
+	s.Dispatch("/kill nobody", true, ctx)
+	assert.False(t, p.IsDead(), "unknown target left alone")
+	assert.Equal(t, []string{i18n.Tf("cmd.player_not_found", "nobody")}, replies)
+}
+
+func TestSpawnPickupsNearCaller(t *testing.T) {
+	t.Parallel()
+
+	eng := engine.NewEngine(ViewW, ViewH)
+	eng.Scenes.Goto(engine.NewScene())
+
+	alice := player.New()
+	alice.SetUsername("alice")
+	alice.Transform().Position = engine.Vector2{X: 100, Y: 100}
+
+	bob := player.New()
+	bob.SetUsername("bob")
+	bob.Transform().Position = engine.Vector2{X: 2000, Y: 2000}
+
+	d := NewRealityDirector(
+		eng,
+		stubHost{players: []*player.Player{alice, bob}},
+		NewLocalLog(NewGameLog()),
+	)
+
+	s := DefaultCommands()
+
+	var reply string
+
+	ctx := CommandContext{
+		Mode: ModeCoop, Director: d, Caller: "bob",
+		Reply: func(l string) { reply = l },
+	}
+
+	s.Dispatch("/coins 1", true, ctx)
+	eng.Simulate(1.0 / 60.0) // flush the QueueAddChild that lands the spawned coin
+
+	require.Equal(t, "spawned 1 coins", reply)
+
+	kids := eng.Scenes.Current().Children()
+	require.Len(t, kids, 1, "exactly the one spawned coin")
+
+	pos := kids[0].Transform().Position
+	assert.InDelta(
+		t,
+		bob.Transform().Position.X,
+		pos.X,
+		spawnJitter,
+		"clustered near the caller, not players[0]",
+	)
+	assert.InDelta(
+		t,
+		bob.Transform().Position.Y,
+		pos.Y,
+		spawnJitter,
+		"clustered near the caller, not players[0]",
+	)
 }
 
 func TestRerunRestartsForestSameSeed(t *testing.T) {

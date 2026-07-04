@@ -11,6 +11,7 @@ import (
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
 	"osen/examples/roguelike/internal/pickup"
+	"osen/examples/roguelike/internal/player"
 )
 
 // /rocks and /coins tuning: debug/test commands, not real gameplay features --
@@ -87,6 +88,10 @@ type CommandContext struct {
 	Mode     GameMode
 	Director *RealityDirector
 	Reply    func(text string)
+
+	// Caller is the invoking player's username -- used by commands like /revive
+	// and /kill that default to acting on the caller when no target is given.
+	Caller string
 
 	// Kick disconnects the named player (host-only, enforced server-side). The
 	// co-op server supplies it; the /kick command is ScopeCoop, so Dispatch never
@@ -284,6 +289,11 @@ func DefaultCommands() *CommandSet {
 		},
 	})
 
+	s.Register(
+		playerTargetCommand("revive", "cmd.revive.help", func(pl *player.Player) { pl.Revive() }),
+	)
+	s.Register(playerTargetCommand("kill", "cmd.kill.help", func(pl *player.Player) { pl.Kill() }))
+
 	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
 	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
 	s.Register(spawnPickupsCommand("hearts", pickup.Heart, "hearts"))
@@ -302,6 +312,56 @@ func DefaultCommands() *CommandSet {
 	})
 
 	return s
+}
+
+// findPlayer returns the player among players whose username case-insensitively
+// matches name, or nil if none does.
+func findPlayer(players []*player.Player, name string) *player.Player {
+	for _, pl := range players {
+		if core.SameName(pl.Username(), name) {
+			return pl
+		}
+	}
+
+	return nil
+}
+
+// playerTargetCommand builds a "/name [player]" command that finds the named
+// player among ctx.Director.Players() -- defaulting to ctx.Caller when no
+// argument is given -- and applies fn to it. Shared by /revive and /kill; only
+// the effect differs.
+func playerTargetCommand(name, help string, fn func(*player.Player)) Command {
+	return Command{
+		Name:  name,
+		Help:  help,
+		Scope: ScopeAny,
+		Run: func(ctx CommandContext, args []string) {
+			target := strings.TrimSpace(strings.Join(args, " "))
+			if target == "" {
+				target = ctx.Caller
+			}
+
+			pl := findPlayer(ctx.Director.Players(), target)
+			if pl == nil {
+				ctx.Reply(i18n.Tf("cmd.player_not_found", target))
+
+				return
+			}
+
+			fn(pl)
+			ctx.Reply(i18n.Tf("cmd."+name+".done", pl.Username()))
+		},
+		// One argument: a player's name, for completion; the live roster the same
+		// way /kick's Suggest does (minus the self-exclusion -- targeting yourself
+		// is the whole point of the no-arg form).
+		Suggest: func(ctx CompletionContext, argIndex int) []string {
+			if argIndex != 0 || ctx.Players == nil {
+				return nil
+			}
+
+			return ctx.Players()
+		},
+	}
 }
 
 // spawnPickupsCommand builds a debug/test command (plain text reply, no i18n
@@ -330,7 +390,13 @@ func spawnPickupsCommand(name string, k pickup.Kind, noun string) Command {
 			n = min(max(n, 1), maxSpawnCount)
 
 			scene := ctx.Director.Scene()
-			origin := players[0].Transform().Position
+
+			caller := findPlayer(players, ctx.Caller)
+			if caller == nil {
+				caller = players[0] // caller not resolved (e.g. Caller unset) -- fall back to anyone
+			}
+
+			origin := caller.Transform().Position
 
 			for range n {
 				it := pickup.New(k)
