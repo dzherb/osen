@@ -82,6 +82,42 @@ func encodeFrame(msgs []Msg) []byte {
 	return b
 }
 
+// maxDatagram caps a single UDP payload. Bigger frames (a tick with many
+// snapshots) are split across several datagrams on message boundaries -- safe
+// because every message is self-contained, so any subset decodes on its own.
+// 1200 stays under the common 1500-byte Ethernet MTU (minus IP+UDP headers) to
+// dodge IP fragmentation, and well under the receiver's read buffer.
+// ponytail: fixed cap; path-MTU discovery only if a real deployment needs it.
+const maxDatagram = 1200
+
+// encodeFrames encodes msgs into one or more datagrams, each <= maxDatagram
+// bytes, breaking only between messages. A single message larger than the cap
+// (a long chat line) still gets its own datagram -- the transport can't split a
+// message. The old single-frame encode truncated on the receiver's fixed read
+// buffer, and a truncated tail made decodeFrame reject the whole frame, so
+// every entity froze at once.
+func encodeFrames(msgs []Msg) [][]byte {
+	var frames [][]byte
+
+	var cur []byte
+
+	for _, m := range msgs {
+		enc := appendMsg(nil, m)
+		if len(cur) > 0 && len(cur)+len(enc) > maxDatagram {
+			frames = append(frames, cur)
+			cur = nil
+		}
+
+		cur = append(cur, enc...)
+	}
+
+	if len(cur) > 0 {
+		frames = append(frames, cur)
+	}
+
+	return frames
+}
+
 func appendMsg(b []byte, m Msg) []byte {
 	switch m.T {
 	case msgJoin:

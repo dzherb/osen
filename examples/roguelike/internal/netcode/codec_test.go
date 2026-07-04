@@ -91,3 +91,32 @@ func TestCodecChatOver255Bytes(t *testing.T) {
 	require.Len(t, out, 1)
 	assert.Equal(t, text, out[0].Text)
 }
+
+// TestEncodeFramesSplitsAndPreservesAll checks that a snapshot batch too big for
+// one datagram is split into several that each fit under the cap, and that
+// decoding them all back reproduces every message -- the fix for entities
+// freezing once the batch overran the receiver's read buffer.
+func TestEncodeFramesSplitsAndPreservesAll(t *testing.T) {
+	t.Parallel()
+
+	in := make([]Msg, 0, 200)
+	for i := range 200 { // 200 snaps far exceed one 1200-byte datagram
+		in = append(in, Msg{T: msgSnap, Kind: "pickup", ID: uint64(i), X: float64(i), Y: 1})
+	}
+
+	frames := encodeFrames(in)
+	require.Greater(t, len(frames), 1, "batch should split across datagrams")
+
+	var out []Msg
+
+	for _, f := range frames {
+		require.LessOrEqual(t, len(f), maxDatagram)
+
+		msgs, err := decodeFrame(f)
+		require.NoError(t, err)
+
+		out = append(out, msgs...)
+	}
+
+	assert.Equal(t, in, out)
+}

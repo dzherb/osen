@@ -1,6 +1,7 @@
 package netcode
 
 import (
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -133,24 +134,24 @@ func (p *peers) addrOf(pl *player.Player) (*net.UDPAddr, bool) {
 
 // sendAll delivers frame to every connected client.
 func (p *peers) sendAll(frame []Msg) {
-	data := encodeFrame(frame)
+	datagrams := encodeFrames(frame)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	for _, c := range p.clients {
-		_, _ = p.conn.WriteToUDP(data, c.addr)
+		p.write(c.addr, datagrams)
 	}
 }
 
 // sendTo delivers frame to the client at addr.
 func (p *peers) sendTo(addr *net.UDPAddr, frame []Msg) {
-	_, _ = p.conn.WriteToUDP(encodeFrame(frame), addr)
+	p.write(addr, encodeFrames(frame))
 }
 
 // sendExcept delivers frame to every client but the one at addr.
 func (p *peers) sendExcept(addr *net.UDPAddr, frame []Msg) {
-	data := encodeFrame(frame)
+	datagrams := encodeFrames(frame)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -160,6 +161,17 @@ func (p *peers) sendExcept(addr *net.UDPAddr, frame []Msg) {
 			continue
 		}
 
-		_, _ = p.conn.WriteToUDP(data, c.addr)
+		p.write(c.addr, datagrams)
+	}
+}
+
+// write sends each datagram to addr, logging a failed write (a full send buffer
+// or an oversize payload) instead of dropping it silently -- the swallowed
+// error used to hide the snapshot floods that froze entities.
+func (p *peers) write(addr *net.UDPAddr, datagrams [][]byte) {
+	for _, data := range datagrams {
+		if _, err := p.conn.WriteToUDP(data, addr); err != nil {
+			log.Printf("net: write to %s failed: %v", addr, err)
+		}
 	}
 }
