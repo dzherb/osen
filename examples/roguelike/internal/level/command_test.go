@@ -223,7 +223,7 @@ func TestCommandComplete(t *testing.T) {
 		Command{
 			Name:  "kick",
 			Scope: ScopeCoop,
-			Suggest: func(ctx CompletionContext, i int) []string {
+			Suggest: func(ctx CompletionContext, _ []string, i int) []string {
 				if i != 0 {
 					return nil
 				}
@@ -406,6 +406,38 @@ func TestStatsCommandUsage(t *testing.T) {
 		i18n.T("cmd.stats.usage.bump"),
 		i18n.T("cmd.stats.usage.set_default"),
 	}, replies)
+
+	// show's [player] is one token; a stray extra word is a usage error, not a
+	// (doomed) attempt to look up "bob smith" as a joined multi-word name.
+	replies = nil
+
+	s.Dispatch("/stats show bob smith", true, ctx)
+	assert.Equal(t, []string{i18n.T("cmd.stats.usage.show")}, replies)
+}
+
+func TestStatsSuggest(t *testing.T) {
+	t.Parallel()
+
+	ctx := CompletionContext{Players: func() []string { return []string{"alice", "bob"} }}
+
+	assert.Equal(t, []string{"set", "bump", "show", "set_default"}, statsSuggest(ctx, nil, 0))
+
+	// show's argument is a player, not a stat -- the bug being fixed here.
+	assert.Equal(t, []string{"alice", "bob"}, statsSuggest(ctx, []string{"show"}, 1))
+
+	// set/bump: stat at 1, no hint for the value at 2, player at 3.
+	assert.Contains(t, statsSuggest(ctx, []string{"set"}, 1), "speed")
+	assert.Nil(t, statsSuggest(ctx, []string{"set", "speed"}, 2))
+	assert.Equal(t, []string{"alice", "bob"}, statsSuggest(ctx, []string{"set", "speed", "200"}, 3))
+	assert.Contains(t, statsSuggest(ctx, []string{"bump"}, 1), "speed")
+
+	// set_default: stat at 1, its optional player at 2.
+	assert.Contains(t, statsSuggest(ctx, []string{"set_default"}, 1), "speed")
+	assert.Equal(
+		t,
+		[]string{"alice", "bob"},
+		statsSuggest(ctx, []string{"set_default", "speed"}, 2),
+	)
 }
 
 func TestStatsCommandTargetsAnotherPlayer(t *testing.T) {

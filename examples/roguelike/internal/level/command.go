@@ -128,10 +128,14 @@ type Command struct {
 
 	// Suggest lists the candidate values for the argument at position argIndex
 	// (0-based), for input completion only (the chat's ghost text + Tab), never
-	// dispatch. Defined right in the command (like Run) and reads live data off
-	// ctx, so a multi-arg command completes each position differently (/ban's
-	// player at 0, its period at 1). nil, or nil for a position, means no hint.
-	Suggest func(ctx CompletionContext, argIndex int) []string
+	// dispatch. args holds every token typed so far, including the partial one
+	// being completed at args[argIndex] -- Suggest reads args[:argIndex] to see
+	// which earlier arguments (e.g. the subcommand) it's completing after, the
+	// same way Run reads its own args. Defined right in the command (like Run)
+	// and reads live data off ctx, so a multi-arg command completes each
+	// position differently (/ban's player at 0, its period at 1). nil, or nil
+	// for a position, means no hint.
+	Suggest func(ctx CompletionContext, args []string, argIndex int) []string
 }
 
 // CommandSet is the command registry: register more Commands to extend it. Both
@@ -178,7 +182,7 @@ func (s *CommandSet) Complete(text string, ctx CompletionContext) string {
 	args := strings.Split(rest, " ")
 	argIndex := len(args) - 1
 
-	return firstMatch(cmd.Suggest(ctx, argIndex), args[argIndex])
+	return firstMatch(cmd.Suggest(ctx, args, argIndex), args[argIndex])
 }
 
 // firstMatch returns the completion suffix of the alphabetically-first candidate
@@ -278,7 +282,7 @@ func DefaultCommands() *CommandSet {
 		},
 		// One argument: a connected player's name, minus yourself (the server
 		// rejects a self-kick, so don't offer it).
-		Suggest: func(ctx CompletionContext, argIndex int) []string {
+		Suggest: func(ctx CompletionContext, _ []string, argIndex int) []string {
 			if argIndex != 0 || ctx.Players == nil {
 				return nil
 			}
@@ -362,7 +366,7 @@ func playerTargetCommand(name, help string, fn func(*player.Player)) Command {
 		// One argument: a player's name, for completion; the live roster the same
 		// way /kick's Suggest does (minus the self-exclusion -- targeting yourself
 		// is the whole point of the no-arg form).
-		Suggest: func(ctx CompletionContext, argIndex int) []string {
+		Suggest: func(ctx CompletionContext, _ []string, argIndex int) []string {
 			if argIndex != 0 || ctx.Players == nil {
 				return nil
 			}
@@ -467,7 +471,7 @@ func helpCommand(s *CommandSet) Command {
 			}
 		},
 		// The one argument is a command name; complete against the mode's roster.
-		Suggest: func(ctx CompletionContext, argIndex int) []string {
+		Suggest: func(ctx CompletionContext, _ []string, argIndex int) []string {
 			if argIndex != 0 {
 				return nil
 			}

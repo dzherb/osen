@@ -8,6 +8,15 @@ import (
 	"osen/examples/roguelike/internal/player"
 )
 
+// The four /stats subcommands, named once to avoid repeating string literals
+// across Run, statsSuggest, and statsActions.
+const (
+	statsActionShow       = "show"
+	statsActionSet        = "set"
+	statsActionBump       = "bump"
+	statsActionSetDefault = "set_default"
+)
+
 // statField binds one debug-adjustable number on a Player -- either a
 // player.Stats field or the current/max HP on the embedded core.Health -- to a
 // lowercase name /stats can parse. get/set read and write through the field
@@ -138,9 +147,17 @@ func statsTarget(ctx CommandContext, name string) (*player.Player, bool) {
 }
 
 // statsShow handles "show [player]": every stat, one per line, as "name:
-// value", for the named player (the caller if omitted).
+// value", for the named player (the caller if omitted). Unlike /kick's target,
+// [player] is exactly one token -- a stray extra word is a usage error, not an
+// attempt to join it into a (nonexistent) multi-word name.
 func statsShow(ctx CommandContext, args []string) {
-	pl, ok := statsTarget(ctx, strings.TrimSpace(strings.Join(args, " ")))
+	if len(args) > 1 {
+		statsUsage(ctx, statsActionShow)
+
+		return
+	}
+
+	pl, ok := statsTarget(ctx, statsArg(args, 0))
 	if !ok {
 		return
 	}
@@ -148,6 +165,16 @@ func statsShow(ctx CommandContext, args []string) {
 	for _, f := range statFields {
 		ctx.Reply(f.name + ": " + formatStatValue(f, f.get(pl)))
 	}
+}
+
+// statsArg returns args[i], or "" if there's no such token -- args being
+// short is the normal "omitted" case, not an error, throughout /stats.
+func statsArg(args []string, i int) string {
+	if i >= len(args) {
+		return ""
+	}
+
+	return args[i]
 }
 
 // statsUsage replies with the one-line usage grammar for a single /stats
@@ -160,10 +187,10 @@ func statsUsage(ctx CommandContext, action string) {
 
 // statsSetOrBump handles "set <stat> <value> [player]" (assign) and "bump
 // <stat> <delta> [player]" (add to the current value) -- the two only differ
-// in whether v starts from 0 or the field's current value. The player name,
-// when present, always follows the required stat and value.
+// in whether v starts from 0 or the field's current value. [player] is one
+// token, same as statsShow.
 func statsSetOrBump(ctx CommandContext, action string, args []string) {
-	if len(args) < 2 {
+	if len(args) < 2 || len(args) > 3 {
 		statsUsage(ctx, action)
 
 		return
@@ -183,12 +210,12 @@ func statsSetOrBump(ctx CommandContext, action string, args []string) {
 		return
 	}
 
-	pl, ok := statsTarget(ctx, strings.TrimSpace(strings.Join(args[2:], " ")))
+	pl, ok := statsTarget(ctx, statsArg(args, 2))
 	if !ok {
 		return
 	}
 
-	if action == "bump" {
+	if action == statsActionBump {
 		v += f.get(pl)
 	}
 
@@ -200,38 +227,59 @@ func statsSetOrBump(ctx CommandContext, action string, args []string) {
 // for a player, or (with no stat) every stat for a player, back to the
 // DefaultStats/full-heal baseline. The player, too, defaults to the caller.
 //
-// The stat name and player name are both optional, so a single leftover token
-// is ambiguous; it's resolved by trying it as a stat name first (the common
-// case: "/stats set_default speed") and falling back to treating the whole
-// remainder as a player name otherwise. A player whose name happens to match a
-// stat name (e.g. "speed") can't be targeted this way -- an edge case, not
-// worth a disambiguation syntax for a debug command.
+// With exactly one leftover token, it's ambiguous whether it's the stat or the
+// player; resolved by trying it as a stat name first (the common case:
+// "/stats set_default speed") and falling back to treating it as a player
+// otherwise. A player whose name happens to match a stat name (e.g. "speed")
+// can't be targeted this way with no stat given -- an edge case, not worth a
+// disambiguation syntax for a debug command.
 func statsSetDefault(ctx CommandContext, args []string) {
-	if len(args) == 0 {
-		pl, ok := statsTarget(ctx, "")
-		if !ok {
-			return
-		}
-
-		resetAllStats(pl)
-		ctx.Reply(i18n.Tf("cmd.stats.reset_all", pl.Username()))
+	if len(args) > 2 {
+		statsUsage(ctx, statsActionSetDefault)
 
 		return
 	}
 
-	if f, ok := findStatField(args[0]); ok {
-		pl, ok := statsTarget(ctx, strings.TrimSpace(strings.Join(args[1:], " ")))
-		if !ok {
+	if len(args) == 1 {
+		if f, ok := findStatField(args[0]); ok {
+			statsResetOne(ctx, f, "")
+
 			return
 		}
 
-		f.set(pl, f.def)
-		ctx.Reply(i18n.Tf("cmd.stats.done", pl.Username(), f.name, formatStatValue(f, f.get(pl))))
+		statsResetAll(ctx, args[0])
 
 		return
 	}
 
-	pl, ok := statsTarget(ctx, strings.TrimSpace(strings.Join(args, " ")))
+	if len(args) == 2 {
+		f, ok := findStatField(args[0])
+		if !ok {
+			ctx.Reply(i18n.Tf("cmd.stats.unknown_stat", args[0]))
+
+			return
+		}
+
+		statsResetOne(ctx, f, args[1])
+
+		return
+	}
+
+	statsResetAll(ctx, "")
+}
+
+func statsResetOne(ctx CommandContext, f statField, target string) {
+	pl, ok := statsTarget(ctx, target)
+	if !ok {
+		return
+	}
+
+	f.set(pl, f.def)
+	ctx.Reply(i18n.Tf("cmd.stats.done", pl.Username(), f.name, formatStatValue(f, f.get(pl))))
+}
+
+func statsResetAll(ctx CommandContext, target string) {
+	pl, ok := statsTarget(ctx, target)
 	if !ok {
 		return
 	}
@@ -240,29 +288,69 @@ func statsSetDefault(ctx CommandContext, args []string) {
 	ctx.Reply(i18n.Tf("cmd.stats.reset_all", pl.Username()))
 }
 
-// statsSuggest completes /stats' arguments: the subcommand at index 0, a stat
-// name at index 1 (set/bump/set_default all take one there -- show's index 1
-// is really a player name, left unhinted). Trailing player-name args have no
-// hint either, mirroring playerTargetCommand's single-argument Suggest.
-func statsSuggest(_ CompletionContext, argIndex int) []string {
-	switch argIndex {
-	case 0:
-		return []string{"set", "bump", "show", "set_default"}
-	case 1:
-		names := make([]string, 0, len(statFields))
-		for _, f := range statFields {
-			names = append(names, f.name)
-		}
+// statNames lists every stat's name, for Suggest.
+func statNames() []string {
+	names := make([]string, 0, len(statFields))
+	for _, f := range statFields {
+		names = append(names, f.name)
+	}
 
-		return names
-	default:
+	return names
+}
+
+// statsSuggest completes /stats' arguments, reading args[0] (the already-typed
+// subcommand) to know what argIndex actually means: a stat name for
+// set/bump/set_default, but a player name for show -- both live at index 1.
+// set/bump's player, if given, is at index 3 (after stat and value); show and
+// set_default's is at index 1 or 2 respectively. A value argument (set/bump's
+// index 2) has no hint.
+func statsSuggest(ctx CompletionContext, args []string, argIndex int) []string {
+	if argIndex == 0 {
+		return []string{statsActionSet, statsActionBump, statsActionShow, statsActionSetDefault}
+	}
+
+	switch statsArg(args, 0) {
+	case statsActionShow:
+		if argIndex == 1 {
+			return statsPlayerNames(ctx)
+		}
+	case statsActionSet, statsActionBump:
+		switch argIndex {
+		case 1:
+			return statNames()
+		case 3:
+			return statsPlayerNames(ctx)
+		}
+	case statsActionSetDefault:
+		switch argIndex {
+		case 1:
+			return statNames()
+		case 2:
+			return statsPlayerNames(ctx)
+		}
+	}
+
+	return nil
+}
+
+// statsPlayerNames is the live roster, for completing a [player] argument --
+// the same source /kick and playerTargetCommand's Suggest read.
+func statsPlayerNames(ctx CompletionContext) []string {
+	if ctx.Players == nil {
 		return nil
 	}
+
+	return ctx.Players()
 }
 
 // statsActions is every /stats subcommand, in the order the no-args/unknown-
 // subcommand usage notice lists them.
-var statsActions = []string{"show", "set", "bump", "set_default"} //nolint:gochecknoglobals
+var statsActions = []string{
+	statsActionShow,
+	statsActionSet,
+	statsActionBump,
+	statsActionSetDefault,
+} //nolint:gochecknoglobals
 
 // statsCommand is /stats: no-argument (or "show") lists a player's current
 // stats; "set"/"bump" write or add to one; "set_default" restores one stat, or
@@ -286,13 +374,13 @@ func statsCommand() Command {
 			}
 
 			switch sub {
-			case "", "show":
+			case "", statsActionShow:
 				statsShow(ctx, rest)
-			case "set":
-				statsSetOrBump(ctx, "set", rest)
-			case "bump":
-				statsSetOrBump(ctx, "bump", rest)
-			case "set_default":
+			case statsActionSet:
+				statsSetOrBump(ctx, statsActionSet, rest)
+			case statsActionBump:
+				statsSetOrBump(ctx, statsActionBump, rest)
+			case statsActionSetDefault:
 				statsSetDefault(ctx, rest)
 			default:
 				// Unrecognized action -- show every form, not just one guess.
