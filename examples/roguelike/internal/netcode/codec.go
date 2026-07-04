@@ -226,9 +226,9 @@ func appendSnap(b []byte, m Msg) []byte {
 	b = appendStr(b, m.Kind)
 	b = appendU64(b, m.ID)
 	b = appendU64(b, m.ParentID)
-	b = appendF64(b, m.X)
-	b = appendF64(b, m.Y)
-	b = appendF64(b, m.Rot)
+	b = appendF32(b, m.X)
+	b = appendF32(b, m.Y)
+	b = appendF32(b, m.Rot)
 	b = appendFloats(b, m.Extra)
 
 	return appendStrings(b, m.Strings)
@@ -328,8 +328,8 @@ func decodeSnap(c *cursor) Msg {
 	m.Kind = c.str()
 	m.ID = c.u64()
 	m.ParentID = c.u64()
-	m.X, m.Y = c.f64(), c.f64()
-	m.Rot = c.f64()
+	m.X, m.Y = c.f32(), c.f32()
+	m.Rot = c.f32()
 	m.Extra = c.floats()
 	m.Strings = c.strings()
 
@@ -346,6 +346,14 @@ func boolByte(v bool) byte {
 
 func appendU64(b []byte, v uint64) []byte  { return binary.LittleEndian.AppendUint64(b, v) }
 func appendF64(b []byte, v float64) []byte { return appendU64(b, math.Float64bits(v)) }
+
+// appendF32 writes a float as 4 bytes instead of 8. Snap positions/rotation and
+// Extra values go over the wire this way: a client only draws and interpolates
+// them, so float32's ~0.01px precision at world scale is imperceptible, and it
+// halves the float bytes of every snap. Inputs and the welcome keep full f64.
+func appendF32(b []byte, v float64) []byte {
+	return binary.LittleEndian.AppendUint32(b, math.Float32bits(float32(v)))
+}
 
 // appendStr writes a 1-byte-length-prefixed string. Kind tags are short ASCII,
 // so a byte length is plenty; the codec never needs to know the kinds themselves.
@@ -365,7 +373,7 @@ func appendFloats(b []byte, m map[string]float64) []byte {
 	b = append(b, byte(len(m)))
 	for k, v := range m {
 		b = appendStr(b, k)
-		b = appendF64(b, v)
+		b = appendF32(b, v)
 	}
 
 	return b
@@ -421,6 +429,21 @@ func (c *cursor) u64() uint64 {
 
 func (c *cursor) f64() float64 { return math.Float64frombits(c.u64()) }
 
+// f32 reads a 4-byte float back to a float64 (mirror of appendF32), latching err
+// on underrun.
+func (c *cursor) f32() float64 {
+	if c.err || c.i+4 > len(c.b) {
+		c.err = true
+
+		return 0
+	}
+
+	v := binary.LittleEndian.Uint32(c.b[c.i:])
+	c.i += 4
+
+	return float64(math.Float32frombits(v))
+}
+
 // floats reads a 1-byte-count-prefixed string->float map. Returns nil for an
 // empty map so a fieldless snap round-trips to nil, not an empty map.
 func (c *cursor) floats() map[string]float64 {
@@ -432,7 +455,7 @@ func (c *cursor) floats() map[string]float64 {
 	m := make(map[string]float64, n)
 	for range n {
 		k := c.str()
-		m[k] = c.f64()
+		m[k] = c.f32()
 	}
 
 	return m

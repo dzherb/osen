@@ -159,3 +159,21 @@ func TestMsgEqual(t *testing.T) {
 	emptyMaps := Msg{T: msgSnap, ID: 7, Extra: map[string]float64{}, Strings: map[string]string{}}
 	assert.True(t, nilMaps.Equal(emptyMaps), "nil and empty maps are equal")
 }
+
+// TestSnapFloatsAreFloat32 pins the snap wire format to 4-byte floats: 1<<24 + 1
+// is the first integer float32 can't represent, so it comes back rounded --
+// proof positions/Extra ride f32 (a saving of 4 bytes per float per snap). World
+// coordinates never approach 16M, so the precision loss is never visible.
+func TestSnapFloatsAreFloat32(t *testing.T) {
+	t.Parallel()
+
+	const big = float64(1<<24) + 1 // 16777217 -> rounds to 16777216 in float32
+
+	in := Msg{T: msgSnap, ID: 1, Kind: "e", X: big, Extra: map[string]float64{"v": big}}
+
+	out, err := decodeFrame(encodeFrame([]Msg{in}))
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	assert.Equal(t, float64(1<<24), out[0].X, "snap X rides 4-byte float32")
+	assert.Equal(t, float64(1<<24), out[0].Extra["v"], "Extra values ride 4-byte float32")
+}
