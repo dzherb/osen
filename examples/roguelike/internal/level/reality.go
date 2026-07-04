@@ -10,6 +10,7 @@ import (
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
+	"osen/examples/roguelike/internal/pickup"
 	"osen/examples/roguelike/internal/player"
 )
 
@@ -114,6 +115,9 @@ func buildReality(r core.Reality, seed int64, authoritative bool) (
 ) {
 	if r == core.City {
 		scene, start, gate = cityEnv(authoritative)
+		if authoritative {
+			scene.AddChild(pickup.NewCapper(pickup.MaxLive)) // debug spawns can pile up here too
+		}
 
 		return scene, start, gate, nil, nil
 	}
@@ -123,6 +127,7 @@ func buildReality(r core.Reality, seed int64, authoritative bool) (
 	scene, rooms, cells, rng = buildRoomScene(seed, authoritative)
 	if authoritative {
 		spawnEnemies(scene, rooms, rng)
+		scene.AddChild(pickup.NewCapper(pickup.MaxLive))
 	}
 
 	return scene, rooms[cell{}], nil, cells, rooms

@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"math/rand"
+	"sort"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -104,6 +105,42 @@ var (
 	Kinds = []Kind{Heart, Coin, Rock} //nolint:gochecknoglobals
 )
 
+// MaxLive caps how many pickups may exist in one authoritative scene. Beyond it
+// Capper trims the oldest -- both to keep the ground readable and to bound
+// replication traffic: a huge pile inflates a joining client's full resync and
+// the per-tick keepalive. Tune with playtesting.
+const MaxLive = 50
+
+// Capper frees the oldest pickups once more than Max exist, so enemy drops and
+// bulk debug spawns (/rocks) alike can't accumulate without bound. One belongs
+// in each authoritative scene (server + single-player); it must never run on a
+// client, which would free the remote copies it can't re-create.
+type Capper struct {
+	engine.BaseNode
+
+	Max int
+}
+
+// NewCapper builds a pickup capper that keeps at most limit pickups alive.
+func NewCapper(limit int) *Capper { return engine.InitNode(&Capper{Max: limit}) }
+
+func (c *Capper) Update(float64) {
+	items := core.Collect(core.Root(c), func(*Pickup) bool { return true })
+	if len(items) <= c.Max {
+		return
+	}
+
+	// A server pickup's NetworkID is its monotonic creation id (netID stays 0 on
+	// the authoritative side), so the lowest ids are the oldest -- free those.
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].NetworkID() < items[j].NetworkID()
+	})
+
+	for _, it := range items[:len(items)-c.Max] {
+		it.QueueFree()
+	}
+}
+
 // Pickup is a collectible ground item: a kinematic RigidBody (stopped by
 // walls only -- never solid to a player or another pickup, see Mask) that
 // homes in on an eligible player within a small radius and vanishes on
@@ -116,6 +153,15 @@ type Pickup struct {
 
 	k      Kind
 	sprite *engine.Sprite
+
+	// life mirrors core.Hitbox's Life field: <= 0 (the default) is persistent,
+	// a normal gameplay drop that lasts until collected. > 0 counts down and
+	// frees the pickup once it runs out -- for debug-spawned items only (see
+	// SetLife), so repeated testing can't pile up hundreds of never-collected
+	// pickups: every synced entity rides in one UDP datagram per tick
+	// (Server.broadcast), and an unbounded pile eventually overflows it,
+	// silently dropping that whole tick for every client.
+	life float64
 }
 
 // New builds an authoritative pickup of kind k (server / single-player).
@@ -168,6 +214,12 @@ func Drop(parent engine.Node, pos engine.Vector2) {
 	}
 }
 
+// SetLife arms a countdown after which the pickup frees itself, for
+// debug/test spawns (see level's /rocks and /coins) that would otherwise
+// accumulate forever -- a normal gameplay drop (Drop) leaves this at its zero
+// value and lasts until collected.
+func (it *Pickup) SetLife(seconds float64) { it.life = seconds }
+
 func (it *Pickup) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: size / 2, HalfHeight: size / 2}
 }
@@ -181,11 +233,20 @@ func (it *Pickup) Layer() uint32 { return core.LayerPickup }
 // the other body.
 func (it *Pickup) Mask() uint32 { return core.LayerWall }
 
-func (it *Pickup) Update(_ float64) {
+func (it *Pickup) Update(dt float64) {
 	it.SetZIndex(core.DepthZ(it.Transform().Position.Y))
 
 	if it.IsRemote() {
 		return
+	}
+
+	if it.life > 0 {
+		it.life -= dt
+		if it.life <= 0 {
+			it.QueueFree()
+
+			return
+		}
 	}
 
 	if target := it.nearestCollector(); target != nil {

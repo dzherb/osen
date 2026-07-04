@@ -241,6 +241,28 @@ func TestBrushingAnotherItemOnlyDampensMomentum(t *testing.T) { //nolint:paralle
 	)
 }
 
+// TestSetLifeExpires: a pickup given a lifetime (debug-spawned only; a normal
+// Drop leaves it at zero, persistent) frees itself once the countdown runs
+// out -- capping how many debug items a test session can pile up (each synced
+// entity rides in the server's one-datagram-per-tick broadcast, so an
+// unbounded pile eventually overflows it).
+func TestSetLifeExpires(t *testing.T) { //nolint:paralleltest
+	scene := engine.NewScene()
+
+	it := New(Rock)
+	it.SetLife(0.05)
+	scene.AddChild(it)
+
+	eng := engine.NewEngine(800, 600)
+	eng.Scenes.Goto(scene)
+
+	eng.Simulate(0.03) // under the countdown: still alive
+	assert.Len(t, allPickups(scene), 1, "must not free before its lifetime elapses")
+
+	eng.Simulate(0.03) // now past it
+	assert.Empty(t, allPickups(scene), "must free itself once its lifetime elapses")
+}
+
 // TestDropBounds: Drop never spawns more than maxDrops, and every dropped item
 // carries an outward impulse.
 func TestDropBounds(t *testing.T) {
@@ -259,4 +281,42 @@ func TestDropBounds(t *testing.T) {
 	for _, it := range dropped {
 		assert.NotZero(t, it.Velocity, "a drop should pop outward")
 	}
+}
+
+// TestCapperTrimsOldestBeyondMax: with more pickups than the cap, the Capper
+// frees the oldest (lowest NetworkID, spawned first) and keeps exactly Max --
+// the newest ones.
+func TestCapperTrimsOldestBeyondMax(t *testing.T) { //nolint:paralleltest
+	const (
+		total = 6
+		keep  = 3
+	)
+
+	// Spawned in order: New() assigns monotonic ids, so items[0] is the oldest.
+	// Track the ids we expect to survive (the last `keep`).
+	items := make([]engine.Node, 0, total)
+	survivors := make([]engine.NodeID, 0, keep)
+
+	for i := range total {
+		it := New(Rock)
+		items = append(items, it)
+
+		if i >= total-keep {
+			survivors = append(survivors, it.NetworkID())
+		}
+	}
+
+	eng := simWorld(append(items, NewCapper(keep))...)
+	eng.Simulate(1.0 / 60.0) // one tick: Capper trims, QueueFree sweeps
+	eng.Simulate(1.0 / 60.0) // freed nodes leave the tree on the next sweep
+
+	left := allPickups(eng.Scenes.Root)
+	assert.Len(t, left, keep, "capper keeps exactly Max pickups")
+
+	leftIDs := make([]engine.NodeID, 0, len(left))
+	for _, it := range left {
+		leftIDs = append(leftIDs, it.NetworkID())
+	}
+
+	assert.ElementsMatch(t, survivors, leftIDs, "the newest pickups survive, oldest are freed")
 }

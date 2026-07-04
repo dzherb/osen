@@ -20,6 +20,14 @@ const (
 	defaultSpawnCount = 15
 	maxSpawnCount     = 60
 	spawnJitter       = 40 // spawn radius: small, so they start piled up and visibly spread out
+
+	// debugPickupLifetime bounds how long a debug-spawned pickup lives. Without
+	// it, repeated /rocks or /coins runs pile up uncollected items forever (Rock
+	// never collects at all); every synced entity rides in one UDP datagram per
+	// server tick, and enough of them eventually overflow it, silently dropping
+	// that tick for every client -- which looks like "commands stop spawning
+	// things" and "existing items stop moving" at once.
+	debugPickupLifetime = 30 // seconds
 )
 
 // GameMode is where a command line is being dispatched: single-player or the
@@ -330,6 +338,7 @@ func spawnPickupsCommand(name string, k pickup.Kind, noun string) Command {
 					X: (rand.Float64()*2 - 1) * spawnJitter,
 					Y: (rand.Float64()*2 - 1) * spawnJitter,
 				})
+				it.SetLife(debugPickupLifetime)
 				scene.QueueAddChild(it)
 			}
 
