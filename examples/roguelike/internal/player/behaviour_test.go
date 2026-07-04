@@ -293,6 +293,14 @@ func TestSnapshotRoundTrip(t *testing.T) { //nolint:paralleltest
 		core.Hit{Damage: 5, Knockback: engine.Vector2{X: 300}},
 	) // sets hp, kbVel (so the kb flag trips)
 
+	// e.g. a live /stats set on the server -- MaxHP and Max always move together
+	// (mirroring the /stats command's own maxhp setter).
+	src.Stats = Stats{
+		MaxHP: 20, Speed: 300, IFrames: 2, AttackDamage: 9,
+		AttackReach: 40, AttackCD: 0.1, HitKnockback: 700, Mass: 3,
+	}
+	src.Max = src.Stats.MaxHP
+
 	snap := src.NetworkSnapshot()
 
 	dst := NewNet(false) // a remote teammate copy
@@ -301,6 +309,8 @@ func TestSnapshotRoundTrip(t *testing.T) { //nolint:paralleltest
 	assert.Equal(t, src.Transform().Position, dst.Transform().Position)
 	assert.Equal(t, src.facing, dst.facing)
 	assert.Equal(t, src.HP, dst.HP)
+	assert.Equal(t, src.Max, dst.Max, "maxhp reaches the HUD's heart count")
+	assert.Equal(t, src.Stats, dst.Stats, "the whole Stats profile crosses the wire")
 	assert.Equal(t, src.Username(), snap.Strings["name"])
 	assert.InDelta(t, 1.0, snap.Extra["kb"], 1e-9, "knockback flag set while sliding")
 }
@@ -314,6 +324,19 @@ func TestApplyNetHealth(t *testing.T) { //nolint:paralleltest
 
 	p.ApplyNetHealth(7, false)
 	assert.False(t, p.Invulnerable(), "invuln=false clears it")
+}
+
+func TestApplyNetStats(t *testing.T) { //nolint:paralleltest
+	p := NewNet(true) // the local player: prediction reads Stats.Speed off this copy
+
+	stats := Stats{
+		MaxHP: 20, Speed: 300, IFrames: 2, AttackDamage: 9,
+		AttackReach: 40, AttackCD: 0.1, HitKnockback: 700, Mass: 3,
+	}
+	p.ApplyNetStats(stats)
+
+	assert.Equal(t, stats, p.Stats, "the whole profile lands, not just maxhp/speed")
+	assert.Equal(t, 20, p.Max, "HUD heart count follows a live /stats set maxhp")
 }
 
 func TestClientApplySwingEdgeDetect(t *testing.T) { //nolint:paralleltest

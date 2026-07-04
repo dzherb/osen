@@ -538,19 +538,56 @@ func (p *Player) NetworkSnapshot() engine.Snapshot {
 		kb = 1
 	}
 
+	extra := map[string]float64{
+		"ack":   float64(p.appliedSeq),
+		"hp":    float64(hp),
+		"state": st,
+		"fx":    p.facing.X,
+		"fy":    p.facing.Y,
+		"atk":   float64(p.atkSeq),
+		"kb":    kb,
+	}
+	StatsToExtra(extra, p.Stats)
+
 	return engine.Snapshot{
-		Kind: core.KindPlayer,
-		Pos:  p.Transform().Position,
-		Extra: map[string]float64{
-			"ack":   float64(p.appliedSeq),
-			"hp":    float64(hp),
-			"state": st,
-			"fx":    p.facing.X,
-			"fy":    p.facing.Y,
-			"atk":   float64(p.atkSeq),
-			"kb":    kb,
-		},
+		Kind:    core.KindPlayer,
+		Pos:     p.Transform().Position,
+		Extra:   extra,
 		Strings: map[string]string{"name": p.username},
+	}
+}
+
+// StatsToExtra writes every Stats field into a wire Extra map (the whole
+// profile, not just what's read client-side today -- so a future HUD/tooltip
+// can show the rest without wiring up more sync later). Sent every tick like
+// the rest of Extra: Stats rarely changes, but the server's existing
+// send-on-change filter (Server.snapChanged) already skips a resend of an
+// unchanged Msg, so there's no cheaper "on change only" channel here to bother
+// building. Exported so the client's reconcileLocal (a different package,
+// decoding a raw wire Msg rather than an engine.Snapshot) can decode the same
+// shape via StatsFromExtra.
+func StatsToExtra(extra map[string]float64, s Stats) {
+	extra["maxhp"] = float64(s.MaxHP)
+	extra["speed"] = s.Speed
+	extra["iframes"] = s.IFrames
+	extra["attackdamage"] = float64(s.AttackDamage)
+	extra["attackreach"] = s.AttackReach
+	extra["attackcd"] = s.AttackCD
+	extra["hitknockback"] = s.HitKnockback
+	extra["mass"] = s.Mass
+}
+
+// StatsFromExtra is StatsToExtra's inverse.
+func StatsFromExtra(extra map[string]float64) Stats {
+	return Stats{
+		MaxHP:        int(extra["maxhp"]),
+		Speed:        extra["speed"],
+		IFrames:      extra["iframes"],
+		AttackDamage: int(extra["attackdamage"]),
+		AttackReach:  extra["attackreach"],
+		AttackCD:     extra["attackcd"],
+		HitKnockback: extra["hitknockback"],
+		Mass:         extra["mass"],
 	}
 }
 
@@ -567,6 +604,7 @@ func (p *Player) ApplyNetworkSnapshot(s engine.Snapshot) {
 	}
 
 	p.ApplyNetHealth(int(s.Extra["hp"]), s.Extra["state"] > 0.5)
+	p.ApplyNetStats(StatsFromExtra(s.Extra))
 }
 
 // ApplyNetHealth syncs HP and the i-frame (blink) state from the server, so the
@@ -587,6 +625,16 @@ func (p *Player) ApplyNetHealth(hp int, invuln bool) {
 	} else {
 		p.ClearInvuln()
 	}
+}
+
+// ApplyNetStats syncs the whole Stats profile from the server -- MaxHP mirrors
+// into Health.Max (the HUD's heart count) the same way the server's own /stats
+// keeps them in sync; Speed feeds local prediction's MoveSpeed. The rest
+// (AttackDamage, IFrames, ...) isn't read client-side yet, but arrives too, so
+// a future feature (a stats HUD/tooltip) can read it without new sync plumbing.
+func (p *Player) ApplyNetStats(s Stats) {
+	p.Stats = s
+	p.Max = s.MaxHP
 }
 
 // ClientControl drives the local player's aim and swing on the client: same rule

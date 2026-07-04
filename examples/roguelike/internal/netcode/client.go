@@ -507,6 +507,7 @@ func (g *ClientGame) reconcileLocal(msg Msg) {
 	// letting a correction move it.
 	g.predict.Reconcile(engine.Vector2{X: msg.X, Y: msg.Y}, uint64(msg.Extra["ack"]))
 	g.local.ApplyNetHealth(int(msg.Extra["hp"]), msg.Extra["state"] != 0)
+	g.local.ApplyNetStats(player.StatsFromExtra(msg.Extra))
 	g.local.SetKnockback(msg.Extra["kb"] != 0)
 
 	// Learn our own display name from the authoritative snapshot (covers a
