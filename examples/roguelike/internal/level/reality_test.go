@@ -129,3 +129,28 @@ func TestNewSeed(t *testing.T) {
 	assert.Regexp(t, `^[23456789A-HJ-NP-Z]{4} [23456789A-HJ-NP-Z]{4}$`, str, "Isaac-style 4+4 code")
 	assert.NotZero(t, n, "hashed into a usable RNG seed")
 }
+
+func TestParseSeed(t *testing.T) {
+	t.Parallel()
+
+	str, n, ok := parseSeed("ab23 cd45")
+	assert.True(t, ok)
+	assert.Equal(t, "AB23 CD45", str, "canonicalized: uppercase, space-separated")
+	assert.NotZero(t, n)
+
+	// A generated seed's own display form round-trips back to the same RNG value.
+	genStr, genN := newSeed()
+	str, n, ok = parseSeed(genStr)
+	assert.True(t, ok)
+	assert.Equal(t, genStr, str)
+	assert.Equal(t, genN, n)
+
+	_, _, ok = parseSeed("short")
+	assert.False(t, ok, "wrong length")
+
+	_, _, ok = parseSeed("ab23cd4!")
+	assert.False(t, ok, "character outside the seed alphabet")
+
+	_, _, ok = parseSeed("ab23cd41")
+	assert.False(t, ok, "1 is excluded from the seed alphabet")
+}

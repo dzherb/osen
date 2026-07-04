@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"image/color"
 	"math/rand"
+	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -18,6 +19,14 @@ import (
 // be read aloud or typed back in, Isaac-style.
 const seedAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
+// hashSeed derives the int64 the RNG needs from the 8-character seed string.
+func hashSeed(b []byte) int64 {
+	h := fnv.New64a()
+	h.Write(b)
+
+	return int64(h.Sum64())
+}
+
 // newSeed mints a fresh run seed as an 8-character string (the form shown to
 // the player) and hashes it into the int64 the RNG actually needs.
 func newSeed() (str string, n int64) {
@@ -26,10 +35,25 @@ func newSeed() (str string, n int64) {
 		b[i] = seedAlphabet[rand.Intn(len(seedAlphabet))]
 	}
 
-	h := fnv.New64a()
-	h.Write(b)
+	return string(b[:4]) + " " + string(b[4:]), hashSeed(b)
+}
 
-	return string(b[:4]) + " " + string(b[4:]), int64(h.Sum64())
+// parseSeed validates a player-typed seed (spaces and case ignored) and
+// returns it in canonical display form plus its hashed RNG value. ok is
+// false when s isn't 8 characters from seedAlphabet.
+func parseSeed(s string) (str string, n int64, ok bool) {
+	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
+	if len(s) != 8 {
+		return "", 0, false
+	}
+
+	for _, c := range s {
+		if !strings.ContainsRune(seedAlphabet, c) {
+			return "", 0, false
+		}
+	}
+
+	return s[:4] + " " + s[4:], hashSeed([]byte(s)), true
 }
 
 const gateSize = 110 // bigger than a room door: everyone has to stand on it together
@@ -312,15 +336,21 @@ func (d *RealityDirector) Update(float64) {
 	}
 }
 
-// Rerun restarts the current forest run from the start with the same seed (same
-// layout), reviving the whole party. It reports whether it ran -- false outside
-// the forest, so a caller can tell the player it only works there. In co-op the
+// Rerun restarts the current forest run from the start, reviving the whole
+// party. With no seed override it keeps the same seed (same layout); passing
+// seedStr/seed (from parseSeed) switches to that seed instead, for a
+// specific layout on request. It reports whether it ran -- false outside the
+// forest, so a caller can tell the player it only works there. In co-op the
 // server rebuilds its authoritative scene and the normal snapshot/despawn flow
 // carries the reset to clients (same seed => identical geometry, so no reality
 // switch is broadcast).
-func (d *RealityDirector) Rerun() bool {
+func (d *RealityDirector) Rerun(seedStr string, seed int64) bool {
 	if d.reality != core.Forest {
 		return false
+	}
+
+	if seedStr != "" {
+		d.seedStr, d.seed = seedStr, seed
 	}
 
 	players := d.host.Players()

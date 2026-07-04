@@ -558,7 +558,7 @@ func TestRerunRestartsForestSameSeed(t *testing.T) {
 	_, p, d := newDirector(t)
 	d.EnterCity()
 
-	assert.False(t, d.Rerun(), "rerun in the city is a no-op")
+	assert.False(t, d.Rerun("", 0), "rerun in the city is a no-op")
 
 	d.switchTo(core.Forest)
 	seed := d.Seed()
@@ -566,11 +566,46 @@ func TestRerunRestartsForestSameSeed(t *testing.T) {
 	p.HP = 0 // mid-run death
 	require.True(t, p.IsDead())
 
-	assert.True(t, d.Rerun(), "rerun in the forest runs")
+	assert.True(t, d.Rerun("", 0), "rerun in the forest runs")
 	assert.Equal(t, core.Forest, d.Reality(), "still in the forest")
 	assert.Equal(t, seed, d.Seed(), "same seed -> same layout")
 	assert.False(t, p.IsDead(), "party revived for the fresh run")
 	assert.Equal(t, SpawnPos(), p.Transform().Position, "back at the start room spawn")
+}
+
+func TestRerunCommandWithSeed(t *testing.T) {
+	t.Parallel()
+
+	_, _, d := newDirector(t)
+	s := DefaultCommands()
+
+	var replies []string
+
+	reply := func(text string) { replies = append(replies, text) }
+
+	d.EnterCity()
+	d.switchTo(core.Forest)
+	original := d.SeedString()
+
+	// Bad seed: usage notice, no rerun.
+	s.Dispatch(
+		"/rerun nope",
+		true,
+		CommandContext{Mode: ModeSinglePlayer, Director: d, Reply: reply},
+	)
+	assert.Equal(t, []string{i18n.T("cmd.rerun.bad_seed")}, replies)
+	assert.Equal(t, original, d.SeedString(), "unchanged after a rejected seed")
+
+	// Valid seed, possibly split across args ("AB23" "CD45"): rerun adopts it.
+	replies = nil
+
+	s.Dispatch(
+		"/rerun AB23 CD45",
+		true,
+		CommandContext{Mode: ModeSinglePlayer, Director: d, Reply: reply},
+	)
+	assert.Empty(t, replies, "success logs to the shared log, no private reply")
+	assert.Equal(t, "AB23 CD45", d.SeedString())
 }
 
 func TestSeedCommand(t *testing.T) {

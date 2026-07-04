@@ -278,18 +278,7 @@ func DefaultCommands() *CommandSet {
 	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
 	s.Register(spawnPickupsCommand("hearts", pickup.Heart, "hearts"))
 
-	s.Register(Command{
-		Name:  "rerun",
-		Help:  "cmd.rerun.help",
-		Scope: ScopeAny,
-		Run: func(ctx CommandContext, _ []string) {
-			// On success the director logs the shared "Rerunning..." line (the run
-			// restarts for the whole party); only a misuse needs a private reply.
-			if !ctx.Director.Rerun() {
-				ctx.Reply(i18n.T("cmd.rerun.forest_only"))
-			}
-		},
-	})
+	s.Register(rerunCommand())
 
 	return s
 }
@@ -346,6 +335,40 @@ func seedCommand() Command {
 			}
 
 			ctx.Reply(ctx.Director.SeedString())
+		},
+	}
+}
+
+// rerunCommand is /rerun [seed]: restarts the current forest run, either with
+// its own seed (same layout) or, given an argument, with that seed instead
+// (parsed by parseSeed -- spaces and case ignored, so /seed's own output
+// pastes back in unchanged).
+func rerunCommand() Command {
+	return Command{
+		Name:  "rerun",
+		Help:  "cmd.rerun.help",
+		Scope: ScopeAny,
+		Run: func(ctx CommandContext, args []string) {
+			var seedStr string
+
+			var seed int64
+
+			if raw := strings.TrimSpace(strings.Join(args, " ")); raw != "" {
+				var ok bool
+
+				seedStr, seed, ok = parseSeed(raw)
+				if !ok {
+					ctx.Reply(i18n.T("cmd.rerun.bad_seed"))
+
+					return
+				}
+			}
+
+			// On success the director logs the shared "Rerunning..." line (the run
+			// restarts for the whole party); only a misuse needs a private reply.
+			if !ctx.Director.Rerun(seedStr, seed) {
+				ctx.Reply(i18n.T("cmd.rerun.forest_only"))
+			}
 		},
 	}
 }

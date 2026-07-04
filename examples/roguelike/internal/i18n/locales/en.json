@@ -82,8 +82,9 @@
   "cmd.seed.help": "/seed — show the current forest's seed",
   "cmd.seed.forest_only": "/seed only works in the forest",
 
-  "cmd.rerun.help": "/rerun — restart the current forest run with the same layout",
+  "cmd.rerun.help": "/rerun [seed] — restart the current forest run, same layout unless a seed is given",
   "cmd.rerun.forest_only": "/rerun only works in the forest",
+  "cmd.rerun.bad_seed": "seed must be 8 characters, e.g. AB23 CD45",
 
   "cmd.stats.help": "/stats <set|bump|show|set_default> [stat] [value] [player] — inspect or tweak a player's stats (yourself if omitted)",
   "cmd.stats.usage.show": "usage: /stats show [player]",

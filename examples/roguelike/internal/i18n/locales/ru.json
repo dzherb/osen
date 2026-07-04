@@ -82,8 +82,9 @@
   "cmd.seed.help": "/seed — показать сид текущего леса",
   "cmd.seed.forest_only": "/seed работает только в лесу",
 
-  "cmd.rerun.help": "/rerun — перезапустить забег по лесу с той же картой",
+  "cmd.rerun.help": "/rerun [сид] — перезапустить забег по лесу, с той же картой, если сид не указан",
   "cmd.rerun.forest_only": "/rerun работает только в лесу",
+  "cmd.rerun.bad_seed": "сид должен быть из 8 символов, например AB23 CD45",
 
   "cmd.stats.help": "/stats <set|bump|show|set_default> [стат] [значение] [игрок] — посмотреть или изменить статы игрока (свои, если не указан)",
   "cmd.stats.usage.show": "использование: /stats show [игрок]",
