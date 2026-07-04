@@ -264,8 +264,39 @@ func DefaultCommands() *CommandSet {
 	s := NewCommandSet()
 
 	s.Register(helpCommand(s))
+	s.Register(kickCommand())
+	s.Register(seedCommand())
+
+	s.Register(
+		playerTargetCommand("revive", "cmd.revive.help", func(pl *player.Player) { pl.Revive() }),
+	)
+	s.Register(playerTargetCommand("kill", "cmd.kill.help", func(pl *player.Player) { pl.Kill() }))
+
+	s.Register(statsCommand())
+
+	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
+	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
+	s.Register(spawnPickupsCommand("hearts", pickup.Heart, "hearts"))
 
 	s.Register(Command{
+		Name:  "rerun",
+		Help:  "cmd.rerun.help",
+		Scope: ScopeAny,
+		Run: func(ctx CommandContext, _ []string) {
+			// On success the director logs the shared "Rerunning..." line (the run
+			// restarts for the whole party); only a misuse needs a private reply.
+			if !ctx.Director.Rerun() {
+				ctx.Reply(i18n.T("cmd.rerun.forest_only"))
+			}
+		},
+	})
+
+	return s
+}
+
+// kickCommand is /kick: disconnects a named player (host-only, ScopeCoop).
+func kickCommand() Command {
+	return Command{
 		Name:  "kick",
 		Help:  "cmd.kick.help",
 		Scope: ScopeCoop,
@@ -297,33 +328,26 @@ func DefaultCommands() *CommandSet {
 
 			return out
 		},
-	})
+	}
+}
 
-	s.Register(
-		playerTargetCommand("revive", "cmd.revive.help", func(pl *player.Player) { pl.Revive() }),
-	)
-	s.Register(playerTargetCommand("kill", "cmd.kill.help", func(pl *player.Player) { pl.Kill() }))
-
-	s.Register(statsCommand())
-
-	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
-	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
-	s.Register(spawnPickupsCommand("hearts", pickup.Heart, "hearts"))
-
-	s.Register(Command{
-		Name:  "rerun",
-		Help:  "cmd.rerun.help",
+// seedCommand is /seed: shows the current forest's Isaac-style seed string
+// (the same run-defining code /rerun replays).
+func seedCommand() Command {
+	return Command{
+		Name:  "seed",
+		Help:  "cmd.seed.help",
 		Scope: ScopeAny,
 		Run: func(ctx CommandContext, _ []string) {
-			// On success the director logs the shared "Rerunning..." line (the run
-			// restarts for the whole party); only a misuse needs a private reply.
-			if !ctx.Director.Rerun() {
-				ctx.Reply(i18n.T("cmd.rerun.forest_only"))
-			}
-		},
-	})
+			if ctx.Director.Reality() != core.Forest {
+				ctx.Reply(i18n.T("cmd.seed.forest_only"))
 
-	return s
+				return
+			}
+
+			ctx.Reply(ctx.Director.SeedString())
+		},
+	}
 }
 
 // findPlayer returns the player among players whose username case-insensitively

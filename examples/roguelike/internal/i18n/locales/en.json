@@ -79,6 +79,9 @@
 
   "cmd.player_not_found": "no player named %s",
 
+  "cmd.seed.help": "/seed — show the current forest's seed",
+  "cmd.seed.forest_only": "/seed only works in the forest",
+
   "cmd.rerun.help": "/rerun — restart the current forest run with the same layout",
   "cmd.rerun.forest_only": "/rerun only works in the forest",
 

@@ -79,6 +79,9 @@
 
   "cmd.player_not_found": "игрок с именем %s не найден",
 
+  "cmd.seed.help": "/seed — показать сид текущего леса",
+  "cmd.seed.forest_only": "/seed работает только в лесу",
+
   "cmd.rerun.help": "/rerun — перезапустить забег по лесу с той же картой",
   "cmd.rerun.forest_only": "/rerun работает только в лесу",
 

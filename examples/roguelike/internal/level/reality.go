@@ -1,9 +1,9 @@
 package level
 
 import (
+	"hash/fnv"
 	"image/color"
 	"math/rand"
-	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -13,6 +13,24 @@ import (
 	"osen/examples/roguelike/internal/pickup"
 	"osen/examples/roguelike/internal/player"
 )
+
+// seedAlphabet skips visually confusable characters (0/O, 1/I) so a seed can
+// be read aloud or typed back in, Isaac-style.
+const seedAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+// newSeed mints a fresh run seed as an 8-character string (the form shown to
+// the player) and hashes it into the int64 the RNG actually needs.
+func newSeed() (str string, n int64) {
+	b := make([]byte, 8)
+	for i := range b {
+		b[i] = seedAlphabet[rand.Intn(len(seedAlphabet))]
+	}
+
+	h := fnv.New64a()
+	h.Write(b)
+
+	return string(b[:4]) + " " + string(b[4:]), int64(h.Sum64())
+}
 
 const gateSize = 110 // bigger than a room door: everyone has to stand on it together
 
@@ -252,6 +270,7 @@ type RealityDirector struct {
 	reality core.Reality
 	gate    *ForestGate
 	seed    int64
+	seedStr string
 }
 
 func NewRealityDirector(eng *engine.Engine, host RealityHost, log Log) *RealityDirector {
@@ -265,6 +284,10 @@ func NewRealityDirector(eng *engine.Engine, host RealityHost, log Log) *RealityD
 // welcome and the reality re-broadcast).
 func (d *RealityDirector) Reality() core.Reality { return d.reality }
 func (d *RealityDirector) Seed() int64           { return d.seed }
+
+// SeedString is the player-facing form of Seed (an Isaac-style short code),
+// shown by /seed.
+func (d *RealityDirector) SeedString() string { return d.seedStr }
 
 // Players and Scene expose who's in the run and the live world root, for
 // debug/admin commands that need to find a player or spawn something into the
@@ -335,7 +358,7 @@ func (d *RealityDirector) switchTo(r core.Reality) {
 	}
 
 	if r == core.Forest {
-		d.seed = time.Now().UnixNano()
+		d.seedStr, d.seed = newSeed()
 	}
 
 	scene, gate := d.host.BuildScene(r, d.seed, players)

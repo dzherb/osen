@@ -572,3 +572,34 @@ func TestRerunRestartsForestSameSeed(t *testing.T) {
 	assert.False(t, p.IsDead(), "party revived for the fresh run")
 	assert.Equal(t, SpawnPos(), p.Transform().Position, "back at the start room spawn")
 }
+
+func TestSeedCommand(t *testing.T) {
+	t.Parallel()
+
+	_, _, d := newDirector(t)
+	s := DefaultCommands()
+
+	var replies []string
+
+	reply := func(text string) { replies = append(replies, text) }
+
+	d.EnterCity()
+	s.Dispatch("/seed", true, CommandContext{Mode: ModeSinglePlayer, Director: d, Reply: reply})
+	assert.Equal(
+		t,
+		[]string{i18n.T("cmd.seed.forest_only")},
+		replies,
+		"/seed only works in the forest",
+	)
+
+	replies = nil
+
+	d.switchTo(core.Forest)
+	s.Dispatch("/seed", true, CommandContext{Mode: ModeSinglePlayer, Director: d, Reply: reply})
+	assert.Equal(
+		t,
+		[]string{d.SeedString()},
+		replies,
+		"/seed reports the live forest's seed string",
+	)
+}

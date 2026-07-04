@@ -121,3 +121,11 @@ func TestBuildAuthoritativeReality(t *testing.T) {
 	assert.Equal(t, SpawnPos(), players[0].Transform().Position, "placed at the spawn")
 	assert.Len(t, core.Collect(forest, func(*player.Player) bool { return true }), 1)
 }
+
+func TestNewSeed(t *testing.T) {
+	t.Parallel()
+
+	str, n := newSeed()
+	assert.Regexp(t, `^[23456789A-HJ-NP-Z]{4} [23456789A-HJ-NP-Z]{4}$`, str, "Isaac-style 4+4 code")
+	assert.NotZero(t, n, "hashed into a usable RNG seed")
+}
