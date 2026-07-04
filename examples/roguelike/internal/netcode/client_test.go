@@ -130,6 +130,39 @@ func TestSweepStaleDropsQuietEntities(t *testing.T) {
 	assert.Contains(t, g.spawned, uint64(2), "quiet but still within the window is not yet dropped")
 	assert.Contains(t, g.spawned, uint64(3), "recently seen is kept")
 	assert.Contains(t, g.spawned, uint64(99), "local player is exempt from the sweep")
+
+	assert.False(t, g.recentlyDespawned(1),
+		"a timeout drop must not block a later snapshot from re-spawning it -- "+
+			"the entity may still be alive on the server, we just stopped hearing from it")
+}
+
+// TestTimeoutDropAllowsResurrectionButServerDespawnDoesNot is the direct
+// contrast the sweepStale doc comment promises: dropping an entity for going
+// quiet (sweepStale/dropLocal) must let a late snapshot re-spawn it, since the
+// server never confirmed it's gone -- only a real msgDespawn (despawn) should
+// invoke the recentlyDespawned guard and block a late snapshot as a
+// resurrection.
+func TestTimeoutDropAllowsResurrectionButServerDespawnDoesNot(t *testing.T) {
+	t.Parallel()
+
+	eng := engine.NewEngine(1, 1)
+	eng.Network = engine.NewNetworkInterpolator(0)
+
+	timedOut := engine.InitNode(&engine.BaseNode{})
+	confirmed := engine.InitNode(&engine.BaseNode{})
+
+	g := &ClientGame{
+		Engine:    eng,
+		spawned:   map[uint64]engine.Node{1: timedOut, 2: confirmed},
+		lastSeen:  map[uint64]float64{1: eng.Now(), 2: eng.Now()},
+		despawned: map[uint64]float64{},
+	}
+
+	g.dropLocal(1) // as sweepStale would on a timeout
+	g.despawn(2)   // as handleMsg would on a real server msgDespawn
+
+	assert.False(t, g.recentlyDespawned(1), "timeout drop leaves the id free for a late snapshot")
+	assert.True(t, g.recentlyDespawned(2), "a confirmed despawn blocks a late snapshot")
 }
 
 // TestApplySnapshotOneShotNeverTrackedOrSwept checks a one-shot kind (blood,

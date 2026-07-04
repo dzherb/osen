@@ -195,7 +195,11 @@ func (g *ClientGame) sweepStale() {
 		}
 
 		if now-g.lastSeen[id] > staleTimeout {
-			g.despawn(id)
+			// Don't rememberDespawn here: the entity may still be alive on the
+			// server (its snapshots just aren't arriving), and a late one now
+			// getting through must be allowed to re-spawn it, not get blocked as
+			// a "resurrection" of something the server actually despawned.
+			g.dropLocal(id)
 		}
 	}
 }
@@ -573,11 +577,21 @@ func (g *ClientGame) parentFor(parentID uint64) (engine.Node, bool) {
 	return p, ok
 }
 
+// despawn handles a server-confirmed despawn message: the entity is really
+// gone, so late/reordered snapshots for it must be blocked from resurrecting
+// it (see recentlyDespawned).
 func (g *ClientGame) despawn(serverID uint64) {
 	// Remember it even if we never spawned it: a despawn can outrun a node's last
 	// (or only) snapshot, and recentlyDespawned must still block that late spawn.
 	g.rememberDespawn(serverID)
+	g.dropLocal(serverID)
+}
 
+// dropLocal frees a locally-tracked entity without recording a despawn --
+// used by sweepStale, where the entity might still be alive on the server (we
+// just stopped hearing from it), so a snapshot arriving after this must be
+// free to re-spawn it rather than get blocked as a late resurrection.
+func (g *ClientGame) dropLocal(serverID uint64) {
 	node, ok := g.spawned[serverID]
 	if !ok {
 		return
