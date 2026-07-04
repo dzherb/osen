@@ -3,6 +3,7 @@ package netcode
 import (
 	"log"
 	"net"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,6 +89,14 @@ type Server struct {
 
 	lastIDs   map[uint64]bool // persistent ids broadcast last tick, for despawn diffing
 	announced map[uint64]bool // one-shot ids already sent, so each births exactly once
+
+	// Delta broadcast: only a snap that changed since we last sent it goes out, so
+	// a scene full of resting pickups doesn't re-flood every tick. lastSnap is the
+	// last frame we sent per id; tick drives the phased keepalive; fullResync forces
+	// one complete send (a join, where the newcomer needs every idle object).
+	lastSnap   map[uint64]Msg
+	tick       uint64
+	fullResync bool
 }
 
 // pendingCmd is a command line awaiting execution on the gameLoop goroutine
@@ -138,6 +147,7 @@ func RunServer(addr, worldName string) error {
 		cmdCh:     make(chan pendingCmd, 16),
 		lastIDs:   make(map[uint64]bool),
 		announced: make(map[uint64]bool),
+		lastSnap:  make(map[uint64]Msg),
 	}
 
 	// Everyone starts in the city hub; the forest is generated when the party
@@ -295,6 +305,7 @@ func (s *Server) drainJoins() {
 		select {
 		case c := <-s.addCh:
 			s.eng.Scenes.Current().AddChild(c.player)
+			s.fullResync = true // the newcomer needs a full snapshot, idle objects included
 
 			if s.reality == core.Forest {
 				c.player.EnterGhost()
@@ -390,6 +401,13 @@ func (s *Server) timeoutClients(now time.Time) {
 // despawned -- each client runs out their short life on its own. All batched
 // into one frame.
 func (s *Server) broadcast() {
+	s.tick++
+
+	if s.fullResync {
+		s.lastSnap = make(map[uint64]Msg) // next send treats every snap as changed
+		s.fullResync = false
+	}
+
 	sc := snapCollector{
 		cur:       map[uint64]bool{},
 		seen:      map[uint64]bool{},
@@ -399,10 +417,18 @@ func (s *Server) broadcast() {
 
 	s.announced = sc.seen // forget one-shots that have since expired
 
-	snaps := sc.out
+	snaps := sc.oneShots
+	for _, m := range sc.persist {
+		if s.snapChanged(m) || s.refreshDue(m.ID) {
+			snaps = append(snaps, m)
+			s.lastSnap[m.ID] = m
+		}
+	}
+
 	for id := range s.lastIDs {
 		if !sc.cur[id] {
 			snaps = append(snaps, Msg{T: msgDespawn, ID: id})
+			delete(s.lastSnap, id)
 		}
 	}
 
@@ -413,12 +439,35 @@ func (s *Server) broadcast() {
 	}
 }
 
+// snapRefreshTicks is how often an unchanged snap is re-sent anyway (once per
+// second at tickRate), phased by id so idle objects don't all resend at once.
+const snapRefreshTicks = tickRate
+
+// snapChanged reports whether m differs from the snap we last sent for its id --
+// position, rotation, or any synced Extra/Strings field. So an enemy that holds
+// its ground but switches attack state still counts as changed, while a resting
+// pickup that reports the same fields is skipped. A never-sent id is changed.
+func (s *Server) snapChanged(m Msg) bool {
+	prev, ok := s.lastSnap[m.ID]
+
+	return !ok || !reflect.DeepEqual(prev, m)
+}
+
+// refreshDue forces an unchanged snap back onto the wire periodically, so a
+// dropped delta can't strand a client on a stale state forever. tick+id staggers
+// the phase, spreading resends across the window instead of re-flooding every
+// idle object on the same tick.
+func (s *Server) refreshDue(id uint64) bool {
+	return (s.tick+id)%snapRefreshTicks == 0
+}
+
 // snapCollector walks the tree once, turning every server-authority
 // Synchronizable into a generic snap message. It's wholly type-agnostic: a node
 // reports its own Kind + Extra/Strings, so adding an entity touches the registry
 // and the entity, never this code.
 type snapCollector struct {
-	out       []Msg
+	oneShots  []Msg           // fire-and-forget births, sent once (deduped via announced)
+	persist   []Msg           // persistent snaps, subject to the delta filter in broadcast
 	cur       map[uint64]bool // persistent ids this tick (drives despawn diffing)
 	seen      map[uint64]bool // one-shot ids present this tick (becomes next announced)
 	announced map[uint64]bool // one-shot ids already sent (read-only this pass)
@@ -430,11 +479,11 @@ func (sc *snapCollector) walk(n engine.Node) {
 		if _, oneShot := n.(core.OneShot); oneShot {
 			sc.seen[id] = true
 			if !sc.announced[id] {
-				sc.out = append(sc.out, snapMsg(sync))
+				sc.oneShots = append(sc.oneShots, snapMsg(sync))
 			}
 		} else {
 			sc.cur[id] = true
-			sc.out = append(sc.out, snapMsg(sync))
+			sc.persist = append(sc.persist, snapMsg(sync))
 		}
 	}
 

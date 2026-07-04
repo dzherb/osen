@@ -139,7 +139,7 @@ func collect(
 	sc := snapCollector{cur: map[uint64]bool{}, seen: map[uint64]bool{}, announced: announced}
 	sc.walk(root)
 
-	for _, m := range sc.out {
+	for _, m := range append(sc.oneShots, sc.persist...) {
 		if m.T == msgSnap {
 			kinds = append(kinds, m.Kind)
 		}
@@ -173,4 +173,40 @@ func TestSnapCollectorOneShotAnnouncedOnce(t *testing.T) {
 	kinds, announced = collect(root, announced)
 	assert.Equal(t, []string{"player"}, kinds)
 	assert.Empty(t, announced, "expired one-shot should be forgotten")
+}
+
+// TestSnapChangedDetectsStateNotJustPosition guards the delta filter: an
+// unchanged snap is skipped, but a move OR a synced-field change (an enemy that
+// holds its ground while switching attack state) resends.
+func TestSnapChangedDetectsStateNotJustPosition(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{lastSnap: map[uint64]Msg{}}
+	m := Msg{T: msgSnap, ID: 1, X: 5, Extra: map[string]float64{"state": 2}}
+
+	assert.True(t, s.snapChanged(m), "never-sent id is changed")
+	s.lastSnap[m.ID] = m
+	assert.False(t, s.snapChanged(m), "identical snap is skipped")
+
+	moved := m
+	moved.X = 6
+	assert.True(t, s.snapChanged(moved), "moved position resends")
+
+	restated := m
+	restated.Extra = map[string]float64{"state": 3}
+	assert.True(t, s.snapChanged(restated), "changed state resends even while still")
+}
+
+// TestRefreshDueIsPhasedByID checks the keepalive staggers across ticks by id,
+// so idle objects don't all resend on the same tick.
+func TestRefreshDueIsPhasedByID(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{tick: snapRefreshTicks}
+	assert.True(t, s.refreshDue(0))
+	assert.False(t, s.refreshDue(1), "id 1 refreshes a different tick than id 0")
+
+	s.tick = snapRefreshTicks - 1
+	assert.True(t, s.refreshDue(1))
+	assert.False(t, s.refreshDue(0))
 }
