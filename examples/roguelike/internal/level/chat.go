@@ -18,7 +18,11 @@ var ghostColor = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0x66}
 
 // Chat is the in-world chat line: press the "chat" action (Enter) to open an
 // input field, type a message, Enter again to send it (an empty line just
-// closes). While open it captures the keyboard -- gameplay movement/attack/zoom
+// closes, clearing the field either way). Slash also opens it, pre-filled
+// with "/" (Terraria-style shortcut into typing a command). Escape closes it
+// without sending, keeping the unsent text as a draft for the next time it's
+// opened -- the one case where the field survives a close. While open it
+// captures the keyboard -- gameplay movement/attack/zoom
 // go quiet via core.InputCaptured -- and pins the game log so the recent history
 // stays fully visible instead of fading. It yields to an open pause menu
 // (SuppressWhile), so the menu takes input priority.
@@ -30,11 +34,12 @@ var ghostColor = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0x66}
 type Chat struct {
 	engine.BaseNode
 
-	open     bool
-	field    core.TextField
-	send     func(string)
-	suppress func() bool         // while true (pause menu open), yield input + drawing
-	complete func(string) string // ghost-text completion for the current line ("" = none)
+	open            bool
+	closedThisFrame bool // see JustClosed
+	field           core.TextField
+	send            func(string)
+	suppress        func() bool         // while true (pause menu open), yield input + drawing
+	complete        func(string) string // ghost-text completion for the current line ("" = none)
 
 	// Bash-style command recall (Up/Down). history is shared/owned by the app (per
 	// world) so it survives reconnects; histIdx and draft are this open session's
@@ -71,33 +76,43 @@ func (c *Chat) WithHistory(h *core.CmdHistory) { c.history = h }
 // behind the menu as closed.
 func (c *Chat) IsOpen() bool { return c.open && !c.suppressed() }
 
+// JustClosed reports whether the chat closed (however -- Escape, Enter, or an
+// empty send) at some point during this very frame's Update. Chat and the
+// pause menu share physical keys (Enter, Escape) between "open this" and
+// "close that": whichever of the two runs second in a given tick would
+// otherwise see the other already closed via its live IsOpen() and wrongly
+// react to the same keypress (e.g. selecting "Resume" reopening chat, since
+// closing the menu made chat's own Enter-to-open check pass). Combine
+// IsOpen() || JustClosed() in the other overlay's SuppressWhile to close that
+// race regardless of which node's Update happens to run first.
+func (c *Chat) JustClosed() bool { return c.closedThisFrame }
+
 func (c *Chat) Update(float64) {
+	c.closedThisFrame = false
+
 	if c.suppressed() {
 		return // menu has priority; don't capture keys or open
 	}
 
 	if !c.open {
-		if engine.IsActionJustPressed("chat") {
-			c.open = true
-			c.field.Text = ""
-			c.resetRecall()
-		}
+		c.tryOpen()
+
+		return
+	}
+
+	// Escape closes without sending, keeping whatever was typed as a draft for
+	// next time -- so an unexpected fight doesn't force you to send or erase
+	// your half-typed line just to get back to the game.
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		c.open = false
+		c.closedThisFrame = true
 
 		return
 	}
 
 	// Enter sends the line (empty just closes). Same key that opened it.
 	if engine.IsActionJustPressed("chat") {
-		if t := strings.TrimSpace(c.field.Text); t != "" {
-			c.send(core.ClampChatText(t))
-
-			// Record only commands, bash-style, for Up/Down recall next time.
-			if c.history != nil && IsCommand(t) {
-				c.history.Add(t)
-			}
-		}
-
-		c.open = false
+		c.sendLine()
 
 		return
 	}
@@ -154,6 +169,40 @@ func (c *Chat) Draw(screen *ebiten.Image) {
 	if c.field.CursorOn() {
 		engine.DrawText(screen, "_", engine.TextOptions{X: x, Y: y, Color: color.White})
 	}
+}
+
+// tryOpen opens the chat on the "chat" action (Enter) or, Terraria-style, on
+// "/" -- pre-filling the line with the slash so you land straight in a command.
+func (c *Chat) tryOpen() {
+	switch {
+	case engine.IsActionJustPressed("chat"):
+		c.open = true
+		c.resetRecall()
+	case inpututil.IsKeyJustPressed(ebiten.KeySlash):
+		c.open = true
+		c.field.Text = "/"
+		c.resetRecall()
+	}
+}
+
+// sendLine handles Enter while open: sends the trimmed line (empty or
+// whitespace-only just closes), records commands for recall, then closes.
+// Unlike Escape, Enter always clears the field -- a blank/whitespace line you
+// deliberately submitted isn't kept around as a draft, symmetric with a real
+// message always leaving the field empty after it's sent.
+func (c *Chat) sendLine() {
+	if t := strings.TrimSpace(c.field.Text); t != "" {
+		c.send(core.ClampChatText(t))
+
+		// Record only commands, bash-style, for Up/Down recall next time.
+		if c.history != nil && IsCommand(t) {
+			c.history.Add(t)
+		}
+	}
+
+	c.field.Text = ""
+	c.open = false
+	c.closedThisFrame = true
 }
 
 // suggestion is the current ghost-text suffix, or "" when there's no completer

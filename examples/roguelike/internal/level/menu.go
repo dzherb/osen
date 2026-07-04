@@ -46,9 +46,10 @@ type PauseMenu struct {
 	toMenu   func()      // return to the main menu (kills the host server if any)
 	suppress func() bool // while true (e.g. disconnect screen up), yield input + drawing
 
-	mode     menuMode
-	selected int
-	settings *SettingsMenu // non-nil while the settings screen is up
+	mode            menuMode
+	closedThisFrame bool // see JustClosed
+	selected        int
+	settings        *SettingsMenu // non-nil while the settings screen is up
 }
 
 func NewPauseMenu(eng *engine.Engine, pausable bool, toMenu func()) *PauseMenu {
@@ -64,6 +65,8 @@ func NewPauseMenu(eng *engine.Engine, pausable bool, toMenu func()) *PauseMenu {
 func (m *PauseMenu) SuppressWhile(fn func() bool) { m.suppress = fn }
 
 func (m *PauseMenu) Update(float64) {
+	m.closedThisFrame = false
+
 	if m.suppress != nil && m.suppress() {
 		return
 	}
@@ -130,9 +133,23 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 // the player is navigating the menu.
 func (m *PauseMenu) IsOpen() bool { return m.mode != menuClosed }
 
+// JustClosed reports whether the menu closed (Resume, main-menu, or Escape) at
+// some point during this very frame's Update. The menu and chat share physical
+// keys (Escape, Enter) between "open this" and "close that": whichever runs
+// second in a given tick would otherwise see the other already closed via its
+// live IsOpen() and wrongly react to the same keypress (e.g. selecting
+// "Resume" reopening chat on the same Enter that closed the menu). Combine
+// IsOpen() || JustClosed() in the other overlay's SuppressWhile to close that
+// race regardless of which node's Update happens to run first.
+func (m *PauseMenu) JustClosed() bool { return m.closedThisFrame }
+
 // setMode switches screens, resets the cursor, and freezes/unfreezes the scene
 // (only when pausable).
 func (m *PauseMenu) setMode(mode menuMode) {
+	if mode == menuClosed && m.mode != menuClosed {
+		m.closedThisFrame = true
+	}
+
 	m.mode = mode
 	m.selected = 0
 

@@ -55,3 +55,58 @@ func TestChatRecallEmpty(t *testing.T) {
 	c.recallNewer()
 	assert.Equal(t, "typed", c.field.Text) // untouched with no history
 }
+
+// TestChatSendLine covers sendLine directly (the Enter branch of Update, which
+// itself needs ebiten input to drive -- see the package comment above).
+func TestChatSendLine(t *testing.T) {
+	t.Parallel()
+
+	var sent string
+
+	c := NewChat(func(s string) { sent = s })
+	c.open = true
+	c.field.Text = "hello"
+
+	c.sendLine()
+	assert.Equal(t, "hello", sent)
+	assert.Empty(t, c.field.Text) // sent line is cleared, not left as a draft
+	assert.False(t, c.open)
+}
+
+// TestChatSendLineEmptyJustCloses matches the doc comment: an empty (or
+// whitespace-only) line closes without calling send, but the field is still
+// cleared -- unlike Escape, a deliberate Enter never leaves a draft behind.
+func TestChatSendLineEmptyJustCloses(t *testing.T) {
+	t.Parallel()
+
+	called := false
+
+	c := NewChat(func(string) { called = true })
+	c.open = true
+	c.field.Text = "  \t "
+
+	c.sendLine()
+	assert.False(t, called)
+	assert.False(t, c.open)
+	assert.Empty(t, c.field.Text)
+}
+
+// TestChatJustClosed covers the one-frame JustClosed signal: set by whatever
+// closes the chat, cleared by the next Update -- regardless of open state, so
+// a caller (e.g. PauseMenu.SuppressWhile) reading it right after sendLine sees
+// true, but the following frame sees false again.
+func TestChatJustClosed(t *testing.T) {
+	t.Parallel()
+
+	c := NewChat(func(string) {})
+	c.open = true
+	c.field.Text = "hi"
+
+	assert.False(t, c.JustClosed()) // nothing closed it yet
+
+	c.sendLine()
+	assert.True(t, c.JustClosed())
+
+	c.Update(0) // next frame's Update always resets it first thing
+	assert.False(t, c.JustClosed())
+}

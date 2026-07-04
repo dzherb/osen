@@ -128,7 +128,16 @@ func BuildClient(
 	// Disconnect overlay, added last so it draws on top of the menu/log/chat.
 	// While it's up the menu yields, so Esc can't reopen the pause menu behind it.
 	g.disc = level.NewDisconnectScreen(reconnect, toMenu)
-	menu.SuppressWhile(g.disc.IsShown)
+
+	// Chat and the pause menu share physical keys (Enter, Escape) between
+	// "open this" and "close that" -- e.g. selecting "Resume" (Enter) closes
+	// the menu, and without the JustClosed half below that same Enter would
+	// also satisfy chat's open trigger. IsOpen()||JustClosed() on both sides
+	// (see setupChat's chat.SuppressWhile) makes each immune to which one's
+	// Update happens to run first.
+	menu.SuppressWhile(func() bool {
+		return g.disc.IsShown() || g.chat.IsOpen() || g.chat.JustClosed()
+	})
 	eng.Scenes.Persistent.AddChild(g.disc)
 
 	g.lastRecv.Store(time.Now().UnixNano()) // arm the silence clock from connect time
@@ -254,7 +263,13 @@ func (g *ClientGame) setupChat(menu *level.PauseMenu) {
 
 		g.sendOut(Msg{T: msgChat, Text: text})
 	})
-	g.chat.SuppressWhile(func() bool { return menu.IsOpen() || g.nameEntry.IsOpen() })
+	// See the JustClosed doc comments on Chat/PauseMenu: Enter (and Escape)
+	// closes/opens both, so the menu's JustClosed half here (mirrored by
+	// chat's on menu.SuppressWhile once g.chat exists, below) keeps the two
+	// immune to whichever one's Update happens to run first.
+	g.chat.SuppressWhile(
+		func() bool { return menu.IsOpen() || menu.JustClosed() || g.nameEntry.IsOpen() },
+	)
 	g.commands = level.DefaultCommands()
 	g.chat.SuggestWith(g.completeCommand) // history is wired on the welcome (needs the world id)
 	g.log.PinWhile(g.chat.IsOpen)

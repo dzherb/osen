@@ -338,10 +338,36 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	menu := level.NewPauseMenu(eng, true, a.toMenu)
 	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
-	// Chat (single-player): a slash-command runs locally against the director (its
-	// reply is a personal log line, never the shared log); anything else is a chat
-	// line, prefixed with the hero's name. While open the chat captures the
-	// keyboard (core.InputCaptured) and pins the log history.
+	chat := setupSPChat(a, w, p, gameLog, director, menu, nameEntry)
+
+	eng.Scenes.Persistent.SetZIndex(1000)
+	eng.Scenes.Persistent.AddChild(gameLog)
+	eng.Scenes.Persistent.AddChild(menu)
+	eng.Scenes.Persistent.AddChild(chat)
+	eng.Scenes.Persistent.AddChild(nameEntry)
+	eng.Scenes.Persistent.AddChild(director)
+
+	if isNew {
+		eng.Scenes.Goto(engine.NewScene()) // empty creation backdrop until named
+		nameEntry.Open()
+	} else {
+		director.EnterCity()
+	}
+
+	return eng
+}
+
+// setupSPChat builds and wires the single-player chat overlay: a slash-command
+// runs locally against the director (its reply is a personal log line, never
+// the shared log); anything else is a chat line, prefixed with the hero's
+// name. While open it captures the keyboard (core.InputCaptured) and pins the
+// log history. JustClosed (see its doc comment on Chat/PauseMenu) guards the
+// Enter/Escape race between chat and menu, regardless of which one's Update
+// happens to run first this frame.
+func setupSPChat(
+	a *app, w *world.World, p *player.Player, gameLog *level.GameLog,
+	director *level.RealityDirector, menu *level.PauseMenu, nameEntry *level.NameEntry,
+) *level.Chat {
 	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
 		if level.IsCommand(text) {
@@ -357,27 +383,17 @@ func buildSP(a *app, worldName string) *engine.Engine {
 
 		gameLog.PushChat(p.Username(), core.NameColor(p.Username()), text)
 	})
-	chat.SuppressWhile(func() bool { return menu.IsOpen() || nameEntry.IsOpen() })
+	chat.SuppressWhile(
+		func() bool { return menu.IsOpen() || menu.JustClosed() || nameEntry.IsOpen() },
+	)
 	chat.SuggestWith(spComplete(commands)) // ghost-text + Tab completion for /commands
 	chat.WithHistory(a.historyFor(w.ID))   // Up/Down recall, keyed by the world's stable id
 	gameLog.PinWhile(chat.IsOpen)
 	core.InputCaptured = chat.IsOpen
 
-	eng.Scenes.Persistent.SetZIndex(1000)
-	eng.Scenes.Persistent.AddChild(gameLog)
-	eng.Scenes.Persistent.AddChild(chat)
-	eng.Scenes.Persistent.AddChild(nameEntry)
-	eng.Scenes.Persistent.AddChild(menu)
-	eng.Scenes.Persistent.AddChild(director)
+	menu.SuppressWhile(func() bool { return chat.IsOpen() || chat.JustClosed() })
 
-	if isNew {
-		eng.Scenes.Goto(engine.NewScene()) // empty creation backdrop until named
-		nameEntry.Open()
-	} else {
-		director.EnterCity()
-	}
-
-	return eng
+	return chat
 }
 
 // newLocalPlayer spawns the single-player local player, binds it to its hero in w
