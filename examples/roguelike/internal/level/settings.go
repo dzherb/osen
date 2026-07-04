@@ -66,12 +66,10 @@ func ApplyResolution(eng *engine.Engine) {
 		if eng.Camera != nil {
 			eng.Camera.Offset = engine.Vector2{X: float64(r.w) / 2, Y: float64(r.h) / 2}
 
-			// Bump zoom to the new minimum right away: while the menu is open the
-			// (paused) CameraRig isn't running to do it, so a wider view could
-			// otherwise peek past the walls behind the overlay.
-			if minZ := minZoom(float64(r.w), float64(r.h)); eng.Camera.Zoom < minZ {
-				eng.Camera.Zoom = minZ
-			}
+			// Recompute zoom for the new resolution right away: while the menu is
+			// open the (paused) CameraRig isn't running to do it, so a stale zoom
+			// could otherwise peek past the walls behind the overlay.
+			eng.Camera.Zoom = deriveZoom(float64(r.w), float64(r.h), userZoom)
 		}
 	}
 

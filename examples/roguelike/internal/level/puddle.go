@@ -55,9 +55,9 @@ const (
 	wobbleAmp   = 1.5
 	wobbleFreq  = 0.25
 
-	maxRipples = 12   // must match `maxRipples` in the shader source
-	rippleLife = 1.2  // seconds a wake lasts; must match rippleLife in shader
-	stepDist   = 46.0 // world px a foot travels between footstep wakes
+	maxRipples = 12                // must match `maxRipples` in the shader source
+	rippleLife = 1.2               // seconds a wake lasts; must match rippleLife in shader
+	stepDist   = 46.0 * core.Scale // world px a foot travels between footstep wakes
 )
 
 //go:embed assets/puddle.png
@@ -87,6 +87,12 @@ func NewPuddle() *Puddle {
 	})
 	p.SetZIndex(zPuddle)
 	p.SetName("Puddle")
+
+	// Native scale (1): 1 art px = 1 world unit, same convention as the sprites, so
+	// the puddle is roughly sprite-sized (the art is 323x93). Unlike the floor/walls
+	// it is NOT scaled by core.Scale -- that upscaled the fixed-size art and left it
+	// low-detail; keep it crisp and redraw larger art later if a bigger puddle is
+	// wanted. Buffer/ripples/shader all live in this art-pixel space.
 
 	return p
 }
@@ -131,7 +137,9 @@ func (p *Puddle) Update(dt float64) {
 
 			tr, tracked := p.tracks[r]
 			if tracked {
-				tr.dist += cur.Sub(tr.feet).Length() // distance walked this frame
+				// cur/feet are in buffer px; scale to WORLD units so the step cadence
+				// (stepDist, world units) is independent of the puddle's node scale.
+				tr.dist += cur.Sub(tr.feet).Length() * pgt.Scale.X
 			} else if n, ok := r.(engine.Node); ok {
 				tr.dist = stepPhase(n) // desync fresh walkers
 			}

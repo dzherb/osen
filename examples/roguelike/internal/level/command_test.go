@@ -1,6 +1,7 @@
 package level
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -330,7 +331,11 @@ func TestStatsCommand(t *testing.T) {
 	// No-arg (and "show") list every stat, one line each.
 	s.Dispatch("/stats", true, ctx)
 	assert.Len(t, replies, len(statFields))
-	assert.Contains(t, replies, "speed: 170")
+	assert.Contains(
+		t,
+		replies,
+		"speed: "+strconv.FormatFloat(player.DefaultStats.Speed, 'g', -1, 64),
+	)
 
 	// set assigns; bump adds to the current value.
 	replies = nil
@@ -480,7 +485,8 @@ func TestStatsCommandTargetsAnotherPlayer(t *testing.T) {
 
 	s.Dispatch("/stats set_default speed bob", true, ctx)
 	assert.Equal(t, player.DefaultStats.Speed, bob.Stats.Speed)
-	assert.Equal(t, []string{i18n.Tf("cmd.stats.done", "bob", "speed", "170")}, replies)
+	defSpeed := strconv.FormatFloat(player.DefaultStats.Speed, 'g', -1, 64)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.done", "bob", "speed", defSpeed)}, replies)
 
 	// An unrecognized token falls back to a bare player name: reset all.
 	bob.Stats.Speed = 999

@@ -5,6 +5,7 @@ import (
 	"math/rand"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/enemy"
 	"osen/examples/roguelike/internal/player"
 )
@@ -19,8 +20,8 @@ type cell struct{ gx, gy int }
 // lands in the neighbour reached through it (inset well past the return door so
 // it can't immediately re-trigger).
 const (
-	doorEdge  = wallThick + 24 // door trigger center, inset from the wall
-	entryEdge = 120            // arrival point, inset further than the return door
+	doorEdge  = wallThick + 24*core.Scale // door trigger center, inset from the wall
+	entryEdge = 120 * core.Scale          // arrival point, inset further than the return door
 )
 
 var directions = []struct { //nolint:gochecknoglobals

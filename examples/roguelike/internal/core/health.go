@@ -2,7 +2,7 @@ package core
 
 import "osen/engine"
 
-const MaxKnockback = 900
+const MaxKnockback = 900 * Scale
 
 // Resist scales an incoming knockback impulse by 1/mass, so a heavier body
 // (higher mass) is shoved less while the hit direction is unchanged. mass <= 0

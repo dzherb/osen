@@ -20,19 +20,19 @@ import (
 const (
 	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
 	contactDamage    = 1
-	contactRange     = 10  // touch radius around the player's AimPoint (its torso)
-	contactKnockback = 280 // beats player speed briefly so a touch shoves the player
-	enemySize        = 22
+	contactRange     = 10 * core.Scale  // touch radius around the player's AimPoint (its torso)
+	contactKnockback = 280 * core.Scale // beats player speed briefly so a touch shoves the player
+	enemySize        = 22 * core.Scale
 
 	// Separation steering: veer away from neighbours within separationRadius so
 	// enemies spread out instead of piling up. Weight > 1 lets a very close
 	// neighbour briefly override the chase.
-	separationRadius = 42
+	separationRadius = 42 * core.Scale
 	separationWeight = 1.5
 
 	// Idle wandering (shared): amble slowly, repicking a heading (sometimes a
 	// pause) every wanderInterval seconds.
-	idleSpeed       = 40
+	idleSpeed       = 40 * core.Scale
 	wanderInterval  = 1.3
 	idlePauseChance = 0.35
 

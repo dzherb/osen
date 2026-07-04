@@ -56,11 +56,11 @@ func loadRockSprite() *ebiten.Image {
 }
 
 const (
-	size = 14 // physical body + sprite, square
+	size = 14 * core.Scale // physical body + sprite, square
 
-	magnetRadius  = 30 // an eligible player closer than this pulls the item in
-	collectRadius = 12 // close enough to actually vanish
-	magnetSpeed   = 260
+	magnetRadius  = 30 * core.Scale // an eligible player closer than this pulls the item in
+	collectRadius = 12 * core.Scale // close enough to actually vanish
+	magnetSpeed   = 260 * core.Scale
 
 	// playerShoveRadius/playerShoveSpeed are the "not solid, just light"
 	// reaction to a player standing on an item it can't (or can't yet)
@@ -71,23 +71,23 @@ const (
 	// player's own heading and speed bend and strengthen that push, so a
 	// player running through scatters items along their path rather than
 	// popping them out uniformly regardless of how they got there.
-	playerShoveRadius         = 16
-	playerShoveSpeed          = 80
-	playerMomentumDirWeight   = 0.15 // how much player velocity bends the shove direction
-	playerMomentumSpeedWeight = 0.6  // extra shove speed per unit of player speed
-	playerShoveMaxSpeed       = 420  // cap so a sprint/knockback burst can't launch it
+	playerShoveRadius         = 16 * core.Scale
+	playerShoveSpeed          = 80 * core.Scale
+	playerMomentumDirWeight   = 0.15             // how much player velocity bends the shove direction
+	playerMomentumSpeedWeight = 0.6              // extra shove speed per unit of player speed
+	playerShoveMaxSpeed       = 420 * core.Scale // cap so a sprint/knockback burst can't launch it
 
 	// itemShoveRadius/itemShoveSpeed are the same idea between two pickups:
 	// they overlap freely (Mask drops LayerPickup too) but still drift apart
 	// instead of stacking. Separate constants from the player ones so each
 	// feel can be tuned on its own.
-	itemShoveRadius = 14
-	itemShoveSpeed  = 40
+	itemShoveRadius = 14 * core.Scale
+	itemShoveSpeed  = 40 * core.Scale
 
 	maxDrops = 3
 	// ponytail: hardcoded odds, promote to a real loot table if drops need tuning
 	dropChance  = 0.35
-	dropImpulse = 220 // outward pop so a drop doesn't spawn dead-center on its source
+	dropImpulse = 220 * core.Scale // outward pop so a drop doesn't spawn dead-center on its source
 
 	heartHeal = 5
 )

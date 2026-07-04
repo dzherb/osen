@@ -2,6 +2,7 @@ package core
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -9,9 +10,11 @@ import (
 )
 
 // SolidImage is a size x size square filled with c -- the workhorse for the
-// demo's flat-color sprites (players, enemies, projectiles, particles).
-func SolidImage(size int, c color.Color) *ebiten.Image {
-	img := ebiten.NewImage(size, size)
+// demo's flat-color sprites (players, enemies, projectiles, particles). size is
+// a world-unit length (often size*core.Scale), rounded to whole pixels here so
+// callers pass their native-scale sizes directly.
+func SolidImage(size float64, c color.Color) *ebiten.Image {
+	img := ebiten.NewImage(int(math.Round(size)), int(math.Round(size)))
 	img.Fill(c)
 
 	return img

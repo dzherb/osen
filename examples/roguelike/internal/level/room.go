@@ -18,18 +18,25 @@ import (
 // window so the follow camera actually scrolls. ponytail: rectangular rooms,
 // fixed enemy spawns. ASCII-template interiors are a later phase.
 const (
-	RoomW = 1024
-	RoomH = 768
+	RoomW = 1024 * core.Scale
+	RoomH = 768 * core.Scale
 
-	ViewW = 640
+	ViewW = 640 // startup window size in PIXELS (not world units) -- unscaled
 	ViewH = 480
 
-	wallThick = 16
-	wallDepth = 160 // collider extends this far *outward* past the visible wall so a
+	// viewSpanY is how many world units tall the camera shows at the default zoom
+	// (userZoom 1), independent of the pixel resolution. It sets the on-screen
+	// size of everything: the player (310 units tall) fills ~13% of the screen
+	// height whether the window is 480px or 1080px tall. This is THE knob for the
+	// default "distance" of the camera from the world -- see deriveZoom.
+	viewSpanY = 480.0 * core.Scale
+
+	wallThick = 16 * core.Scale
+	wallDepth = 160 * core.Scale // collider extends this far *outward* past the visible wall so a
 	// hard knockback can't tunnel through the thin (16px) visible slab in one
 	// physics step: the body would have to cross wallDepth/2 of solid in a frame,
 	// far more than any capped knockback travels. Visual stays wallThick.
-	roomGap = 256 // world-space gap between adjacent rooms (keeps them isolated)
+	roomGap = 256 * core.Scale // world-space gap between adjacent rooms (keeps them isolated)
 
 	zoomMax = 3.0 // closest zoom-in; zoom-out is clamped to "view fits the room"
 )
@@ -93,6 +100,10 @@ func newCityRoom() *Room {
 	if !core.Headless {
 		s := engine.NewSprite(cityFloorImage())
 		s.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
+		s.Transform().Scale = engine.Vector2{
+			X: core.Scale,
+			Y: core.Scale,
+		} // logical image -> native room
 		s.SetZIndex(-10)
 		s.SetName("CityFloor")
 		r.AddChild(s)
@@ -132,16 +143,16 @@ func InVoid(pos engine.Vector2) bool {
 // effect. ponytail: fixed positions; real per-room decoration is a later phase.
 func puddleSpots() []engine.Vector2 {
 	return []engine.Vector2{
-		{X: RoomW / 2, Y: RoomH/2 + 60},
-		{X: RoomW/2 - 280, Y: RoomH/2 - 140},
+		{X: RoomW / 2, Y: RoomH/2 + 60*core.Scale},
+		{X: RoomW/2 - 280*core.Scale, Y: RoomH/2 - 140*core.Scale},
 	}
 }
 
 func enemySpawns() []engine.Vector2 {
 	return []engine.Vector2{
-		{X: 200, Y: 200},
-		{X: RoomW - 200, Y: 200},
-		{X: RoomW / 2, Y: RoomH - 200},
+		{X: 200 * core.Scale, Y: 200 * core.Scale},
+		{X: RoomW - 200*core.Scale, Y: 200 * core.Scale},
+		{X: RoomW / 2, Y: RoomH - 200*core.Scale},
 	}
 }
 
@@ -163,6 +174,10 @@ var (
 func floor() *engine.Sprite {
 	s := engine.NewSprite(floorImage())
 	s.Transform().Position = engine.Vector2{X: RoomW / 2, Y: RoomH / 2}
+	s.Transform().Scale = engine.Vector2{
+		X: core.Scale,
+		Y: core.Scale,
+	} // logical image -> native room
 	s.SetZIndex(-10)
 	s.SetName("Floor")
 
@@ -190,13 +205,18 @@ func cityFloorImage() *ebiten.Image {
 	return cityFloorImg
 }
 
-// checkerImage builds a full-room two-shade checkerboard.
+// checkerImage builds a full-room two-shade checkerboard. It renders at the
+// room's LOGICAL resolution (RoomW/Scale) and is stretched to the native room
+// size by the floor sprite's Scale -- a flat checker upscales cleanly, so a
+// native-sized room needs a modest texture instead of a Scale^2-bigger one.
 func checkerImage(dark, light color.RGBA) *ebiten.Image {
-	img := ebiten.NewImage(RoomW, RoomH)
+	w := int(math.Round(RoomW / core.Scale))
+	h := int(math.Round(RoomH / core.Scale))
+	img := ebiten.NewImage(w, h)
 	img.Fill(dark)
 
-	cols := (RoomW + floorTile - 1) / floorTile
-	rows := (RoomH + floorTile - 1) / floorTile
+	cols := (w + floorTile - 1) / floorTile
+	rows := (h + floorTile - 1) / floorTile
 
 	for row := range rows {
 		for col := range cols {
@@ -240,13 +260,16 @@ func wall(x, y, w, h float64, out engine.Vector2) *engine.Body {
 	b.SetName("Wall")
 
 	spr := core.AttachSprite(b, func() *ebiten.Image {
-		img := ebiten.NewImage(int(w), int(h))
+		// Render at logical size and upscale via the sprite Scale (like the floor),
+		// so a native-sized wall slab isn't a Scale-times-bigger solid-color texture.
+		img := ebiten.NewImage(int(math.Round(w/core.Scale)), int(math.Round(h/core.Scale)))
 		img.Fill(color.RGBA{R: 70, G: 70, B: 90, A: 255})
 
 		return img
 	})
 	if spr != nil { // nil on a headless server (no graphics)
 		spr.Transform().Position = shift.Scale(-1) // draw the thin slab at the inner face
+		spr.Transform().Scale = engine.Vector2{X: core.Scale, Y: core.Scale}
 	}
 
 	return b

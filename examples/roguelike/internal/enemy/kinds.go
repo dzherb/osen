@@ -28,7 +28,7 @@ type Kind struct {
 var (
 	Chaser = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindChaser,
-		Stats: Stats{MaxHP: 6, Speed: 85, Mass: 1},
+		Stats: Stats{MaxHP: 6, Speed: 85 * core.Scale, Mass: 1},
 		Color: color.RGBA{R: 220, G: 70, B: 70, A: 255},
 		Aggro: stateChaserChase,
 	}
@@ -36,7 +36,7 @@ var (
 		Tag: core.KindDasher,
 		Stats: Stats{
 			MaxHP: 5,
-			Speed: 55,
+			Speed: 55 * core.Scale,
 			Mass:  1.8,
 		}, // chases slower than a chaser; heavy, hard to budge
 		Color: color.RGBA{R: 235, G: 140, B: 45, A: 255},
@@ -44,7 +44,7 @@ var (
 	}
 	Shooter = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindShooter,
-		Stats: Stats{MaxHP: 4, Speed: 55, Mass: 0.7}, // frail; a swing sends it flying
+		Stats: Stats{MaxHP: 4, Speed: 55 * core.Scale, Mass: 0.7}, // frail; a swing sends it flying
 		Color: color.RGBA{R: 170, G: 95, B: 215, A: 255},
 		Aggro: stateShooterTrack,
 	}
@@ -83,13 +83,13 @@ const (
 	dasherWindup       = 0.45
 	dasherBrake        = 0.82 // per-frame velocity decay while winding up (smooth stop)
 	dasherDashTime     = 0.3
-	dasherDashSpeed    = 360 // straight-line charge speed
+	dasherDashSpeed    = 360 * core.Scale // straight-line charge speed
 	dasherDashDamage   = 2
-	dasherDashKnock    = 820
+	dasherDashKnock    = 820 * core.Scale
 	dasherRecoverTime  = 0.5
 
-	shooterRangeMin     = 170 // back off if the player is closer than this
-	shooterRangeMax     = 300 // approach if the player is farther than this
+	shooterRangeMin     = 170 * core.Scale // back off if the player is closer than this
+	shooterRangeMax     = 300 * core.Scale // approach if the player is farther than this
 	shooterFireCooldown = 1.4
 )
 

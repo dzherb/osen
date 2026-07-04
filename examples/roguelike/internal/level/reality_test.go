@@ -48,7 +48,7 @@ func TestRealityGateToForest(t *testing.T) {
 
 	// One alive player standing on the gate satisfies "everyone on it". Hold it
 	// there each frame and let collision + the director catch up.
-	gate := engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220}
+	gate := engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220*core.Scale}
 
 	for range 8 {
 		p.Transform().Position = gate

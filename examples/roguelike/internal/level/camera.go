@@ -33,25 +33,24 @@ func NewCameraRig(cam *engine.Camera, p *player.Player) *CameraRig {
 }
 
 func (r *CameraRig) Update(dt float64) {
-	// zoomMin is derived from the current viewport (Offset == screen center, so
-	// the resolution is Offset*2) -- not from constants -- so a resolution change
-	// retunes the limit automatically. It's the zoom at which the view exactly
-	// fits the room, so zooming out never shows past the walls.
-	zoomMin := minZoom(r.cam.Offset.X*2, r.cam.Offset.Y*2)
+	screenW, screenH := r.cam.Offset.X*2, r.cam.Offset.Y*2
+
+	// zoomMin is the pixels-per-unit at which the view exactly fits the room, so
+	// zooming out never shows past the walls. base is the pixels-per-unit for the
+	// default framing (viewSpanY world units tall) at this resolution -- see
+	// deriveZoom for why zoom no longer depends on the pixel resolution.
+	base := screenH / viewSpanY
+	zoomMin := minZoom(screenW, screenH)
 
 	switch {
 	case core.IsInputCaptured(): // chat open: don't let Q/E typed into a message zoom
 	case engine.IsActionPressed("zoom_in"):
-		r.cam.Zoom = math.Min(r.cam.Zoom*(1+dt), zoomMax)
+		userZoom = math.Min(userZoom*(1+dt), zoomMax)
 	case engine.IsActionPressed("zoom_out"):
-		r.cam.Zoom = math.Max(r.cam.Zoom*(1-dt), zoomMin)
+		userZoom = math.Max(userZoom*(1-dt), zoomMin/base)
 	}
 
-	// Enforce the minimum every frame, so a resolution change (which can raise
-	// zoomMin) can't leave the view peeking past the walls.
-	if r.cam.Zoom < zoomMin {
-		r.cam.Zoom = zoomMin
-	}
+	r.cam.Zoom = deriveZoom(screenW, screenH, userZoom)
 
 	// Half the visible area in world units (Offset is the screen center).
 	half := r.cam.Offset.Scale(1 / r.cam.Zoom)
@@ -79,8 +78,27 @@ func (r *CameraRig) Update(dt float64) {
 	}
 }
 
-// minZoom is the zoom at which a viewW x viewH viewport exactly fits the room,
-// i.e. the most you can zoom out before the view would show past the walls.
-func minZoom(viewW, viewH float64) float64 {
-	return math.Max(viewW/float64(RoomW), viewH/float64(RoomH))
+// userZoom is the player's Q/E zoom factor on top of the resolution-independent
+// default framing: 1 is the default, >1 zooms in. Process-wide (like
+// resolutionIndex) so it survives a session/scene rebuild. cam.Zoom itself is
+// always derived from this via deriveZoom -- never set directly.
+var userZoom = 1.0 //nolint:gochecknoglobals
+
+// deriveZoom is the resolution-independent zoom rule. base = screenH / viewSpanY
+// is the pixels-per-unit that shows viewSpanY world units tall REGARDLESS of the
+// pixel resolution: a taller window renders the same slice of world at more
+// pixels (sharper), not a wider view of it. So the player keeps the same
+// fraction of the screen at every resolution; only the aspect ratio (extra
+// width on a widescreen window) changes. The floor clamps zoom-out so the view
+// never scrolls past the room walls.
+func deriveZoom(screenW, screenH, userZoom float64) float64 {
+	base := screenH / viewSpanY
+
+	return math.Max(base*userZoom, minZoom(screenW, screenH))
+}
+
+// minZoom is the zoom at which a screenW x screenH viewport exactly fits the
+// room, i.e. the most you can zoom out before the view would show past the walls.
+func minZoom(screenW, screenH float64) float64 {
+	return math.Max(screenW/float64(RoomW), screenH/float64(RoomH))
 }

@@ -56,7 +56,7 @@ func parseSeed(s string) (str string, n int64, ok bool) {
 	return s[:4] + " " + s[4:], hashSeed([]byte(s)), true
 }
 
-const gateSize = 110 // bigger than a room door: everyone has to stand on it together
+const gateSize = 110 * core.Scale // bigger than a room door: everyone has to stand on it together
 
 var gateColor = color.RGBA{R: 90, G: 200, B: 120, A: 255} //nolint:gochecknoglobals
 
@@ -183,7 +183,7 @@ func cityEnv(gateActive bool) (*engine.Scene, *Room, *ForestGate) {
 	scene.AddChild(room)
 	addBorderWalls(scene, room) // walls at scene level (ZWall) so shadows pass under them
 
-	gate := newForestGate(engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220}, gateActive)
+	gate := newForestGate(engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220*core.Scale}, gateActive)
 	room.AddChild(gate)
 
 	return scene, room, gate
@@ -206,7 +206,7 @@ func attachView(
 	r core.Reality,
 	cells map[cell]bool,
 ) {
-	cam.Zoom = 1
+	userZoom = 1 // reset the player's zoom preference on a fresh session/scene
 
 	// Ground shadows under every entity, one flat layer below them (cosmetic, so
 	// view-only -- the headless server never builds one).
@@ -220,7 +220,9 @@ func attachView(
 		// The forest is dim: composite a lightmap over it (the player carries a
 		// torch; a campfire near the start room shows two glows reinforcing).
 		scene.AddChild(newForestLighting())
-		scene.AddChild(NewCampfire(SpawnPos().Add(engine.Vector2{X: 150, Y: -40})))
+		scene.AddChild(
+			NewCampfire(SpawnPos().Add(engine.Vector2{X: 150 * core.Scale, Y: -40 * core.Scale})),
+		)
 	}
 }
 

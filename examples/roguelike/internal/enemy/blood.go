@@ -14,12 +14,12 @@ import (
 const (
 	bloodCount    = 9
 	bloodLife     = 0.45 // seconds
-	bloodSize     = 4
-	bloodSpeedMin = 120
-	bloodSpeedMax = 320
-	bloodSpread   = 1.4  // total cone (radians) around the hit direction
-	bloodDamp     = 0.88 // per-frame velocity decay
-	bloodLift     = 8    // world units the spray floats above the floor, for reflections
+	bloodSize     = 4 * core.Scale
+	bloodSpeedMin = 120 * core.Scale
+	bloodSpeedMax = 320 * core.Scale
+	bloodSpread   = 1.4            // total cone (radians) around the hit direction
+	bloodDamp     = 0.88           // per-frame velocity decay
+	bloodLift     = 8 * core.Scale // world units the spray floats above the floor, for reflections
 )
 
 var bloodColor = color.RGBA{R: 200, G: 25, B: 25, A: 255} //nolint:gochecknoglobals

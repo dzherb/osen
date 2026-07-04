@@ -20,7 +20,8 @@ import (
 const (
 	defaultSpawnCount = 15
 	maxSpawnCount     = 60
-	spawnJitter       = 40 // spawn radius: small, so they start piled up and visibly spread out
+	// spawn radius: small, so they start piled up and visibly spread out.
+	spawnJitter = 40 * core.Scale
 
 	// debugPickupLifetime bounds how long a debug-spawned pickup lives. Without
 	// it, repeated /rocks or /coins runs pile up uncollected items forever (Rock

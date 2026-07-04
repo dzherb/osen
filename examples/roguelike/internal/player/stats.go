@@ -1,5 +1,7 @@
 package player
 
+import "osen/examples/roguelike/internal/core"
+
 // Stats is the player's tunable combat/movement profile. It lives on the Player
 // as a value field (not consts), so a future upgrade is just a mutation of this
 // struct -- no modifier framework needed yet. New stats (e.g. crit, lifesteal)
@@ -20,11 +22,11 @@ type Stats struct {
 // DefaultStats is the baseline a fresh Player starts from.
 var DefaultStats = Stats{ //nolint:gochecknoglobals
 	MaxHP:        15,
-	Speed:        170,
+	Speed:        170 * core.Scale,
 	IFrames:      1,
 	AttackDamage: 3,
-	AttackReach:  26,
+	AttackReach:  26 * core.Scale,
 	AttackCD:     0.3,
-	HitKnockback: 620,
+	HitKnockback: 620 * core.Scale,
 	Mass:         1,
 }

@@ -10,12 +10,12 @@ import (
 )
 
 const (
-	shotSpeed     = 260
+	shotSpeed     = 260 * core.Scale
 	shotDamage    = 1
-	shotKnockback = 160
+	shotKnockback = 160 * core.Scale
 	shotLife      = 3.0 // seconds before it expires
-	shotSize      = 10
-	shotLift      = 26 // world units the shot "floats" above the floor, for reflections
+	shotSize      = 10 * core.Scale
+	shotLift      = 26 * core.Scale // world units the shot "floats" above the floor, for reflections
 )
 
 var shotColor = color.RGBA{R: 205, G: 120, B: 235, A: 255} //nolint:gochecknoglobals

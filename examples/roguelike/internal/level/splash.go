@@ -32,10 +32,10 @@ type drop struct {
 
 const (
 	splashCount    = 8
-	splashLife     = 0.35 // seconds
-	splashSize     = 2    // droplet square, world px
-	splashSpeedMin = 24
-	splashSpeedMax = 70
+	splashLife     = 0.35           // seconds
+	splashSize     = 2 * core.Scale // droplet square, world px
+	splashSpeedMin = 24 * core.Scale
+	splashSpeedMax = 70 * core.Scale
 	splashSpread   = 1.5 // cone (radians) around straight up
 	splashGravity  = 230 // world px/s^2 pulling droplets back down
 )

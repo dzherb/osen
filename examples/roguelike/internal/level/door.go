@@ -10,7 +10,7 @@ import (
 	"osen/examples/roguelike/internal/player"
 )
 
-const doorSize = 56
+const doorSize = 56 * core.Scale
 
 var doorColor = color.RGBA{R: 210, G: 180, B: 90, A: 255} //nolint:gochecknoglobals
 

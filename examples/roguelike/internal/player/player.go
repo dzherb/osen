@@ -21,13 +21,16 @@ import (
 const (
 	artH = 310.0 // source sprite height (all frames are 114x310)
 
-	spriteH     = 64.0           // on-screen height of the drawn character
-	spriteScale = spriteH / artH // ~0.21
+	// spriteH is the player's height in WORLD units -- a design choice, decoupled
+	// from the art's pixel resolution. spriteScale maps the source art to it, so
+	// redrawing the art at a different resolution (artH) needs no world rescale.
+	spriteH     = 310.0
+	spriteScale = spriteH / artH
 
 	// Feet collision: roughly the body's width, short in height. The node origin
 	// is the centre of this box.
-	footprintW = 24.0
-	footprintH = 14.0
+	footprintW = 24.0 * core.Scale
+	footprintH = 14.0 * core.Scale
 
 	// The sprite is centre-pivoted, so shift it up by half its height (minus half
 	// the feet box) to seat the feet on the origin.
@@ -38,13 +41,13 @@ const (
 	// its base while it covers the body, and its centre (where enemies aim) is the
 	// lower torso, only mildly raised so ground enemies still reach it. Everything
 	// lives on the one ground plane (world Y), so the box can't float off it.
-	hurtW       = 22.0
-	hurtH       = 44.0
+	hurtW       = 22.0 * core.Scale
+	hurtH       = 44.0 * core.Scale
 	hurtOffsetY = -hurtH / 2 // box bottom sits on the feet origin; centre at the waist
 
-	walkFPS     = 8.0  // walk-cycle frames per second
-	walkMoveEps = 0.4  // per-frame position delta (world px) that counts as moving
-	walkCoyote  = 0.12 // seconds "moving" sticks after the last advance (bridges the
+	walkFPS     = 8.0              // walk-cycle frames per second
+	walkMoveEps = 0.4 * core.Scale // per-frame position delta (world px) that counts as moving
+	walkCoyote  = 0.12             // seconds "moving" sticks after the last advance (bridges the
 	// gaps between a predicted player's sparse knockback jumps, ~tick rate, and
 	// keeps an ordinary walk from stuttering on a sub-threshold frame).
 
@@ -59,7 +62,7 @@ const (
 
 	// Melee swing hitbox: a short-lived square reaching out along the facing from
 	// the torso. Size/lifetime are feel; damage/reach/knockback/cooldown are Stats.
-	swingW, swingH = 44.0, 44.0
+	swingW, swingH = 44.0 * core.Scale, 44.0 * core.Scale
 	swingLife      = 0.15
 )
 
@@ -74,13 +77,13 @@ var torchColor = color.RGBA{R: 255, G: 210, B: 150, A: 255} //nolint:gochecknogl
 const (
 	// (1-d)^2 falloff has a tighter bright core than the old curve, so the reach
 	// is bumped up to keep a torch's worth of lit floor around the player.
-	torchRadius = 300.0
+	torchRadius = 300.0 * core.Scale
 	torchGlow   = 0.1
 )
 
 // GhostSpeed is the dead player's free-roam speed -- its own, independent of
 // Stats, and a touch quicker than a fresh living player so spectating never drags.
-const GhostSpeed = 210
+const GhostSpeed = 210 * core.Scale
 
 // nameCharW is basicfont.Face7x13's advance, used to roughly center the overhead
 // name (the font is fixed-width, so len*advance is exact enough).

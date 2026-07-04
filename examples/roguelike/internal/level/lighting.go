@@ -48,9 +48,9 @@ type Campfire struct {
 // never looks like a clean sine. campfireGlow blooms the core a touch (the
 // additive pass) so the fire shines rather than only revealing the floor.
 const (
-	campfireRadius = 290.0
+	campfireRadius = 290.0 * core.Scale
 	campfireGlow   = 0.1
-	fireSize       = 28
+	fireSize       = 28 * core.Scale
 
 	flickerBase    = 1.0
 	flickerAmp     = 0.18
