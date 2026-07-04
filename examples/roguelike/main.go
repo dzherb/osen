@@ -187,6 +187,7 @@ func runApp(addr, worldName string, start startMode) error {
 	setDefaultFont() // the engine default (basicfont) is ASCII-only; we render Cyrillic
 	ebiten.SetWindowSize(level.ViewW, level.ViewH)
 	ebiten.SetWindowTitle("osen roguelike")
+	ebiten.SetCursorMode(ebiten.CursorModeHidden)
 
 	a := &app{addr: addr}
 
