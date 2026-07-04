@@ -120,3 +120,42 @@ func TestEncodeFramesSplitsAndPreservesAll(t *testing.T) {
 
 	assert.Equal(t, in, out)
 }
+
+// TestMsgEqual covers the delta-broadcast compare: identical snaps match, any
+// changed field (scalar or map content) doesn't, and a nil map equals an empty
+// one (a fieldless snap round-trips to nil, so the two must compare equal).
+func TestMsgEqual(t *testing.T) {
+	t.Parallel()
+
+	base := Msg{
+		T: msgSnap, Kind: "enemy", ID: 7, ParentID: 3,
+		X: 1, Y: 2, Rot: 0.5,
+		Extra:   map[string]float64{"state": 2},
+		Strings: map[string]string{"name": "grub"},
+	}
+
+	same := Msg{
+		T: msgSnap, Kind: "enemy", ID: 7, ParentID: 3,
+		X: 1, Y: 2, Rot: 0.5,
+		Extra:   map[string]float64{"state": 2},
+		Strings: map[string]string{"name": "grub"},
+	}
+	assert.True(t, base.Equal(same), "identical snaps are equal")
+
+	moved := base
+	moved.X = 9
+	assert.False(t, base.Equal(moved), "position change is not equal")
+
+	restated := base
+	restated.Extra = map[string]float64{"state": 3}
+	assert.False(t, base.Equal(restated), "Extra content change is not equal")
+
+	renamed := base
+	renamed.Strings = map[string]string{"name": "worm"}
+	assert.False(t, base.Equal(renamed), "Strings content change is not equal")
+
+	// nil and empty maps must compare equal, matching the decoder (no fields -> nil).
+	nilMaps := Msg{T: msgSnap, ID: 7}
+	emptyMaps := Msg{T: msgSnap, ID: 7, Extra: map[string]float64{}, Strings: map[string]string{}}
+	assert.True(t, nilMaps.Equal(emptyMaps), "nil and empty maps are equal")
+}

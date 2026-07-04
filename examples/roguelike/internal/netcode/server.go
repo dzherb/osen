@@ -3,7 +3,6 @@ package netcode
 import (
 	"log"
 	"net"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -450,7 +449,7 @@ const snapRefreshTicks = tickRate
 func (s *Server) snapChanged(m Msg) bool {
 	prev, ok := s.lastSnap[m.ID]
 
-	return !ok || !reflect.DeepEqual(prev, m)
+	return !ok || !prev.Equal(m)
 }
 
 // refreshDue forces an unchanged snap back onto the wire periodically, so a

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 )
 
@@ -71,6 +72,35 @@ type Msg struct {
 
 	Extra   map[string]float64 // snap: node's numeric synced fields
 	Strings map[string]string  // snap: node's text synced fields (e.g. name)
+}
+
+// Equal reports whether m and o carry the same fields, comparing the Extra and
+// Strings maps by content. The delta broadcast calls this per entity per tick to
+// skip an unchanged snapshot; a hand-written field compare avoids dragging
+// reflect.DeepEqual (and its allocations) onto that hot path. maps.Equal treats
+// nil and empty alike, which is what we want -- a fieldless snap round-trips to a
+// nil map either way.
+func (m Msg) Equal(o Msg) bool {
+	return m.T == o.T &&
+		m.ID == o.ID &&
+		m.ParentID == o.ParentID &&
+		m.PlayerID == o.PlayerID &&
+		m.Name == o.Name &&
+		m.New == o.New &&
+		m.Reality == o.Reality &&
+		m.YourID == o.YourID &&
+		m.WorldID == o.WorldID &&
+		m.Kind == o.Kind &&
+		m.X == o.X && m.Y == o.Y &&
+		m.Rot == o.Rot &&
+		m.DX == o.DX && m.DY == o.DY &&
+		m.Seq == o.Seq &&
+		m.Attack == o.Attack &&
+		m.Seed == o.Seed &&
+		m.Text == o.Text &&
+		m.LogKind == o.LogKind &&
+		maps.Equal(m.Extra, o.Extra) &&
+		maps.Equal(m.Strings, o.Strings)
 }
 
 func encodeFrame(msgs []Msg) []byte {

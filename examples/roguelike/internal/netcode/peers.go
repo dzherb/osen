@@ -165,11 +165,19 @@ func (p *peers) sendExcept(addr *net.UDPAddr, frame []Msg) {
 	}
 }
 
-// write sends each datagram to addr, logging a failed write (a full send buffer
-// or an oversize payload) instead of dropping it silently -- the swallowed
-// error used to hide the snapshot floods that froze entities.
+// writeTimeout bounds a single UDP write so a full kernel send buffer (a big
+// burst, a wedged socket) can't stall the gameLoop that calls this on the hot
+// path. UDP writes don't wait on the client, so this only ever trips on our own
+// buffer filling; the tick is ~33ms, so a few ms of slack is plenty.
+const writeTimeout = 5 * time.Millisecond
+
+// write sends each datagram to addr, logging a failed write (a full send buffer,
+// an oversize payload, or the deadline) instead of dropping it silently -- the
+// swallowed error used to hide the snapshot floods that froze entities.
 func (p *peers) write(addr *net.UDPAddr, datagrams [][]byte) {
 	for _, data := range datagrams {
+		_ = p.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+
 		if _, err := p.conn.WriteToUDP(data, addr); err != nil {
 			log.Printf("net: write to %s failed: %v", addr, err)
 		}
