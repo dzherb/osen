@@ -68,19 +68,28 @@
   "cmd.help.no_description": "у /%s нет описания",
   "cmd.help.help": "/help [команда] — список команд или подсказка по одной",
 
-  "cmd.kick.help": "/kick [имя] — отключить игрока (только хост)",
-  "cmd.kick.usage": "использование: /kick [имя]",
+  "cmd.kick.help": "/kick [игрок] — отключить игрока (только хост)",
+  "cmd.kick.usage": "использование: /kick [игрок]",
 
-  "cmd.revive.help": "/revive [имя] — восстановить игроку здоровье (себе, если имя не указано)",
+  "cmd.revive.help": "/revive [игрок] — восстановить игроку здоровье (себе, если не указан)",
   "cmd.revive.done": "%s воскрешён",
 
-  "cmd.kill.help": "/kill [имя] — убить игрока (себя, если имя не указано)",
+  "cmd.kill.help": "/kill [игрок] — убить игрока (себя, если не указан)",
   "cmd.kill.done": "%s убит",
 
   "cmd.player_not_found": "игрок с именем %s не найден",
 
   "cmd.rerun.help": "/rerun — перезапустить забег по лесу с той же картой",
   "cmd.rerun.forest_only": "/rerun работает только в лесу",
+
+  "cmd.stats.help": "/stats <set|bump|show|set_default> [стат] [значение] [игрок] — посмотреть или изменить статы игрока (свои, если не указан)",
+  "cmd.stats.usage.show": "использование: /stats show [игрок]",
+  "cmd.stats.usage.set": "использование: /stats set <стат> <значение> [игрок]",
+  "cmd.stats.usage.bump": "использование: /stats bump <стат> <дельта> [игрок]",
+  "cmd.stats.usage.set_default": "использование: /stats set_default [стат] [игрок]",
+  "cmd.stats.unknown_stat": "неизвестный стат: %s",
+  "cmd.stats.done": "%s, %s: %s",
+  "cmd.stats.reset_all": "%s: статы сброшены к значениям по умолчанию",
 
   "reality.rerun": "Перезапуск вылазки в лес.",
   "reality.party_fallen": "Отряд пал. Возвращение в город.",

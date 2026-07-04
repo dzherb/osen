@@ -115,8 +115,14 @@ type CompletionContext struct {
 // after the name (a command may take none, one, or several). Scope limits where
 // it runs (default ScopeAny -- both modes).
 type Command struct {
-	Name  string
-	Help  string // i18n key for the one-line usage, resolved and listed by /help
+	Name string
+	// Help is an i18n key for the one-line usage, resolved and listed by
+	// /help. Argument placeholders follow the standard man-page notation:
+	// <required>, [optional], and a|b|c for an enumerated choice inside
+	// whichever bracket applies (e.g. <set|bump|show|set_default>). A literal
+	// keyword the user types verbatim (not a placeholder) is spelled out
+	// plain, never bracketed.
+	Help  string
 	Scope CommandScope
 	Run   func(ctx CommandContext, args []string)
 
@@ -293,6 +299,8 @@ func DefaultCommands() *CommandSet {
 		playerTargetCommand("revive", "cmd.revive.help", func(pl *player.Player) { pl.Revive() }),
 	)
 	s.Register(playerTargetCommand("kill", "cmd.kill.help", func(pl *player.Player) { pl.Kill() }))
+
+	s.Register(statsCommand())
 
 	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
 	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))

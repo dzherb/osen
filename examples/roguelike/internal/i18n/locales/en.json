@@ -68,19 +68,28 @@
   "cmd.help.no_description": "/%s has no help description",
   "cmd.help.help": "/help [command] — list commands, or show usage for one",
 
-  "cmd.kick.help": "/kick [name] — disconnect a player (host only)",
-  "cmd.kick.usage": "usage: /kick [name]",
+  "cmd.kick.help": "/kick [player] — disconnect a player (host only)",
+  "cmd.kick.usage": "usage: /kick [player]",
 
-  "cmd.revive.help": "/revive [name] — bring a player back to full health (yourself if omitted)",
+  "cmd.revive.help": "/revive [player] — bring a player back to full health (yourself if omitted)",
   "cmd.revive.done": "%s revived",
 
-  "cmd.kill.help": "/kill [name] — kill a player (yourself if omitted)",
+  "cmd.kill.help": "/kill [player] — kill a player (yourself if omitted)",
   "cmd.kill.done": "%s killed",
 
   "cmd.player_not_found": "no player named %s",
 
   "cmd.rerun.help": "/rerun — restart the current forest run with the same layout",
   "cmd.rerun.forest_only": "/rerun only works in the forest",
+
+  "cmd.stats.help": "/stats <set|bump|show|set_default> [stat] [value] [player] — inspect or tweak a player's stats (yourself if omitted)",
+  "cmd.stats.usage.show": "usage: /stats show [player]",
+  "cmd.stats.usage.set": "usage: /stats set <stat> <value> [player]",
+  "cmd.stats.usage.bump": "usage: /stats bump <stat> <delta> [player]",
+  "cmd.stats.usage.set_default": "usage: /stats set_default [stat] [player]",
+  "cmd.stats.unknown_stat": "unknown stat: %s",
+  "cmd.stats.done": "%s's %s: %s",
+  "cmd.stats.reset_all": "%s's stats reset to defaults",
 
   "reality.rerun": "Rerunning the forest run.",
   "reality.party_fallen": "The party has fallen. Back to the city.",

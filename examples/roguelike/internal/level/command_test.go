@@ -314,6 +314,158 @@ func TestReviveKillCommands(t *testing.T) {
 	assert.Equal(t, []string{i18n.Tf("cmd.player_not_found", "nobody")}, replies)
 }
 
+func TestStatsCommand(t *testing.T) {
+	t.Parallel()
+
+	_, p, d := newDirector(t)
+	p.SetUsername("bob")
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+	ctx := CommandContext{Mode: ModeSinglePlayer, Director: d, Caller: "bob", Reply: reply}
+
+	s := DefaultCommands()
+
+	// No-arg (and "show") list every stat, one line each.
+	s.Dispatch("/stats", true, ctx)
+	assert.Len(t, replies, len(statFields))
+	assert.Contains(t, replies, "speed: 170")
+
+	// set assigns; bump adds to the current value.
+	replies = nil
+
+	s.Dispatch("/stats set speed 200", true, ctx)
+	assert.Equal(t, 200.0, p.Stats.Speed)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.done", "bob", "speed", "200")}, replies)
+
+	replies = nil
+
+	s.Dispatch("/stats bump speed 50", true, ctx)
+	assert.Equal(t, 250.0, p.Stats.Speed)
+
+	// maxhp mirrors into Health.Max and clamps HP down if it shrank.
+	replies = nil
+
+	s.Dispatch("/stats set maxhp 5", true, ctx)
+	assert.Equal(t, 5, p.Max)
+	assert.Equal(t, 5, p.HP)
+
+	// An unknown stat gets a private notice, no mutation.
+	replies = nil
+
+	s.Dispatch("/stats set nope 1", true, ctx)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.unknown_stat", "nope")}, replies)
+
+	// set_default with no stat resets everything, including a full heal.
+	replies = nil
+
+	s.Dispatch("/stats set_default", true, ctx)
+	assert.Equal(t, player.DefaultStats, p.Stats)
+	assert.Equal(t, player.DefaultStats.MaxHP, p.Max)
+	assert.Equal(t, player.DefaultStats.MaxHP, p.HP)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.reset_all", "bob")}, replies)
+
+	// set_default with one stat resets just that field.
+	replies = nil
+
+	s.Dispatch("/stats set speed 999", true, ctx)
+	s.Dispatch("/stats set_default speed", true, ctx)
+	assert.Equal(t, player.DefaultStats.Speed, p.Stats.Speed)
+}
+
+func TestStatsCommandUsage(t *testing.T) {
+	t.Parallel()
+
+	_, _, d := newDirector(t)
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+	ctx := CommandContext{Mode: ModeSinglePlayer, Director: d, Caller: "bob", Reply: reply}
+
+	s := DefaultCommands()
+
+	// Too few args to "set" -> just that form's usage line, not all four.
+	s.Dispatch("/stats set speed", true, ctx)
+	assert.Equal(t, []string{i18n.T("cmd.stats.usage.set")}, replies)
+
+	// A non-numeric value -> the same single usage line.
+	replies = nil
+
+	s.Dispatch("/stats bump speed fast", true, ctx)
+	assert.Equal(t, []string{i18n.T("cmd.stats.usage.bump")}, replies)
+
+	// An unrecognized action -> every form, since the intended one is unknown.
+	replies = nil
+
+	s.Dispatch("/stats nonsense", true, ctx)
+	assert.Equal(t, []string{
+		i18n.T("cmd.stats.usage.show"),
+		i18n.T("cmd.stats.usage.set"),
+		i18n.T("cmd.stats.usage.bump"),
+		i18n.T("cmd.stats.usage.set_default"),
+	}, replies)
+}
+
+func TestStatsCommandTargetsAnotherPlayer(t *testing.T) {
+	t.Parallel()
+
+	alice := player.New()
+	alice.SetUsername("alice")
+
+	bob := player.New()
+	bob.SetUsername("bob")
+
+	eng := engine.NewEngine(ViewW, ViewH)
+	d := NewRealityDirector(
+		eng,
+		stubHost{players: []*player.Player{alice, bob}},
+		NewLocalLog(NewGameLog()),
+	)
+
+	var replies []string
+
+	reply := func(line string) { replies = append(replies, line) }
+	ctx := CommandContext{Mode: ModeSinglePlayer, Director: d, Caller: "alice", Reply: reply}
+
+	s := DefaultCommands()
+
+	// A trailing player name after the required args retargets set/bump/show.
+	s.Dispatch("/stats set speed 999 bob", true, ctx)
+	assert.Equal(t, 999.0, bob.Stats.Speed)
+	assert.Equal(t, player.DefaultStats.Speed, alice.Stats.Speed, "caller untouched")
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.done", "bob", "speed", "999")}, replies)
+
+	replies = nil
+
+	s.Dispatch("/stats show bob", true, ctx)
+	assert.Contains(t, replies, "speed: 999")
+
+	// set_default's lone token resolves as a stat name first (the common
+	// case), not a player name -- it always applies to the caller here.
+	replies = nil
+
+	s.Dispatch("/stats set_default speed bob", true, ctx)
+	assert.Equal(t, player.DefaultStats.Speed, bob.Stats.Speed)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.done", "bob", "speed", "170")}, replies)
+
+	// An unrecognized token falls back to a bare player name: reset all.
+	bob.Stats.Speed = 999
+
+	replies = nil
+
+	s.Dispatch("/stats set_default bob", true, ctx)
+	assert.Equal(t, player.DefaultStats, bob.Stats)
+	assert.Equal(t, []string{i18n.Tf("cmd.stats.reset_all", "bob")}, replies)
+
+	// An unknown target gets the shared not-found notice.
+	replies = nil
+
+	s.Dispatch("/stats show nobody", true, ctx)
+	assert.Equal(t, []string{i18n.Tf("cmd.player_not_found", "nobody")}, replies)
+}
+
 func TestSpawnPickupsNearCaller(t *testing.T) {
 	t.Parallel()
 
