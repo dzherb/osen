@@ -164,6 +164,17 @@ func (e *Enemy) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
 }
 
+// Shadow sizes the ground shadow from the body width, centred under the feet
+// (origin is the sprite centre, so drop half a body). A corpse casts none --
+// gated on the view state, like the depth sort, since a client's HP is unsynced.
+func (e *Enemy) Shadow() (width, footOffset float64) {
+	if e.viewState() == viewDead {
+		return 0, 0
+	}
+
+	return enemySize, enemySize / 2
+}
+
 // Layer drops to 0 once dead so nothing collides against the corpse -- living
 // bodies and swings pass straight through it.
 func (e *Enemy) Layer() uint32 {

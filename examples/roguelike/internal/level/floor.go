@@ -89,6 +89,7 @@ func buildRoomScene(
 		r := NewRoom(c)
 		rooms[c] = r
 		scene.AddChild(r)
+		addBorderWalls(scene, r) // walls at scene level (ZWall) so shadows pass under them
 	}
 
 	for c, r := range rooms {

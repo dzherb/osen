@@ -436,6 +436,16 @@ func (p *Player) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: footprintW / 2, HalfHeight: footprintH / 2}
 }
 
+// Shadow sizes the ground shadow from the body width; the node origin already
+// sits at the feet, so no offset. A ghost (dead) casts none -- it's a spirit.
+func (p *Player) Shadow() (width, footOffset float64) {
+	if p.IsDead() {
+		return 0, 0
+	}
+
+	return footprintW, footprintH / 2
+}
+
 // Layer drops to 0 once dead so the ghost is untargetable -- enemies and shots
 // (whose mask includes LayerPlayer/PlayerHurt) pass straight through a spectator.
 func (p *Player) Layer() uint32 {

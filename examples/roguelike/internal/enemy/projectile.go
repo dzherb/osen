@@ -73,6 +73,10 @@ func (p *Projectile) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: shotSize / 2, HalfHeight: shotSize / 2}
 }
 
+func (p *Projectile) Shadow() (width, footOffset float64) {
+	return shotSize, shotSize/2 + shotLift
+}
+
 func (p *Projectile) Layer() uint32 {
 	if p.IsRemote() {
 		return 0

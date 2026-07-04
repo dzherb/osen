@@ -7,10 +7,12 @@
 package pickup
 
 import (
+	"embed"
 	"image/color"
 	"math"
 	"math/rand"
 	"sort"
+	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -18,6 +20,40 @@ import (
 	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/player"
 )
+
+//go:embed assets/small_rock.png
+var pickupAssets embed.FS //nolint:gochecknoglobals
+
+var (
+	rockOnce   sync.Once     //nolint:gochecknoglobals
+	rockSprite *ebiten.Image //nolint:gochecknoglobals
+)
+
+// loadRockSprite decodes the rock art once and pre-scales it to fit size, so the
+// Sprite (which draws at native resolution) renders it at pickup scale and the
+// puddle reflection mirrors the same image. The source is scaled to EXACTLY fill
+// the destination (not ceil'd larger): a ceil'd buffer leaves a transparent
+// bottom margin, which -- once the sprite is bottom-anchored -- floats the rock a
+// pixel above its shadow and reflection. Off the headless server only;
+// AttachSprite never calls it there.
+func loadRockSprite() *ebiten.Image {
+	rockOnce.Do(func() {
+		src := engine.MustLoadImage(pickupAssets, "assets/small_rock.png")
+		b := src.Bounds()
+		scale := float64(size) / float64(max(b.Dx(), b.Dy()))
+		dw := int(math.Round(float64(b.Dx()) * scale))
+		dh := int(math.Round(float64(b.Dy()) * scale))
+
+		rockSprite = ebiten.NewImage(dw, dh)
+
+		op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+		// Independent x/y scale so the art reaches all four edges -- no margin.
+		op.GeoM.Scale(float64(dw)/float64(b.Dx()), float64(dh)/float64(b.Dy()))
+		rockSprite.DrawImage(src, op)
+	})
+
+	return rockSprite
+}
 
 const (
 	size = 14 // physical body + sprite, square
@@ -60,8 +96,12 @@ const (
 // gating both the magnet and whether a touching-but-ineligible player instead
 // just shoves the item (see Pickup.Update); nil means always collectible.
 type Kind struct {
-	Tag        string
-	Color      color.RGBA
+	Tag   string
+	Color color.RGBA
+	// sprite, when set, supplies the item's art; nil falls back to a flat
+	// Color square. Loaded lazily (GPU/headless-safe) so a Kind stays a plain
+	// value built at init.
+	sprite     func() *ebiten.Image
 	CanCollect func(*player.Player) bool
 	OnCollect  func(*player.Player)
 }
@@ -91,7 +131,8 @@ var (
 	// eligibility rule.
 	Rock = Kind{ //nolint:gochecknoglobals
 		Tag:        core.KindRock,
-		Color:      color.RGBA{R: 140, G: 140, B: 150, A: 255},
+		Color:      color.RGBA{R: 140, G: 140, B: 150, A: 255}, // fallback if art fails to load
+		sprite:     loadRockSprite,
 		CanCollect: func(*player.Player) bool { return false },
 		OnCollect:  func(*player.Player) {}, // never called; CanCollect always refuses
 	}
@@ -169,11 +210,23 @@ func New(k Kind) *Pickup {
 	it := engine.InitNode(&Pickup{k: k})
 	it.SetServer()
 
-	it.sprite = core.AttachSprite(
-		it,
-		func() *ebiten.Image { return core.SolidImage(size, k.Color) },
-	)
+	it.sprite = core.AttachSprite(it, func() *ebiten.Image {
+		if k.sprite != nil {
+			return k.sprite()
+		}
+
+		return core.SolidImage(size, k.Color)
+	})
 	it.SetName("Pickup")
+
+	// Anchor the sprite by the bottom edge of the body square (the ground line
+	// the shadow and reflection sit on), not its centre. A downscaled sprite
+	// shorter than the body would otherwise float centred, leaving a gap beneath
+	// it -- visible under the shadow and in the puddle reflection.
+	if it.sprite != nil {
+		half := float64(it.sprite.Image.Bounds().Dy()) / 2
+		it.sprite.Transform().Position = engine.Vector2{Y: float64(size)/2 - half}
+	}
 
 	return it
 }
@@ -222,6 +275,24 @@ func (it *Pickup) SetLife(seconds float64) { it.life = seconds }
 
 func (it *Pickup) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: size / 2, HalfHeight: size / 2}
+}
+
+// Shadow sizes the ground shadow from the item sprite, centred under the feet
+// (origin is the sprite centre, so drop half a body).
+func (it *Pickup) Shadow() (width, footOffset float64) {
+	return size, size / 2
+}
+
+func (it *Pickup) EachReflection(emit func(core.Reflection)) {
+	if it.sprite == nil {
+		return
+	}
+
+	emit(core.Reflection{
+		Image:     it.sprite.Image,
+		Transform: it.sprite.GlobalTransform(),
+		Alpha:     it.sprite.Alpha,
+	})
 }
 
 func (it *Pickup) Layer() uint32 { return core.LayerPickup }

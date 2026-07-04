@@ -181,6 +181,7 @@ func cityEnv(gateActive bool) (*engine.Scene, *Room, *ForestGate) {
 	scene := engine.NewScene()
 	room := newCityRoom()
 	scene.AddChild(room)
+	addBorderWalls(scene, room) // walls at scene level (ZWall) so shadows pass under them
 
 	gate := newForestGate(engine.Vector2{X: RoomW / 2, Y: RoomH/2 - 220}, gateActive)
 	room.AddChild(gate)
@@ -206,6 +207,10 @@ func attachView(
 	cells map[cell]bool,
 ) {
 	cam.Zoom = 1
+
+	// Ground shadows under every entity, one flat layer below them (cosmetic, so
+	// view-only -- the headless server never builds one).
+	scene.AddChild(core.NewShadowLayer())
 
 	scene.AddChild(NewCameraRig(cam, p))
 	scene.AddChild(player.NewHUD(p))

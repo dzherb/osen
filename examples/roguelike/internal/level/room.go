@@ -63,11 +63,22 @@ func NewRoom(c cell) *Room {
 		}
 	}
 
-	for _, w := range borderWalls() {
-		r.AddChild(w)
-	}
-
 	return r
+}
+
+// addBorderWalls builds a room's four border walls in world space and adds them
+// to the SCENE (not the room) at core.ZWall. A room subtree draws atomically at
+// core.ZRoom -- below the ground-shadow layer -- so walls left inside it would
+// let a shadow paint over them; lifted to the scene above ZShadow they occlude
+// the shadow at their base instead. Collision is unaffected (the world walks the
+// whole tree). Runs on the server too: the bodies carry collision, sprites are
+// nil headless.
+func addBorderWalls(scene *engine.Scene, r *Room) {
+	for _, w := range borderWalls() {
+		w.Transform().Position = w.Transform().Position.Add(r.Transform().Position)
+		w.SetZIndex(core.ZWall)
+		scene.AddChild(w)
+	}
 }
 
 // newCityRoom builds the city hub: a single room at the origin with the warm
@@ -85,10 +96,6 @@ func newCityRoom() *Room {
 		s.SetZIndex(-10)
 		s.SetName("CityFloor")
 		r.AddChild(s)
-	}
-
-	for _, w := range borderWalls() {
-		r.AddChild(w)
 	}
 
 	return r
