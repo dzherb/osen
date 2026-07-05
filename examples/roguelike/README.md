@@ -134,6 +134,42 @@ the server's swing resolves hits; a client swing is visual only.
   kind rides as an opaque length-prefixed string, so a new entity never touches
   `codec.go`.
 
+### Units & scale (guide for new content)
+
+Three **independent** knobs — never conflate them:
+
+1. **World units** — the one true unit. Abstract and resolution-independent: the
+   player is ~310 units tall (think "≈ 2 m" if you want a mental anchor). All
+   geometry, positions, speeds, radii, and knockback are in world units. This is
+   what you author gameplay and layout in.
+2. **Camera** (`viewSpanY` + `deriveZoom` in `level/camera.go`) — how many world
+   units tall the screen shows, i.e. on-screen size. Independent of pixel
+   resolution: a bigger window is sharper, not more zoomed. This is the *only*
+   place screen pixels enter.
+3. **Art resolution** — a sprite's source PNG dimensions. Affects crispness only;
+   it must **not** decide world size (see the sprite rule below).
+
+**`core.Scale` is a migration constant, not a unit.** It converts the old
+"on-screen px" numbers to world units (`= 310/64`). Policy:
+- **New content: write raw world units.** Never `* core.Scale` in new code.
+- **Phase it out opportunistically.** When you tune an existing `X * core.Scale`
+  constant, replace it with its plain world value (e.g. `40 * core.Scale` → `194`).
+  No big-bang pass — churn with no functional gain. Delete `Scale` when the last
+  use is gone.
+
+**Sprite rule — decouple world size from art resolution.** An art sprite gets an
+explicit *world* size; its draw scale is `worldSize / artPx`. The player does
+this: `spriteScale = spriteH / artH` (world height 310 ÷ art height). Then
+redrawing the art at any resolution only changes `artH` — the world footprint,
+collision, and layout are untouched.
+- **Trap:** drawing at scale 1 (implicitly "1 art px = 1 world unit") couples
+  world size to art resolution. The puddle does this on purpose (it's crisp and
+  ~sprite-sized), so redrawing `puddle.png` larger *does* grow its world
+  footprint. Fine while you're deliberately sizing it by eye; switch it to the
+  `worldSize / artPx` rule once the size is settled.
+- Procedural sprites (`core.SolidImage(worldSize, …)`) are already correct — the
+  image is generated *at* the world size, so there's no art-resolution to couple to.
+
 Known limitation: client prediction ignores walls, so the local player
 rubber-bands slightly against a wall until the next server snapshot corrects it.
 

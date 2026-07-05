@@ -1,13 +1,16 @@
 package core
 
-// Scale converts the game's old "on-screen sized" world units into native ones,
-// where 1 world unit == 1 source-art pixel. The player art is 310px tall and used
-// to be drawn at 64px, so everything spatial (sizes, positions, speeds, radii,
-// knockback) is authored at native scale = old * Scale. The camera zooms out to
-// put it back on screen at a comfortable size, so gameplay feel is unchanged --
-// this is purely a units change so new visuals can be laid out relative to the
-// real sprite sizes (the player is 310 units tall) instead of a shrink factor.
+// Scale is a MIGRATION constant, not a unit. It converts the game's old
+// "on-screen sized" numbers into world units (the player used to be drawn at
+// 64px and is 310 world units tall). Everything spatial -- sizes, positions,
+// speeds, radii, knockback -- was migrated as `old * Scale`, so gameplay feel is
+// unchanged while the world is now expressed in the same units as the sprites.
 //
-// Existing constants keep `* core.Scale` to preserve their tuned feel exactly;
-// brand-new content should just be written in native units directly.
+// Policy (see the roguelike README "Units & scale" for the full guide):
+//   - NEW content: write raw world units. Do NOT use `* Scale` in new code.
+//   - Phase it out opportunistically: when you tune an existing `X * Scale`
+//     constant, inline its plain world value (e.g. 40*Scale -> 194). No big-bang
+//     pass. Delete Scale once nothing references it.
+//   - World units are decoupled from art resolution via each sprite's draw scale
+//     (worldSize / artPx); Scale has nothing to do with changing art resolution.
 const Scale = 310.0 / 64.0 // player art height / old on-screen height
