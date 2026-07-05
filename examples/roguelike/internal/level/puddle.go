@@ -55,6 +55,19 @@ const (
 	wobbleAmp   = 1.5
 	wobbleFreq  = 0.25
 
+	// puddleRefW is the CALIBRATION width the shader's pixel constants (Freq/Amp,
+	// ring radius/width/displacement) were eyeballed against -- not a structural
+	// tie to any one sprite. Everything spatial in the shader lives in buffer px,
+	// so res = p.w/puddleRefW rescales those constants. Because p.w also sets the
+	// buffer size AND the draw scale, it cancels out: ripples always render as a
+	// fixed FRACTION of the puddle's world size (c.z*34/puddleRefW of the width).
+	// So size variations scale for free -- a bigger sprite gets proportionally
+	// bigger ripples, looking identical -- and this survives the future
+	// worldSize/artPx switch too (the art resolution cancels, ripples track world
+	// size, not texel count). Change puddleRefW only to re-tune the overall
+	// ripple-to-puddle ratio. Width, not height: fixed aspect, one scalar covers both.
+	puddleRefW = 323.0
+
 	maxRipples = 12                // must match `maxRipples` in the shader source
 	rippleLife = 1.2               // seconds a wake lasts; must match rippleLife in shader
 	stepDist   = 46.0 * core.Scale // world px a foot travels between footstep wakes
@@ -280,11 +293,15 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 	sop := &ebiten.DrawRectShaderOptions{}
 	sop.Images[0] = p.buf
 	sop.Images[1] = p.img
+	// Scale the buffer-px constants to this sprite's resolution (res = p.w/
+	// puddleRefW, inlined to keep Draw under funlen), so a bigger sprite doesn't
+	// tighten the ripple or shrink the footstep wakes.
 	sop.Uniforms = map[string]any{
 		"Time":       float32(p.t),
-		"Amp":        float32(wobbleAmp),
-		"Freq":       float32(wobbleFreq),
+		"Amp":        float32(wobbleAmp * p.w / puddleRefW),
+		"Freq":       float32(wobbleFreq * puddleRefW / p.w),
 		"Fade":       float32(reflectFade * p.Alpha),
+		"Res":        float32(p.w / puddleRefW),
 		"NumRipples": len(p.ripples),
 		"Ripples":    rip,
 	}
@@ -436,6 +453,7 @@ var Time float
 var Amp float
 var Freq float
 var Fade float
+var Res float // buffer resolution / puddleRefW; scales the pixel constants below
 var NumRipples int
 var Ripples [maxRipples]vec4 // x, y = buffer px; z = age seconds
 
@@ -451,9 +469,9 @@ func Fragment(_ vec4, src vec2, _ vec4) vec4 {
 			c := Ripples[i]
 			fade := max(1.0-c.z/rippleLife, 0.0)
 			d := distance(src, c.xy)
-			r := c.z * 34.0                // ring radius grows at 34 px/s
-			ring := exp(-(d-r) * (d-r) / 50.0) // ~5px-wide gaussian ring
-			disp += (src-c.xy) / (d+0.001) * ring * fade * 3.5
+			r := c.z * 34.0 * Res                          // ring radius grows at 34 px/s (buffer-relative)
+			ring := exp(-(d-r) * (d-r) / (50.0*Res*Res)) // ~5px-wide gaussian ring, buffer-relative
+			disp += (src-c.xy) / (d+0.001) * ring * fade * 3.5 * Res
 			bright += ring * fade
 		}
 	}
