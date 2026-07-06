@@ -95,6 +95,17 @@
   "cmd.stats.done": "%s, %s: %s",
   "cmd.stats.reset_all": "%s: статы сброшены к значениям по умолчанию",
 
+  "cmd.buff.help": "/buff <set|clear|show> [тип] [игрок] — применить/снять/показать тестовые баффы (свои, если не указан)",
+  "cmd.buff.usage.show": "использование: /buff show [игрок]",
+  "cmd.buff.usage.set": "использование: /buff set <тип> [игрок]",
+  "cmd.buff.usage.clear": "использование: /buff clear [тип] [игрок]",
+  "cmd.buff.unknown_type": "неизвестный тип баффа: %s",
+  "cmd.buff.none": "у %s нет активных баффов",
+  "cmd.buff.line": "%s: %s (%s)",
+  "cmd.buff.applied": "%s: %s применён",
+  "cmd.buff.cleared": "%s: %s снят",
+  "cmd.buff.cleared_all": "%s: все баффы сняты",
+
   "reality.rerun": "Перезапуск вылазки в лес.",
   "reality.party_fallen": "Отряд пал. Возвращение в город.",
   "reality.into_forest": "В лес!"

@@ -95,6 +95,17 @@
   "cmd.stats.done": "%s's %s: %s",
   "cmd.stats.reset_all": "%s's stats reset to defaults",
 
+  "cmd.buff.help": "/buff <set|clear|show> [type] [player] — apply/remove/list test buffs (yourself if omitted)",
+  "cmd.buff.usage.show": "usage: /buff show [player]",
+  "cmd.buff.usage.set": "usage: /buff set <type> [player]",
+  "cmd.buff.usage.clear": "usage: /buff clear [type] [player]",
+  "cmd.buff.unknown_type": "unknown buff type: %s",
+  "cmd.buff.none": "%s has no active buffs",
+  "cmd.buff.line": "%s: %s (%s)",
+  "cmd.buff.applied": "%s: %s applied",
+  "cmd.buff.cleared": "%s: %s cleared",
+  "cmd.buff.cleared_all": "%s: all buffs cleared",
+
   "reality.rerun": "Rerunning the forest run.",
   "reality.party_fallen": "The party has fallen. Back to the city.",
   "reality.into_forest": "Into the forest!"

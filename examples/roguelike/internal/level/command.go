@@ -274,6 +274,7 @@ func DefaultCommands() *CommandSet {
 	s.Register(playerTargetCommand("kill", "cmd.kill.help", func(pl *player.Player) { pl.Kill() }))
 
 	s.Register(statsCommand())
+	s.Register(buffCommand())
 
 	s.Register(spawnPickupsCommand("rocks", pickup.Rock, "rocks"))
 	s.Register(spawnPickupsCommand("coins", pickup.Coin, "coins"))
