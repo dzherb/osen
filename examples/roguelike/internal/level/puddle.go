@@ -178,9 +178,7 @@ func (p *Puddle) Update(dt float64) {
 // stepPhase spreads entities' first step over [0, stepDist) by a hash of their
 // node id, so walkers that enter the puddle on the same frame don't sync up.
 func stepPhase(n engine.Node) float64 {
-	h := uint64(n.ID()) * 2654435761 // Knuth multiplicative hash, spreads sequential ids
-
-	return float64(h%256) / 256 * stepDist
+	return core.HashFrac01(uint64(n.ID())) * stepDist
 }
 
 // maskAt samples a row-major opaque-silhouette bitmap. Out-of-bounds is "not

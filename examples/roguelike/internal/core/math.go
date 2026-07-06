@@ -34,3 +34,15 @@ func ClampF(v, lo, hi float64) float64 {
 
 	return v
 }
+
+// HashFrac01 scrambles n (Knuth's multiplicative hash) into a deterministic
+// fraction in [0, 1). Meant for spreading entities that share a sequential id
+// source -- a spawn batch, a room's walkers -- across a cycle (a phase, a
+// delay) so they don't move in lockstep just because they were created back
+// to back; a plain mod of consecutive ids only alternates a couple of
+// remainders instead of covering the range.
+func HashFrac01(n uint64) float64 {
+	const knuth = 2654435761
+
+	return float64(n*knuth%1_000_000) / 1_000_000
+}

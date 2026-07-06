@@ -109,6 +109,12 @@ const (
 	squashDamping   = 14.0
 	squashMinSpeed  = 1.0 // below this, velocity direction is too noisy to steer by
 	squashClamp     = 0.6 // hard limit so an underdamped overshoot can't invert the scale
+
+	// heartbeatKick is the squashVel jolt a "beating" Kind (see Kind.
+	// HeartbeatInterval) gets every interval -- it feeds the same spring as
+	// movement, so a beat while the item is already stretched from motion
+	// just adds a wobble on top instead of fighting it.
+	heartbeatKick = 3.0
 )
 
 // Kind is a data-driven pickup variant. CanCollect is the single mechanism
@@ -130,6 +136,11 @@ type Kind struct {
 	SquashStiffness float64
 	SquashDamping   float64
 	SquashMax       float64
+
+	// HeartbeatInterval, when > 0, kicks the same squash spring every that
+	// many seconds regardless of velocity -- a "pulse" independent of the
+	// motion-driven stretch. Zero (the default) means no beat.
+	HeartbeatInterval float64
 }
 
 func (k Kind) canCollect(p *player.Player) bool {
@@ -142,12 +153,13 @@ func (k Kind) canCollect(p *player.Player) bool {
 
 var (
 	Heart = Kind{ //nolint:gochecknoglobals
-		Tag:           core.KindHeart,
-		Color:         color.RGBA{R: 220, G: 40, B: 60, A: 255},
-		sprite:        loadScaledSprite("assets/heart.png"),
-		CanCollect:    func(p *player.Player) bool { return p.HP < p.Max },
-		OnCollect:     func(p *player.Player) { p.Heal(heartHeal) },
-		SquashDamping: 4.,
+		Tag:               core.KindHeart,
+		Color:             color.RGBA{R: 220, G: 40, B: 60, A: 255},
+		sprite:            loadScaledSprite("assets/heart.png"),
+		CanCollect:        func(p *player.Player) bool { return p.HP < p.Max },
+		OnCollect:         func(p *player.Player) { p.Heal(heartHeal) },
+		SquashDamping:     4.,
+		HeartbeatInterval: 2.0,
 	}
 	Coin = Kind{ //nolint:gochecknoglobals
 		Tag:       core.KindCoin,
@@ -242,6 +254,17 @@ type Pickup struct {
 	squashVel  float64
 	prevPos    engine.Vector2
 	hasPrevPos bool
+
+	// beatTimer counts down to the next Kind.HeartbeatInterval kick (see
+	// updateSquash). Phase is seeded from NetworkID, not rand: NetworkID is
+	// the one value the server and every client already agree on for a given
+	// pickup (see BaseNode.NetworkID), so deriving the phase from it keeps the
+	// same heart in sync across every screen without putting anything extra
+	// on the wire. beatPhased guards the one-time seed -- a client's copy
+	// doesn't get its real NetworkID until just after New returns (see
+	// spawnRemote), so seeding in New itself would use the wrong id.
+	beatTimer  float64
+	beatPhased bool
 }
 
 // New builds an authoritative pickup of kind k (server / single-player).
@@ -412,6 +435,26 @@ func (it *Pickup) updateSquash(dt float64) {
 
 	if speed := vel.Length(); speed > squashMinSpeed {
 		target = min(speed/squashSpeedRef, 1) * maxSquash
+	}
+
+	if it.k.HeartbeatInterval > 0 {
+		if !it.beatPhased {
+			// Not rand: every peer stamps this same pickup with the same
+			// NetworkID (see BaseNode.NetworkID), so a phase derived from it
+			// is identical on the server and every client without syncing
+			// anything. core.HashFrac01 scrambles it first -- one death's drop
+			// batch hands out consecutive ids, and a plain mod of consecutive
+			// integers only alternates between a couple of remainders instead
+			// of spreading across the cycle.
+			it.beatTimer = core.HashFrac01(uint64(it.NetworkID())) * it.k.HeartbeatInterval
+			it.beatPhased = true
+		}
+
+		it.beatTimer -= dt
+		if it.beatTimer <= 0 {
+			it.beatTimer += it.k.HeartbeatInterval
+			it.squashVel -= heartbeatKick
+		}
 	}
 
 	accel := stiffness*(target-it.squash) - damping*it.squashVel
