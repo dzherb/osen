@@ -1,6 +1,7 @@
 package level
 
 import (
+	"embed"
 	"image/color"
 	"math"
 
@@ -9,6 +10,11 @@ import (
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
 )
+
+//go:embed assets/campfire.png
+var campfireAssets embed.FS //nolint:gochecknoglobals
+
+var campfireImg *ebiten.Image //nolint:gochecknoglobals // decoded once, shared
 
 // Lighting for the forest run. The city stays in full daylight (no light layer);
 // the forest is a dim place lit by the player's torch and the odd campfire, so a
@@ -33,8 +39,8 @@ func newForestLighting() *engine.LightLayer {
 }
 
 // Campfire is a static warm light that flickers, the headline "pretty light"
-// prop: a Light whose Intensity wobbles so the glow breathes, over a plain
-// orange square. Drop it in a room and it lights the area; stand a
+// prop: a Light whose Intensity wobbles so the glow breathes, over a
+// campfire sprite. Drop it in a room and it lights the area; stand a
 // torch-carrying player next to it and the two glows reinforce (additive)
 // instead of stacking into a white blob.
 type Campfire struct {
@@ -50,7 +56,6 @@ type Campfire struct {
 const (
 	campfireRadius = 290.0 * core.Scale
 	campfireGlow   = 0.1
-	fireSize       = 28 * core.Scale
 
 	flickerBase    = 1.0
 	flickerAmp     = 0.18
@@ -60,9 +65,13 @@ const (
 	flickerNorm    = 1.5 // normalises the two summed sines back to ~[-1,1]
 )
 
-// NewCampfire places a flickering campfire (orange square + light) at localPos
+// NewCampfire places a flickering campfire (sprite + light) at localPos
 // within its parent.
 func NewCampfire(localPos engine.Vector2) *Campfire {
+	if campfireImg == nil {
+		campfireImg = engine.MustLoadImage(campfireAssets, "assets/campfire.png")
+	}
+
 	c := engine.InitNode(&Campfire{light: engine.NewLight(campfireColor, campfireRadius)})
 	c.light.Glow = campfireGlow
 	c.Transform().Position = localPos
@@ -70,7 +79,7 @@ func NewCampfire(localPos engine.Vector2) *Campfire {
 	c.SetName("Campfire")
 
 	c.AddChild(c.light)
-	core.AttachSprite(c, func() *ebiten.Image { return core.SolidImage(fireSize, campfireColor) })
+	core.AttachSprite(c, func() *ebiten.Image { return campfireImg })
 
 	return c
 }
