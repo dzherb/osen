@@ -112,37 +112,31 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 		return
 	}
 
-	x := w/2 - 90
-	y := h/2 - 48
+	s := core.UIScale(h)
+	lineH := menuLineH * s
+	x := w/2 - 90*s
+	y := h/2 - 48*s
 
-	engine.DrawText(screen, i18n.T("game.title"), engine.TextOptions{X: x, Y: y - menuLineH*2})
+	engine.DrawText(
+		screen,
+		i18n.T("game.title"),
+		engine.TextOptions{X: x, Y: y - lineH*2},
+	)
 
 	if m.page == 3 {
-		engine.DrawText(screen, i18n.T("menu.world_name"), engine.TextOptions{X: x, Y: y})
-		engine.DrawText(screen, "> "+m.worldName.Render(), engine.TextOptions{
-			X: x, Y: y + menuLineH, Color: color.White,
-		})
-		engine.DrawText(
-			screen,
-			i18n.Tf("menu.world_hint", defaultWorld),
-			engine.TextOptions{
-				X:     x,
-				Y:     y + menuLineH*3,
-				Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
-			},
-		)
+		m.drawWorldName(screen, x, y, s)
 
 		return
 	}
 
 	if m.page == 2 {
-		m.drawJoin(screen, x, y)
+		m.drawJoin(screen, x, y, s)
 
 		return
 	}
 
 	if m.page == 4 {
-		m.drawManual(screen, x, y)
+		m.drawManual(screen, x, y, s)
 
 		return
 	}
@@ -157,7 +151,7 @@ func (m *mainMenu) Draw(screen *ebiten.Image) {
 		}
 
 		engine.DrawText(screen, prefix+item, engine.TextOptions{
-			X: x, Y: y + float64(i)*menuLineH, Color: clr,
+			X: x, Y: y + float64(i)*lineH, Color: clr,
 		})
 	}
 }
@@ -325,16 +319,36 @@ func (m *mainMenu) leaveJoin() {
 	m.addr.Text = ""
 }
 
+// drawWorldName renders the world-name entry page (page 3).
+func (m *mainMenu) drawWorldName(screen *ebiten.Image, x, y, s float64) {
+	lineH := menuLineH * s
+
+	engine.DrawText(screen, i18n.T("menu.world_name"), engine.TextOptions{X: x, Y: y})
+	engine.DrawText(screen, "> "+m.worldName.Render(), engine.TextOptions{
+		X: x, Y: y + lineH, Color: color.White,
+	})
+	engine.DrawText(
+		screen,
+		i18n.Tf("menu.world_hint", defaultWorld),
+		engine.TextOptions{
+			X:     x,
+			Y:     y + lineH*3,
+			Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+		},
+	)
+}
+
 // drawJoin renders the join page: the discovered LAN servers (or a "searching"
 // note while none are known) above the manual-address row, with the selected
 // row highlighted.
-func (m *mainMenu) drawJoin(screen *ebiten.Image, x, y float64) {
+func (m *mainMenu) drawJoin(screen *ebiten.Image, x, y, s float64) {
 	grey := color.RGBA{R: 190, G: 190, B: 190, A: 255}
 	dim := color.RGBA{R: 140, G: 140, B: 140, A: 255}
+	lineH := menuLineH * s
 
 	engine.DrawText(screen, i18n.T("menu.lan_title"), engine.TextOptions{X: x, Y: y})
 
-	row := y + menuLineH
+	row := y + lineH
 
 	if len(m.servers) == 0 {
 		engine.DrawText(
@@ -355,8 +369,12 @@ func (m *mainMenu) drawJoin(screen *ebiten.Image, x, y float64) {
 			clr, prefix = color.White, prefixSel
 		}
 
-		engine.DrawText(screen, prefix+label, engine.TextOptions{X: x, Y: row, Color: clr})
-		row += menuLineH
+		engine.DrawText(
+			screen,
+			prefix+label,
+			engine.TextOptions{X: x, Y: row, Color: clr},
+		)
+		row += lineH
 	}
 
 	// The "enter address manually" option, one line below the list: a navigation
@@ -367,20 +385,22 @@ func (m *mainMenu) drawJoin(screen *ebiten.Image, x, y float64) {
 	}
 
 	engine.DrawText(screen, prefix+i18n.T("menu.lan_manual"),
-		engine.TextOptions{X: x, Y: row + menuLineH, Color: clr})
+		engine.TextOptions{X: x, Y: row + lineH, Color: clr})
 
 	engine.DrawText(screen, i18n.T("menu.lan_hint"),
-		engine.TextOptions{X: x, Y: row + menuLineH*3, Color: dim})
+		engine.TextOptions{X: x, Y: row + lineH*3, Color: dim})
 }
 
 // drawManual renders the typed join-address page (the old single-field entry).
-func (m *mainMenu) drawManual(screen *ebiten.Image, x, y float64) {
+func (m *mainMenu) drawManual(screen *ebiten.Image, x, y, s float64) {
+	lineH := menuLineH * s
+
 	engine.DrawText(screen, i18n.T("menu.server_address"), engine.TextOptions{X: x, Y: y})
 	engine.DrawText(screen, "> "+m.addr.Render(), engine.TextOptions{
-		X: x, Y: y + menuLineH, Color: color.White,
+		X: x, Y: y + lineH, Color: color.White,
 	})
 	engine.DrawText(screen, i18n.Tf("menu.join_hint", m.app.addr), engine.TextOptions{
-		X: x, Y: y + menuLineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+		X: x, Y: y + lineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})
 }
 

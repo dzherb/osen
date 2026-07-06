@@ -156,10 +156,13 @@ func (c *Chat) Draw(screen *ebiten.Image) {
 
 	drawChatBackdrop(screen)
 
+	s := core.UIScale(float64(screen.Bounds().Dy()))
+	pad, lineH := logPad*s, logLineH*s
+
 	// Bottom-left, on the row the pinned log reserves for it (GameLog.Draw shifts
 	// its history up by one line while open). One logLineH of margin keeps the
 	// glyphs from clipping off the bottom edge.
-	y := float64(screen.Bounds().Dy()) - logPad - logLineH
+	y := float64(screen.Bounds().Dy()) - pad - lineH
 
 	// Typed text, then the greyed ghost suffix, then the blink cursor layered on
 	// top at the boundary (over the first ghost glyph, or at the line end when
@@ -167,10 +170,10 @@ func (c *Chat) Draw(screen *ebiten.Image) {
 	engine.DrawText(
 		screen,
 		"> "+c.field.Text,
-		engine.TextOptions{X: logPad, Y: y, Color: color.White},
+		engine.TextOptions{X: pad, Y: y, Color: color.White},
 	)
 
-	x := logPad + engine.TextWidth("> "+c.field.Text)
+	x := pad + engine.TextWidth("> "+c.field.Text)
 
 	if ghost := c.suggestion(); ghost != "" {
 		engine.DrawText(screen, ghost, engine.TextOptions{X: x, Y: y, Color: ghostColor})

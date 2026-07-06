@@ -8,7 +8,6 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"log"
 	"net"
@@ -16,8 +15,6 @@ import (
 	"os/exec"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
-	"golang.org/x/image/font/gofont/goregular"
 
 	"osen/engine"
 	"osen/examples/roguelike/internal/core"
@@ -184,8 +181,9 @@ func (a *app) killServer() {
 // runApp opens the window and runs the one ebiten loop, starting on the chosen
 // sub-game. The menu and the in-game "Main Menu" item swap a.cur during the loop.
 func runApp(addr, worldName string, start startMode) error {
-	setDefaultFont() // the engine default (basicfont) is ASCII-only; we render Cyrillic
-	ebiten.SetWindowSize(level.ViewW, level.ViewH)
+	// Also builds the resolution-sized DefaultFace (basicfont, the engine
+	// default, is ASCII-only; goregular renders Cyrillic too).
+	level.ApplyResolution(nil)
 	ebiten.SetWindowTitle("osen roguelike")
 	ebiten.SetCursorMode(ebiten.CursorModeHidden)
 
@@ -405,19 +403,6 @@ func newLocalPlayer(w *world.World, pid core.PlayerIdentity) (*player.Player, bo
 	isNew := world.AdoptHero(w, pid, p)
 
 	return p, isNew
-}
-
-// setDefaultFont swaps the engine's ASCII-only default face (basicfont) for the
-// Go font, which carries Latin + Cyrillic, so the i18n strings render. It's
-// already in the module (golang.org/x/image), so no asset file is shipped.
-// ponytail: one face at one size; load a real game font here if the look matters.
-func setDefaultFont() {
-	src, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	engine.DefaultFace = &text.GoTextFace{Source: src, Size: 13}
 }
 
 // bindGameplay binds the movement/attack actions (used by SP and the co-op

@@ -118,13 +118,18 @@ func (m *PauseMenu) Draw(screen *ebiten.Image) {
 		return
 	}
 
-	x := w/2 - 90
-	y := h/2 - 48
+	s := core.UIScale(h)
+	x := w/2 - 90*s
+	y := h/2 - 48*s
 
-	engine.DrawText(screen, i18n.T("pause.title"), engine.TextOptions{X: x, Y: y - menuLineH})
+	engine.DrawText(
+		screen,
+		i18n.T("pause.title"),
+		engine.TextOptions{X: x, Y: y - menuLineH*s},
+	)
 
 	for i, item := range menuItems() {
-		drawMenuRow(screen, x, y, i, m.selected, item)
+		drawMenuRow(screen, x, y, i, m.selected, item, s)
 	}
 }
 

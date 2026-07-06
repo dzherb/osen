@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"osen/engine"
+	"osen/examples/roguelike/internal/core"
 	"osen/examples/roguelike/internal/i18n"
 )
 
@@ -59,6 +60,8 @@ func ResolutionSize() (w, h int) {
 // cycles the setting. eng is nil when called from the main menu (no camera).
 func ApplyResolution(eng *engine.Engine) {
 	r := resolutions[resolutionIndex]
+
+	rebuildDefaultFont(float64(r.h))
 
 	if eng != nil {
 		eng.ScreenWidth, eng.ScreenHeight = r.w, r.h
@@ -148,14 +151,15 @@ func (s *SettingsMenu) Draw(screen *ebiten.Image) {
 	w := float64(screen.Bounds().Dx())
 	h := float64(screen.Bounds().Dy())
 
-	x := w/2 - 90
-	y := h/2 - 48
+	scale := core.UIScale(h)
+	x := w/2 - 90*scale
+	y := h/2 - 48*scale
 
 	if s.controls {
 		engine.DrawText(
 			screen,
 			i18n.T("controls.title"),
-			engine.TextOptions{X: x, Y: y - menuLineH},
+			engine.TextOptions{X: x, Y: y - menuLineH*scale},
 		)
 
 		for i, rb := range rebindable {
@@ -164,22 +168,26 @@ func (s *SettingsMenu) Draw(screen *ebiten.Image) {
 				value = i18n.T("controls.press_key")
 			}
 
-			drawMenuRow(screen, x, y, i, s.selected, i18n.T(rb.labelKey)+":  "+value)
+			drawMenuRow(screen, x, y, i, s.selected, i18n.T(rb.labelKey)+":  "+value, scale)
 		}
 
-		drawMenuRow(screen, x, y, len(rebindable), s.selected, i18n.T("menu.back"))
+		drawMenuRow(screen, x, y, len(rebindable), s.selected, i18n.T("menu.back"), scale)
 
 		return
 	}
 
-	engine.DrawText(screen, i18n.T("settings.title"), engine.TextOptions{X: x, Y: y - menuLineH})
+	engine.DrawText(
+		screen,
+		i18n.T("settings.title"),
+		engine.TextOptions{X: x, Y: y - menuLineH*scale},
+	)
 
 	res := resolutions[resolutionIndex]
 
-	drawMenuRow(screen, x, y, settingControls, s.selected, i18n.T("settings.controls"))
+	drawMenuRow(screen, x, y, settingControls, s.selected, i18n.T("settings.controls"), scale)
 	drawMenuRow(
 		screen, x, y, settingFullscreen, s.selected,
-		i18n.Tf("settings.fullscreen", onOff(ebiten.IsFullscreen())),
+		i18n.Tf("settings.fullscreen", onOff(ebiten.IsFullscreen())), scale,
 	)
 	drawMenuRow(
 		screen,
@@ -188,6 +196,7 @@ func (s *SettingsMenu) Draw(screen *ebiten.Image) {
 		settingResolution,
 		s.selected,
 		i18n.Tf("settings.resolution", res.w, res.h),
+		scale,
 	)
 	drawMenuRow(
 		screen,
@@ -196,8 +205,9 @@ func (s *SettingsMenu) Draw(screen *ebiten.Image) {
 		settingLanguage,
 		s.selected,
 		i18n.Tf("settings.language", i18n.T("lang.name")),
+		scale,
 	)
-	drawMenuRow(screen, x, y, settingBack, s.selected, i18n.T("menu.back"))
+	drawMenuRow(screen, x, y, settingBack, s.selected, i18n.T("menu.back"), scale)
 }
 
 func (s *SettingsMenu) activateSettings() {
@@ -286,7 +296,7 @@ func menuNavigate(selected, count int) int {
 
 // drawMenuRow renders one selectable menu row, highlighting it when it's the
 // cursor position. Shared by the pause menu and the settings screen.
-func drawMenuRow(screen *ebiten.Image, x, y float64, i, selected int, text string) {
+func drawMenuRow(screen *ebiten.Image, x, y float64, i, selected int, text string, scale float64) {
 	clr := color.Color(color.RGBA{R: 190, G: 190, B: 190, A: 255})
 	prefix := "   "
 
@@ -296,6 +306,6 @@ func drawMenuRow(screen *ebiten.Image, x, y float64, i, selected int, text strin
 	}
 
 	engine.DrawText(screen, prefix+text, engine.TextOptions{
-		X: x, Y: y + float64(i)*menuLineH, Color: clr,
+		X: x, Y: y + float64(i)*menuLineH*scale, Color: clr,
 	})
 }

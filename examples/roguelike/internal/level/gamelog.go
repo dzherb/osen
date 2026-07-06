@@ -108,32 +108,35 @@ func (g *GameLog) Update(dt float64) {
 }
 
 func (g *GameLog) Draw(screen *ebiten.Image) {
-	bottom := float64(screen.Bounds().Dy()) - logPad - logLineH
+	s := core.UIScale(float64(screen.Bounds().Dy()))
+	lineH := logLineH * s
+
+	bottom := float64(screen.Bounds().Dy()) - logPad*s - lineH
 
 	pinned := g.isPinned()
 	if pinned {
-		bottom -= logLineH // reserve the bottom row for the chat input field
+		bottom -= lineH // reserve the bottom row for the chat input field
 	}
 
 	// Oldest..newest; the newest sits on the bottom row, older ones stack up.
 	for i, l := range g.lines {
-		y := bottom - float64(len(g.lines)-1-i)*logLineH
+		y := bottom - float64(len(g.lines)-1-i)*lineH
 
 		alpha := lineAlpha(l.age)
 		if pinned {
 			alpha = 1 // chat open: every line at full opacity, regardless of age
 		}
 
-		g.drawLine(screen, l, y, alpha)
+		g.drawLine(screen, l, y, alpha, s)
 	}
 }
 
 // drawLine draws one log row at y, faded by alpha. A chat line draws its sender
 // name in the name colour, then ": body" in the neutral line colour; a system
 // line is just the text.
-func (g *GameLog) drawLine(screen *ebiten.Image, l logLine, y, alpha float64) {
+func (g *GameLog) drawLine(screen *ebiten.Image, l logLine, y, alpha, s float64) {
 	body := l.text
-	x := float64(logPad)
+	x := logPad * s
 
 	if l.name != "" {
 		engine.DrawText(screen, l.name, engine.TextOptions{

@@ -76,16 +76,18 @@ func (d *DisconnectScreen) Draw(screen *ebiten.Image) {
 
 	core.FillRect(screen, 0, 0, w, h, color.RGBA{R: 12, G: 12, B: 16, A: 230})
 
-	x := w/2 - 90
-	y := h/2 - 48
+	s := core.UIScale(h)
+	lineH := menuLineH * s
+	x := w/2 - 90*s
+	y := h/2 - 48*s
 
 	engine.DrawText(
 		screen,
 		i18n.T("disconnect.title"),
-		engine.TextOptions{X: x, Y: y - menuLineH*2},
+		engine.TextOptions{X: x, Y: y - lineH*2},
 	)
 	engine.DrawText(screen, i18n.T("disconnect.message"), engine.TextOptions{
-		X: x, Y: y - menuLineH, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+		X: x, Y: y - lineH, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})
 
 	for i, item := range disconnectItems() {
@@ -98,7 +100,7 @@ func (d *DisconnectScreen) Draw(screen *ebiten.Image) {
 		}
 
 		engine.DrawText(screen, prefix+item, engine.TextOptions{
-			X: x, Y: y + float64(i)*menuLineH, Color: clr,
+			X: x, Y: y + float64(i)*lineH, Color: clr,
 		})
 	}
 }

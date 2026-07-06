@@ -40,32 +40,36 @@ func NewHUD(p *Player) *HUD {
 }
 
 func (h *HUD) Draw(screen *ebiten.Image) {
-	drawHearts(screen, h.player.HP, h.player.Max)
+	s := core.UIScale(float64(screen.Bounds().Dy()))
+
+	drawHearts(screen, h.player.HP, h.player.Max, s)
 
 	controls := "WASD/arrows: move   J / LMB: attack   Q/E: zoom"
 	if h.player.IsDead() {
 		controls = "DEAD\n" + controls
 	}
 
-	engine.DrawText(screen, controls, engine.TextOptions{X: 8, Y: 8})
+	engine.DrawText(screen, controls, engine.TextOptions{X: 8 * s, Y: 8 * s})
 }
 
-func drawHearts(screen *ebiten.Image, hp, maxHP int) {
+func drawHearts(screen *ebiten.Image, hp, maxHP int, s float64) {
 	hearts := (maxHP + hpPerHeart - 1) / hpPerHeart // round up
 	if hearts <= 0 {
 		return
 	}
 
-	totalW := float64(hearts*heartSize + (hearts-1)*heartGap)
-	startX := float64(screen.Bounds().Dx()) - heartPad - totalW
-	y := float64(heartPad)
+	size, gap, pad := heartSize*s, heartGap*s, heartPad*s
+
+	totalW := float64(hearts)*size + float64(hearts-1)*gap
+	startX := float64(screen.Bounds().Dx()) - pad - totalW
+	y := pad
 
 	for i := range hearts {
-		x := startX + float64(i*(heartSize+heartGap))
+		x := startX + float64(i)*(size+gap)
 		frac := core.Clamp01(float64(hp-i*hpPerHeart) / hpPerHeart)
 
-		core.FillRect(screen, x, y, heartSize, heartSize, heartEmpty) // grey base
-		fh := heartSize * frac                                        // red fills from the bottom up
-		core.FillRect(screen, x, y+heartSize-fh, heartSize, fh, heartFull)
+		core.FillRect(screen, x, y, size, size, heartEmpty) // grey base
+		fh := size * frac                                   // red fills from the bottom up
+		core.FillRect(screen, x, y+size-fh, size, fh, heartFull)
 	}
 }

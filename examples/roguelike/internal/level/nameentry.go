@@ -89,22 +89,24 @@ func (n *NameEntry) Draw(screen *ebiten.Image) {
 
 	core.FillRect(screen, 0, 0, w, h, color.RGBA{A: 200}) // dim the scene behind
 
-	x := w/2 - 90
-	y := h/2 - 24
+	s := core.UIScale(h)
+	lineH := menuLineH * s
+	x := w/2 - 90*s
+	y := h/2 - 24*s
 
 	engine.DrawText(screen, i18n.T("name.prompt"), engine.TextOptions{X: x, Y: y})
 	engine.DrawText(screen, "> "+n.field.Render(), engine.TextOptions{
-		X: x, Y: y + menuLineH, Color: color.White,
+		X: x, Y: y + lineH, Color: color.White,
 	})
 
 	if n.errKey != "" {
 		engine.DrawText(screen, i18n.T(n.errKey), engine.TextOptions{
-			X: x, Y: y + menuLineH*2, Color: color.RGBA{R: 220, G: 80, B: 80, A: 255},
+			X: x, Y: y + lineH*2, Color: color.RGBA{R: 220, G: 80, B: 80, A: 255},
 		})
 	}
 
 	engine.DrawText(screen, i18n.T("name.confirm"), engine.TextOptions{
-		X: x, Y: y + menuLineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
+		X: x, Y: y + lineH*3, Color: color.RGBA{R: 140, G: 140, B: 140, A: 255},
 	})
 }
 

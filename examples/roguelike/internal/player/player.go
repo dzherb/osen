@@ -85,10 +85,6 @@ const (
 // Stats, and a touch quicker than a fresh living player so spectating never drags.
 const GhostSpeed = 210 * core.Scale
 
-// nameCharW is basicfont.Face7x13's advance, used to roughly center the overhead
-// name (the font is fixed-width, so len*advance is exact enough).
-const nameCharW = 7
-
 var nameColor = color.RGBA{ //nolint:gochecknoglobals // overhead name
 	R: 235,
 	G: 235,
@@ -703,13 +699,14 @@ func (p *Player) Draw(screen *ebiten.Image) {
 		return
 	}
 
+	s := core.UIScale(float64(screen.Bounds().Dy()))
 	gt := p.GlobalTransform()
-	width := float64(len(p.username) * nameCharW)
+	width := engine.TextWidth(p.username)
 	topOfBody := gt.Position.Y - spriteH*gt.Scale.Y // origin is the feet; head ~spriteH up
 
 	engine.DrawText(screen, p.username, engine.TextOptions{
 		X:     gt.Position.X - width/2,
-		Y:     topOfBody - 16, // ~one line above the head
+		Y:     topOfBody - 16*s, // ~one line above the head
 		Color: nameColor,
 	})
 }
