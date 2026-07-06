@@ -12,7 +12,6 @@ import (
 	"math"
 	"math/rand"
 	"sort"
-	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
 
@@ -21,38 +20,45 @@ import (
 	"osen/examples/roguelike/internal/player"
 )
 
-//go:embed assets/small_rock.png
+//go:embed assets/*.png
 var pickupAssets embed.FS //nolint:gochecknoglobals
 
-var (
-	rockOnce   sync.Once     //nolint:gochecknoglobals
-	rockSprite *ebiten.Image //nolint:gochecknoglobals
-)
+// spriteCache memoizes loadScaledSprite's output by asset path. The game loop
+// is single-threaded (Update/Draw never run concurrently), so a plain map
+// needs no lock.
+var spriteCache = map[string]*ebiten.Image{} //nolint:gochecknoglobals
 
-// loadRockSprite decodes the rock art once and pre-scales it to fit size, so the
-// Sprite (which draws at native resolution) renders it at pickup scale and the
-// puddle reflection mirrors the same image. The source is scaled to EXACTLY fill
-// the destination (not ceil'd larger): a ceil'd buffer leaves a transparent
-// bottom margin, which -- once the sprite is bottom-anchored -- floats the rock a
-// pixel above its shadow and reflection. Off the headless server only;
-// AttachSprite never calls it there.
-func loadRockSprite() *ebiten.Image {
-	rockOnce.Do(func() {
-		src := engine.MustLoadImage(pickupAssets, "assets/small_rock.png")
+// loadScaledSprite decodes name (once, cached by path) and pre-scales it to
+// fit size, so the Sprite (which draws at native resolution) renders it at
+// pickup scale and the puddle reflection mirrors the same image. The source
+// is scaled to EXACTLY fill the destination (not ceil'd larger): a ceil'd
+// buffer leaves a transparent bottom margin, which -- once the sprite is
+// bottom-anchored -- floats the item a pixel above its shadow and reflection.
+// Returns a closure so a Kind's sprite field stays a plain lazily-called func
+// (GPU/headless-safe: AttachSprite never calls it on the server).
+func loadScaledSprite(name string) func() *ebiten.Image {
+	return func() *ebiten.Image {
+		if img, ok := spriteCache[name]; ok {
+			return img
+		}
+
+		src := engine.MustLoadImage(pickupAssets, name)
 		b := src.Bounds()
 		scale := float64(size) / float64(max(b.Dx(), b.Dy()))
 		dw := int(math.Round(float64(b.Dx()) * scale))
 		dh := int(math.Round(float64(b.Dy()) * scale))
 
-		rockSprite = ebiten.NewImage(dw, dh)
+		dst := ebiten.NewImage(dw, dh)
 
 		op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
 		// Independent x/y scale so the art reaches all four edges -- no margin.
 		op.GeoM.Scale(float64(dw)/float64(b.Dx()), float64(dh)/float64(b.Dy()))
-		rockSprite.DrawImage(src, op)
-	})
+		dst.DrawImage(src, op)
 
-	return rockSprite
+		spriteCache[name] = dst
+
+		return dst
+	}
 }
 
 const (
@@ -90,6 +96,19 @@ const (
 	dropImpulse = 220 * core.Scale // outward pop so a drop doesn't spawn dead-center on its source
 
 	heartHeal = 5
+
+	// squash* tune a mass-spring-damper that drives the sprite's stretch: it
+	// chases a target (elongation along the current velocity, magnitude ~
+	// speed/squashSpeedRef) rather than playing a canned curve, so slowing
+	// down eases the stretch out smoothly while a sudden stop (speed snaps to
+	// 0) makes the spring overshoot and wobble on its own -- real physics
+	// feedback, not a hand-authored "bounce" animation.
+	squashSpeedRef  = magnetSpeed // speed at which stretch reaches squashMax
+	squashMax       = 0.35        // stretch/squash amount at squashSpeedRef
+	squashStiffness = 220.0
+	squashDamping   = 14.0
+	squashMinSpeed  = 1.0 // below this, velocity direction is too noisy to steer by
+	squashClamp     = 0.6 // hard limit so an underdamped overshoot can't invert the scale
 )
 
 // Kind is a data-driven pickup variant. CanCollect is the single mechanism
@@ -104,6 +123,13 @@ type Kind struct {
 	sprite     func() *ebiten.Image
 	CanCollect func(*player.Player) bool
 	OnCollect  func(*player.Player)
+
+	// SquashStiffness/SquashDamping/SquashMax override the stretch spring's
+	// feel (see the squash* constants) for this kind specifically; zero means
+	// "use the default", so existing Kinds need no changes to opt in.
+	SquashStiffness float64
+	SquashDamping   float64
+	SquashMax       float64
 }
 
 func (k Kind) canCollect(p *player.Player) bool {
@@ -116,14 +142,17 @@ func (k Kind) canCollect(p *player.Player) bool {
 
 var (
 	Heart = Kind{ //nolint:gochecknoglobals
-		Tag:        core.KindHeart,
-		Color:      color.RGBA{R: 220, G: 40, B: 60, A: 255},
-		CanCollect: func(p *player.Player) bool { return p.HP < p.Max },
-		OnCollect:  func(p *player.Player) { p.Heal(heartHeal) },
+		Tag:           core.KindHeart,
+		Color:         color.RGBA{R: 220, G: 40, B: 60, A: 255},
+		sprite:        loadScaledSprite("assets/heart.png"),
+		CanCollect:    func(p *player.Player) bool { return p.HP < p.Max },
+		OnCollect:     func(p *player.Player) { p.Heal(heartHeal) },
+		SquashDamping: 4.,
 	}
 	Coin = Kind{ //nolint:gochecknoglobals
 		Tag:       core.KindCoin,
 		Color:     color.RGBA{R: 235, G: 195, B: 60, A: 255},
+		sprite:    loadScaledSprite("assets/coin.png"),
 		OnCollect: func(*player.Player) {}, // ponytail: no economy yet, proves the pickup flow
 	}
 	// Rock never collects (CanCollect always false) -- a test/reference item
@@ -132,9 +161,10 @@ var (
 	Rock = Kind{ //nolint:gochecknoglobals
 		Tag:        core.KindRock,
 		Color:      color.RGBA{R: 140, G: 140, B: 150, A: 255}, // fallback if art fails to load
-		sprite:     loadRockSprite,
+		sprite:     loadScaledSprite("assets/small_rock.png"),
 		CanCollect: func(*player.Player) bool { return false },
 		OnCollect:  func(*player.Player) {}, // never called; CanCollect always refuses
+		SquashMax:  0.05,
 	}
 
 	// dropPool is what Drop picks from (uniformly, duplicates allowed) -- Rock
@@ -150,7 +180,7 @@ var (
 // Capper trims the oldest -- both to keep the ground readable and to bound
 // replication traffic: a huge pile inflates a joining client's full resync and
 // the per-tick keepalive. Tune with playtesting.
-const MaxLive = 50
+const MaxLive = 100
 
 // Capper frees the oldest pickups once more than Max exist, so enemy drops and
 // bulk debug spawns (/rocks) alike can't accumulate without bound. One belongs
@@ -203,6 +233,15 @@ type Pickup struct {
 	// (Server.broadcast), and an unbounded pile eventually overflows it,
 	// silently dropping that whole tick for every client.
 	life float64
+
+	// squash and squashVel are the stretch spring's state -- see the squash*
+	// constants and updateSquash. prevPos/hasPrevPos back remoteVelocity,
+	// which estimates a networked copy's speed frame-to-frame since it has
+	// no RigidBody.Velocity of its own (see ApplyNetworkSnapshot).
+	squash     float64
+	squashVel  float64
+	prevPos    engine.Vector2
+	hasPrevPos bool
 }
 
 // New builds an authoritative pickup of kind k (server / single-player).
@@ -306,6 +345,7 @@ func (it *Pickup) Mask() uint32 { return core.LayerWall }
 
 func (it *Pickup) Update(dt float64) {
 	it.SetZIndex(core.DepthZ(it.Transform().Position.Y))
+	it.updateSquash(dt)
 
 	if it.IsRemote() {
 		return
@@ -352,6 +392,74 @@ func (it *Pickup) NetworkSnapshot() engine.Snapshot {
 }
 
 func (it *Pickup) ApplyNetworkSnapshot(s engine.Snapshot) { it.Transform().Position = s.Pos }
+
+// updateSquash steps the stretch spring (see the squash* constants) and
+// applies it to the sprite as a volume-preserving scale along/across the
+// movement axis. Works for both an authoritative pickup (reads RigidBody.
+// Velocity directly) and a co-op client's remote copy (which has no Velocity
+// of its own -- see remoteVelocity).
+func (it *Pickup) updateSquash(dt float64) {
+	stiffness := orDefault(it.k.SquashStiffness, squashStiffness)
+	damping := orDefault(it.k.SquashDamping, squashDamping)
+	maxSquash := orDefault(it.k.SquashMax, squashMax)
+
+	vel := it.Velocity
+	if it.IsRemote() {
+		vel = it.remoteVelocity(dt)
+	}
+
+	target := 0.0
+
+	if speed := vel.Length(); speed > squashMinSpeed {
+		target = min(speed/squashSpeedRef, 1) * maxSquash
+	}
+
+	accel := stiffness*(target-it.squash) - damping*it.squashVel
+	it.squashVel += accel * dt
+	it.squash = core.ClampF(it.squash+it.squashVel*dt, -squashClamp, squashClamp)
+
+	if it.sprite == nil {
+		return
+	}
+
+	it.sprite.Transform().Scale = engine.Vector2{X: 1 + it.squash, Y: 1 / (1 + it.squash)}
+}
+
+// remoteVelocity estimates a networked pickup's speed from how far the
+// interpolated position moved since the last frame. ApplyNetworkSnapshot only
+// ever writes Position (see NetworkInterpolator.Step, which applies a
+// snapshot once per frame), so this is the client-side stand-in for the
+// RigidBody.Velocity an authoritative pickup already has.
+//
+// This is purely a bandwidth call, not a hard limitation: NetworkSnapshot
+// could put Velocity in Snapshot.Extra (lerped for free by lerpSnapshot) and
+// this whole function would go away. Squash is cosmetic and per-pickup
+// traffic already rides in every tick's datagram, so it doesn't earn its own
+// wire field yet -- revisit if some other feature needs real velocity on the
+// client anyway.
+func (it *Pickup) remoteVelocity(dt float64) engine.Vector2 {
+	pos := it.Transform().Position
+
+	defer func() { it.prevPos = pos }()
+
+	if !it.hasPrevPos || dt <= 0 {
+		it.hasPrevPos = true
+
+		return engine.Vector2{}
+	}
+
+	return pos.Sub(it.prevPos).Scale(1 / dt)
+}
+
+// orDefault returns v, or def if v is the zero value -- lets a Kind's
+// per-item spring fields stay optional (see Kind.SquashStiffness et al).
+func orDefault(v, def float64) float64 {
+	if v != 0 {
+		return v
+	}
+
+	return def
+}
 
 // playerPush returns the shove velocity from the nearest live player within
 // playerShoveRadius, or zero. Direction leans toward the player's own heading

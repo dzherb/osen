@@ -320,3 +320,32 @@ func TestCapperTrimsOldestBeyondMax(t *testing.T) { //nolint:paralleltest
 
 	assert.ElementsMatch(t, survivors, leftIDs, "the newest pickups survive, oldest are freed")
 }
+
+// TestRemoteSquashFollowsPositionDelta: a co-op client's remote pickup has no
+// RigidBody.Velocity of its own (ApplyNetworkSnapshot only ever writes
+// Position), so its squash must instead react to the interpolated position
+// actually moving frame-to-frame -- and settle back once it stops moving.
+func TestRemoteSquashFollowsPositionDelta(t *testing.T) {
+	t.Parallel()
+
+	it := New(Coin)
+	it.SetRemote()
+
+	const dt = 1.0 / 60.0
+
+	it.Update(dt) // first frame just establishes prevPos, no delta yet
+	assert.Zero(t, it.squash, "no movement observed yet")
+
+	for range 5 { // interpolator "moves" it a fixed step each frame
+		it.Transform().Position = it.Transform().Position.Add(engine.Vector2{X: magnetSpeed * dt})
+		it.Update(dt)
+	}
+
+	assert.NotZero(t, it.squash, "stretch should follow the position delta while it's moving")
+
+	for range 60 { // position stops changing -- squash must relax back out
+		it.Update(dt)
+	}
+
+	assert.InDelta(t, 0, it.squash, 1e-3, "squash should settle once the remote copy stops moving")
+}
