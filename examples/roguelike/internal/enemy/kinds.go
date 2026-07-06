@@ -144,6 +144,8 @@ func (enemyDead) Enter(e *Enemy) {
 		e.Velocity = engine.Vector2{}
 	}
 
+	e.Clear() // a corpse doesn't keep burning/slowed
+
 	e.SetZIndex(core.ZCorpse)
 
 	if parent := e.Parent(); parent != nil {

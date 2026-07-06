@@ -59,6 +59,7 @@ type Enemy struct {
 	engine.RigidBody
 	engine.CollisionState
 	core.Health
+	core.Buffs
 	core.NetRole
 
 	Stats Stats
@@ -238,6 +239,7 @@ func (e *Enemy) Update(dt float64) {
 	}
 
 	e.TickInvuln(dt)
+	e.Tick(dt)
 	e.kbVel = e.kbVel.Scale(core.KnockbackDecay)
 	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
 	e.syncContact()

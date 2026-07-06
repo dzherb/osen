@@ -230,6 +230,7 @@ type Player struct {
 	engine.RigidBody
 	engine.CollisionState
 	core.Health
+	core.Buffs
 	core.NetRole
 
 	Stats Stats // mutable combat/movement profile (upgrades mutate this)
@@ -395,6 +396,7 @@ func (p *Player) SetUsername(name string) { p.username = name }
 func (p *Player) Revive() {
 	p.HP = p.Max
 	p.ClearInvuln()
+	p.Clear()
 	p.kbVel = engine.Vector2{}
 	p.corpseDropped = false // re-arm: dying again leaves a fresh corpse
 	p.fsm.Start(p, statePlayerAlive)
@@ -730,6 +732,7 @@ func (playerAlive) Update(p *Player, dt float64) core.State[*Player] {
 	p.wasAlive = true // genuinely lived (SP/server); a join-ghost never runs this
 
 	p.TickInvuln(dt)
+	p.Tick(dt)
 	p.updateBlink()
 
 	if p.attackCD > 0 {
@@ -777,6 +780,7 @@ func (playerGhost) Enter(p *Player) {
 	p.ClearInvuln() // a ghost isn't invulnerable -- otherwise i-frames stick on
 	// forever (this state ticks them down only via the alive path) and the synced
 	// "invuln" flag keeps the client blinking.
+	p.Clear() // a dead player can't be burning/slowed/etc as a ghost
 }
 
 func (playerGhost) Update(p *Player, dt float64) core.State[*Player] {
