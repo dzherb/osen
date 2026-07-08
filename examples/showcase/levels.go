@@ -91,6 +91,7 @@ func newSecondLevel(cam *engine.Camera, r res) engine.Node {
 // loader.Progress().
 type LoadingScene struct {
 	engine.BaseNode
+
 	eng    *engine.Engine
 	loader *engine.AssetLoader
 	build  func() engine.Node

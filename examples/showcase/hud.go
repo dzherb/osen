@@ -15,6 +15,7 @@ import (
 // shared resources so it can build a fresh level on demand.
 type LevelManager struct {
 	engine.BaseNode
+
 	eng *engine.Engine
 	res res
 }
@@ -84,6 +85,7 @@ func adjustBus(bus string, down, up ebiten.Key) {
 // fixed pixels regardless of the camera.
 type HUD struct {
 	engine.BaseNode
+
 	eng *engine.Engine
 }
 

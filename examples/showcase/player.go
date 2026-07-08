@@ -131,19 +131,19 @@ func (p *Player) updateMovement() {
 	var dir engine.Vector2
 
 	if engine.IsActionPressed("move_left") {
-		dir.X -= 1
+		dir.X--
 	}
 
 	if engine.IsActionPressed("move_right") {
-		dir.X += 1
+		dir.X++
 	}
 
 	if engine.IsActionPressed("move_up") {
-		dir.Y -= 1
+		dir.Y--
 	}
 
 	if engine.IsActionPressed("move_down") {
-		dir.Y += 1
+		dir.Y++
 	}
 
 	p.Velocity = dir.Scale(p.Speed)

@@ -21,20 +21,16 @@ linters:
     - funcorder
     - funlen
     - gocognit
-    - goconst
     - gocritic
     - godot
     - godox
-    - govet
     - iface
     - lll
     - nolintlint
     - staticcheck
-    - tagalign
     - testpackage
     - usestdlibvars
     - usetesting
-    - unconvert
     - unused
     - whitespace
     - wsl_v5
@@ -61,10 +57,50 @@ linters:
     - predeclared
     - reassign
     - gochecknoinits
+    - testifylint
+    - perfsprint
+    - wastedassign
+    - recvcheck
+    - modernize
+    - embeddedstructfieldcheck
   settings:
+    testifylint:
+      disable:
+        # too blunt for game-math tests with exact-by-construction literals;
+        # real precision-sensitive comparisons already use InEpsilon/InDelta.
+        - float-compare
     revive:
       rules:
+        # revive's default ruleset, spelled out explicitly because listing any
+        # rule here replaces the defaults rather than adding to them.
+        - name: var-declaration
+        - name: package-comments
+        - name: dot-imports
+        - name: blank-imports
+        - name: exported
+        - name: var-naming
+        - name: indent-error-flow
+        - name: range
+        - name: errorf
+        - name: error-naming
+        - name: error-strings
+        - name: receiver-naming
+        - name: increment-decrement
+        - name: error-return
+        - name: unexported-return
+        - name: time-naming
+        - name: context-keys-type
+        - name: context-as-argument
+        - name: empty-block
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        # extra, non-default rule:
         - name: redundant-build-tag
+        # unused-parameter dropped: it can't tell a genuinely dead parameter
+        # from one required by a fixed interface signature (Node.Update(dt
+        # float64), etc). unparam (already enabled) does that analysis
+        # correctly and is enabled above.
     gocognit:
       min-complexity: 20
     lll:
@@ -108,9 +144,16 @@ linters:
           - nestif
           - errchkjson # Msg float64 fields are game coords; NaN/Inf is a logic bug, not a JSON concern
           - gosec # demo uses math/rand for network-sim jitter/loss; not a security context
+      - path: examples/
+        linters:
+          - revive
+        text: "^(exported|package-comments):" # doc-comment enforcement is for the engine/ public API, not game code
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
+  # adopting stricter/new rules incrementally: only fail on issues introduced
+  # since main, so existing undocumented/legacy code isn't a blocking backlog.
+  new-from-rev: main
 formatters:
   enable:
     - gofmt

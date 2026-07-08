@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
@@ -77,19 +79,10 @@ func (m *InputMap) match(
 	gamepad func(ebiten.GamepadID, ebiten.StandardGamepadButton) bool,
 ) bool {
 	b := m.actions[action]
-	for _, k := range b.Keys {
-		if key(k) {
-			return true
-		}
-	}
 
-	for _, mb := range b.MouseButtons {
-		if mouse(mb) {
-			return true
-		}
-	}
-
-	return anyGamepad(b.Buttons, gamepad)
+	return slices.ContainsFunc(b.Keys, key) ||
+		slices.ContainsFunc(b.MouseButtons, mouse) ||
+		anyGamepad(b.Buttons, gamepad)
 }
 
 // anyGamepad reports whether pressed() is true for any bound button on any

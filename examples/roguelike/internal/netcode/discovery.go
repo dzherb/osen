@@ -76,7 +76,7 @@ func (s *Server) discoveryInfo(gamePort int) []byte {
 		}
 	}
 
-	return []byte(fmt.Sprintf("%s%d\n%s\n%s", discoveryReply, gamePort, s.world.Name, hero))
+	return fmt.Appendf(nil, "%s%d\n%s\n%s", discoveryReply, gamePort, s.world.Name, hero)
 }
 
 // LANServer is a server discovered on the local network.

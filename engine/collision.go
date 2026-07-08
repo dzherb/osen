@@ -1,6 +1,6 @@
 package engine
 
-import "sort"
+import "slices"
 
 // maskAll is the default collision mask: responds to every layer.
 const maskAll = 0xFFFFFFFF
@@ -162,7 +162,7 @@ func sortedIDs(bodies map[NodeID]Collidable) []NodeID {
 		ids = append(ids, id)
 	}
 
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 
 	return ids
 }
