@@ -27,7 +27,6 @@ func (h *CmdHistory) Add(line string) {
 	}
 }
 
-// Len is how many entries are stored.
 func (h *CmdHistory) Len() int { return len(h.lines) }
 
 // At returns the i-th entry (0 = oldest); an out-of-range index returns "".

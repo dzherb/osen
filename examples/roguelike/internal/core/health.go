@@ -33,7 +33,6 @@ func NewHealth(maxHP int) Health { return Health{HP: maxHP, Max: maxHP} }
 
 func (h *Health) IsDead() bool { return h.HP <= 0 }
 
-// Invulnerable reports whether i-frames are currently active (a recent hit).
 func (h *Health) Invulnerable() bool { return h.invuln > 0 }
 
 // Hurt applies dmg unless still in i-frames (or already dead) and opens a fresh
@@ -83,5 +82,4 @@ func (h *Health) ArmInvuln(iframes float64) {
 	}
 }
 
-// ClearInvuln ends the i-frame window immediately.
 func (h *Health) ClearInvuln() { h.invuln = 0 }
