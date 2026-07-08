@@ -22,6 +22,11 @@ type Kind struct {
 	// killing blow's knockback carry it. Default (false) = the body slides and
 	// the impulse decays; set true for a kind that will play a death animation.
 	FreezeOnDeath bool
+
+	// NewView, if set, builds this kind's own View, replacing the shared
+	// solid-rect look with real animated art (see enemy.go). Rat is the first
+	// user; every other kind leaves it nil.
+	NewView func() View
 }
 
 // The built-in kinds. Tags are the wire identifiers (core.Kind*).
@@ -48,9 +53,21 @@ var (
 		Color: color.RGBA{R: 170, G: 95, B: 215, A: 255},
 		Aggro: stateShooterTrack,
 	}
+	Rat = Kind{ //nolint:gochecknoglobals
+		Tag:   core.KindRat,
+		Stats: Stats{MaxHP: 3, Speed: 380, Mass: 0.6}, // fast, frail, skittish
+		Color: color.RGBA{
+			R: 140,
+			G: 120,
+			B: 110,
+			A: 255,
+		}, // corpse fallback only; wander/alert use the sprite
+		Aggro:   stateRatChase,
+		NewView: newRatView,
+	}
 
 	// Kinds is the spawn pool a room draws from and the lookup for NewNet.
-	Kinds = []Kind{Chaser, Dasher, Shooter} //nolint:gochecknoglobals
+	Kinds = []Kind{Chaser, Dasher, Shooter, Rat} //nolint:gochecknoglobals
 )
 
 // NewChaser walks straight at the nearest player and deals contact damage.
@@ -62,6 +79,13 @@ func NewDasher() *Enemy { return New(Dasher) }
 
 // NewShooter keeps its distance and fires projectiles at the player.
 func NewShooter() *Enemy { return New(Shooter) }
+
+// NewRat chases like a chaser (stateRatChase) but tires: within range and with
+// fuel in the tank it ducks into a faster-running state (stateRatRun) that
+// keeps re-aiming at the player -- Dasher's "temporary speed spike" idea
+// without a locked-direction lunge -- until stamina runs out, regardless of
+// range. See rat.go.
+func NewRat() *Enemy { return New(Rat) }
 
 // NewNet builds a client-side enemy of the given kind tag (remote): it shows the
 // right colour but never runs AI -- position and state come from the server.

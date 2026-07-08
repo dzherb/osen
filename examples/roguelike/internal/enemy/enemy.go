@@ -91,6 +91,30 @@ type Enemy struct {
 	sprite                     *engine.Sprite // nil on a headless server
 	shownState                 int            // which view state's image is displayed
 	imgIdle, imgAlert, imgDead *ebiten.Image
+
+	// view, if the kind supplied one (Kind.NewView), replaces the solid-rect
+	// look above with its own rendering -- see updateView. It's a generic
+	// interface, not a Rat-specific field: any kind-specific per-instance data
+	// (Rat's stamina, its facing/animation counters) lives on the concrete
+	// type behind it, never here.
+	view View
+}
+
+// View renders an Enemy's sprite each tick in place of the shared solid-rect
+// look (muted wandering / bright aggroed / dark dead). A Kind builds its own
+// via NewView; since that happens once per Enemy, the concrete type is also
+// the natural home for whatever per-instance data the behaviour needs (see
+// rat.go's ratView), so Enemy never has to grow a field per kind.
+type View interface {
+	UpdateView(e *Enemy, dt float64)
+}
+
+// viewStater lets a kind's own aggro state report a wire-synced view bucket
+// finer than the shared wander/alert/dead three (e.g. Rat's run burst),
+// without this file ever needing to know which kind or which state -- a
+// state that doesn't implement it just collapses to viewAlert, as before.
+type viewStater interface {
+	ViewState() int
 }
 
 // New builds an authoritative enemy of kind k (server / single-player).
@@ -104,6 +128,10 @@ func New(k Kind) *Enemy {
 		shownState:    -1, // force the first updateView to set the image
 	})
 	e.SetServer()
+
+	if k.NewView != nil {
+		e.view = k.NewView()
+	}
 
 	if !core.Headless {
 		e.imgIdle = core.SolidImage(enemySize, core.Dim(k.Color, idleTint))
@@ -233,7 +261,7 @@ func (e *Enemy) Update(dt float64) {
 	}
 
 	if e.IsRemote() {
-		e.updateView() // client: just reflect the server's state, no AI
+		e.updateView(dt) // client: just reflect the server's state, no AI
 
 		return
 	}
@@ -243,7 +271,7 @@ func (e *Enemy) Update(dt float64) {
 	e.kbVel = e.kbVel.Scale(core.KnockbackDecay)
 	e.fsm.Tick(e, dt) // death is a state, not a despawn -- see enemyDead
 	e.syncContact()
-	e.updateView()
+	e.updateView(dt)
 }
 
 // --- Synchronizable ---------------------------------------------------------
@@ -267,7 +295,7 @@ func (e *Enemy) ApplyNetworkSnapshot(s engine.Snapshot) {
 // no distance-check-then-TakeHit sprinkled through them.
 func (e *Enemy) syncContact() {
 	switch e.fsm.Current() {
-	case stateChaserChase, stateDasherChase:
+	case stateChaserChase, stateDasherChase, stateRatChase, stateRatRun:
 		e.contactOn = true
 		e.contact.SetHit(core.Hit{
 			Damage:    contactDamage,
@@ -301,12 +329,16 @@ func (e *Enemy) viewState() int {
 		return e.netState
 	}
 
-	switch e.fsm.Current() {
+	switch cur := e.fsm.Current(); cur {
 	case stateEnemyDead:
 		return viewDead
 	case stateEnemyWander:
 		return viewWander
 	default:
+		if vs, ok := cur.(viewStater); ok {
+			return vs.ViewState()
+		}
+
 		return viewAlert
 	}
 }
@@ -314,8 +346,14 @@ func (e *Enemy) viewState() int {
 // updateView (render layer) picks the enemy's image from its view state: dead =
 // dark, wandering = muted, anything else (aggressive) = bright. No-op on a
 // headless server (nil sprite).
-func (e *Enemy) updateView() {
+func (e *Enemy) updateView(dt float64) {
 	if e.sprite == nil {
+		return
+	}
+
+	if e.view != nil {
+		e.view.UpdateView(e, dt)
+
 		return
 	}
 

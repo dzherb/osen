@@ -17,6 +17,7 @@ const (
 	KindChaser  = "chaser"
 	KindDasher  = "dasher"
 	KindShooter = "shooter"
+	KindRat     = "rat"
 	KindShot    = "shot"
 	KindBlood   = "blood"
 	KindHeart   = "heart"
