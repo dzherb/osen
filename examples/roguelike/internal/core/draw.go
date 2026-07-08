@@ -36,6 +36,21 @@ func AttachSprite(n engine.Node, makeImg func() *ebiten.Image) *engine.Sprite {
 	return s
 }
 
+func AttachAnimatedSprite(
+	n engine.Node,
+	makeImgs func() []*ebiten.Image,
+	fps float64,
+) *engine.AnimatedSprite {
+	if Headless {
+		return nil
+	}
+
+	s := engine.NewAnimatedSprite(makeImgs(), fps)
+	n.AddChild(s)
+
+	return s
+}
+
 // Dim scales an RGBA's brightness by f (alpha unchanged) -- used for enemy
 // idle/corpse tints.
 func Dim(c color.RGBA, f float64) color.RGBA {

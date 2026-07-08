@@ -11,10 +11,8 @@ import (
 	"osen/examples/roguelike/internal/core"
 )
 
-//go:embed assets/campfire.png
+//go:embed assets/campfire*.png
 var campfireAssets embed.FS //nolint:gochecknoglobals
-
-var campfireImg *ebiten.Image //nolint:gochecknoglobals // decoded once, shared
 
 // Lighting for the forest run. The city stays in full daylight (no light layer);
 // the forest is a dim place lit by the player's torch and the odd campfire, so a
@@ -27,6 +25,10 @@ var forestAmbient = color.RGBA{R: 42, G: 48, B: 74, A: 255} //nolint:gochecknogl
 
 // campfireColor is a warm orange; the flicker rides on its brightness.
 var campfireColor = color.RGBA{R: 255, G: 150, B: 70, A: 255} //nolint:gochecknoglobals
+
+// campfireFrames caches the decoded animation frames so each campfire
+// instance doesn't re-decode the PNGs.
+var campfireFrames []*ebiten.Image //nolint:gochecknoglobals
 
 // newForestLighting is the compositor for a forest scene, z-ordered above the
 // world and below the HUD (core.ZLighting).
@@ -68,10 +70,6 @@ const (
 // NewCampfire places a flickering campfire (sprite + light) at localPos
 // within its parent.
 func NewCampfire(localPos engine.Vector2) *Campfire {
-	if campfireImg == nil {
-		campfireImg = engine.MustLoadImage(campfireAssets, "assets/campfire.png")
-	}
-
 	c := engine.InitNode(&Campfire{light: engine.NewLight(campfireColor, campfireRadius)})
 	c.light.Glow = campfireGlow
 	c.Transform().Position = localPos
@@ -79,7 +77,32 @@ func NewCampfire(localPos engine.Vector2) *Campfire {
 	c.SetName("Campfire")
 
 	c.AddChild(c.light)
-	core.AttachSprite(c, func() *ebiten.Image { return campfireImg })
+
+	core.AttachAnimatedSprite(
+		c,
+		func() []*ebiten.Image {
+			if campfireFrames == nil {
+				img1 := engine.MustLoadImage(campfireAssets, "assets/campfire1.png")
+				img2 := engine.MustLoadImage(campfireAssets, "assets/campfire2.png")
+				img3 := engine.MustLoadImage(campfireAssets, "assets/campfire3.png")
+				img4 := engine.MustLoadImage(campfireAssets, "assets/campfire4.png")
+				img5 := engine.MustLoadImage(campfireAssets, "assets/campfire5.png")
+				campfireFrames = []*ebiten.Image{
+					img1,
+					img2,
+					img3,
+					img4,
+					img5,
+					img4,
+					img3,
+					img2,
+				}
+			}
+
+			return campfireFrames
+		},
+		8,
+	)
 
 	return c
 }

@@ -490,6 +490,9 @@ func (g *ClientGame) applySnapshot(msg Msg) {
 	// swing on the attack-counter edge (read from the raw snapshot, not the
 	// interpolator, so the discrete pulse isn't smoothed).
 	if p, ok := node.(*player.Player); ok {
+		// Stays here, not in Player.ApplyNetworkSnapshot: that method only ever sees
+		// the interpolator's smoothed snapshot, which would blur the attack-counter
+		// edge ClientApplySwing needs. This one reads the raw per-message snap.
 		p.SetUsername(snap.Strings["name"])
 		p.ClientApplySwing(
 			uint64(snap.Extra["atk"]),
