@@ -68,24 +68,24 @@ const (
 	collectRadius = 12 * core.Scale // close enough to actually vanish
 	magnetSpeed   = 260 * core.Scale
 
-	// playerShoveRadius/playerShoveSpeed are the "not solid, just light"
-	// reaction to a player standing on an item it can't (or can't yet)
-	// collect: a gentle, steady drift away rather than a hard physics stop, so
-	// it never touches the player's own velocity (see Mask -- LayerPlayer is
-	// never in it). playerShoveSpeed is the floor (a standing player still
-	// nudges it off their feet); playerMomentumDirWeight/SpeedWeight let the
-	// player's own heading and speed bend and strengthen that push, so a
-	// player running through scatters items along their path rather than
+	// shoveRadius/shoveSpeed are the "not solid, just light" reaction to a
+	// shover -- the player or any Enemy -- standing on an item it can't (or
+	// can't yet) collect: a gentle, steady drift away rather than a hard
+	// physics stop, so it never touches the shover's own velocity (see Mask --
+	// LayerPlayer/LayerEnemy are never in it). shoveSpeed is the floor (a
+	// standing body still nudges it off its feet); momentumDirWeight/
+	// SpeedWeight let the shover's own heading and speed bend and strengthen
+	// that push, so running through scatters items along the path rather than
 	// popping them out uniformly regardless of how they got there.
-	playerShoveRadius         = 16 * core.Scale
-	playerShoveSpeed          = 80 * core.Scale
-	playerMomentumDirWeight   = 0.15             // how much player velocity bends the shove direction
-	playerMomentumSpeedWeight = 0.6              // extra shove speed per unit of player speed
-	playerShoveMaxSpeed       = 420 * core.Scale // cap so a sprint/knockback burst can't launch it
+	shoveRadius         = 16 * core.Scale
+	shoveSpeed          = 80 * core.Scale
+	momentumDirWeight   = 0.15             // how much the shover's velocity bends the shove direction
+	momentumSpeedWeight = 0.6              // extra shove speed per unit of the shover's speed
+	shoveMaxSpeed       = 420 * core.Scale // cap so a sprint/knockback/burst can't launch it
 
 	// itemShoveRadius/itemShoveSpeed are the same idea between two pickups:
 	// they overlap freely (Mask drops LayerPickup too) but still drift apart
-	// instead of stacking. Separate constants from the player ones so each
+	// instead of stacking. Separate constants from the shover ones so each
 	// feel can be tuned on its own.
 	itemShoveRadius = 14 * core.Scale
 	itemShoveSpeed  = 40 * core.Scale
@@ -397,14 +397,14 @@ func (it *Pickup) Update(dt float64) {
 		return
 	}
 
-	// Not (yet) collectible: overlapping a player or another pickup gets a
-	// light, steady shove instead of the magnet pull -- summed from every
-	// source touching it. Blended toward the push (not snapped to it), so an
-	// item already coasting on a drop's pop or a player's shove only slows and
-	// bends a little on a glancing brush past another pickup, rather than
+	// Not (yet) collectible: overlapping a shover (player or enemy) or another
+	// pickup gets a light, steady shove instead of the magnet pull -- summed
+	// from every source touching it. Blended toward the push (not snapped to
+	// it), so an item already coasting on a drop's pop or a shove only slows
+	// and bends a little on a glancing brush past another pickup, rather than
 	// having its whole momentum overwritten. Steady continuous contact still
 	// converges to the same push speed as before; only the transition is soft.
-	push := it.playerPush().Add(it.itemPush())
+	push := it.shoverPush().Add(it.itemPush())
 	it.Velocity = it.Velocity.Scale(core.KnockbackDecay).Add(push.Scale(1 - core.KnockbackDecay))
 }
 
@@ -504,23 +504,36 @@ func orDefault(v, def float64) float64 {
 	return def
 }
 
-// playerPush returns the shove velocity from the nearest live player within
-// playerShoveRadius, or zero. Direction leans toward the player's own heading
-// (a moving player kicks the item along its path, not straight out from its
-// centre) and speed scales with how fast the player is moving, so a standing
-// player only gets the base nudge while a sprinting or knocked-back one sends
-// it further, capped at playerShoveMaxSpeed.
-func (it *Pickup) playerPush() engine.Vector2 {
-	p, dist := it.nearestPlayer()
-	if p == nil || dist >= playerShoveRadius {
+// shover is anything whose body can shove a pickup by touch: currently the
+// player and any Enemy, and automatically any future entity built the same
+// way, since Vel comes from engine.RigidBody and IsDead from core.Health --
+// both embedded mixins, not per-type code (see kinds.go's Kind/View pattern
+// in package enemy for the same idea). Kept minimal and local to this file so
+// pickup never needs to import a concrete entity package to find one -- enemy
+// already imports pickup for Drop, so the reverse would cycle.
+type shover interface {
+	engine.Node
+	Vel() engine.Vector2
+	IsDead() bool
+}
+
+// shoverPush returns the shove velocity from the nearest live shover (player
+// or enemy) within shoveRadius, or zero. Direction leans toward the shover's
+// own heading (a moving body kicks the item along its path, not straight out
+// from its centre) and speed scales with how fast it's moving, so a standing
+// body only gets the base nudge while a sprinting player or a bursting Rat
+// sends it further, capped at shoveMaxSpeed.
+func (it *Pickup) shoverPush() engine.Vector2 {
+	s, dist := it.nearestShover()
+	if s == nil || dist >= shoveRadius {
 		return engine.Vector2{}
 	}
 
-	away := it.Transform().Position.Sub(p.Transform().Position)
-	dir := core.Normalize(away.Add(p.Velocity.Scale(playerMomentumDirWeight)))
+	away := it.Transform().Position.Sub(s.Transform().Position)
+	dir := core.Normalize(away.Add(s.Vel().Scale(momentumDirWeight)))
 	speed := min(
-		playerShoveSpeed+p.Velocity.Length()*playerMomentumSpeedWeight,
-		playerShoveMaxSpeed,
+		shoveSpeed+s.Vel().Length()*momentumSpeedWeight,
+		shoveMaxSpeed,
 	)
 
 	return dir.Scale(speed)
@@ -559,10 +572,23 @@ func (it *Pickup) nearestCollector() *player.Player {
 	return p
 }
 
-// nearestPlayer returns the closest live player regardless of eligibility (for
-// the shove reaction), and its distance.
-func (it *Pickup) nearestPlayer() (*player.Player, float64) {
-	return it.nearestPlayerWhere(func(p *player.Player) bool { return !p.IsDead() })
+// nearestShover returns the closest live shover (player or enemy) regardless
+// of collect eligibility (for the shove reaction), and its distance, or
+// (nil, +Inf) if none are in the tree.
+func (it *Pickup) nearestShover() (shover, float64) {
+	origin := it.Transform().Position
+
+	var best shover
+
+	bestDist := math.MaxFloat64
+
+	for _, s := range core.Collect(core.Root(it), func(s shover) bool { return !s.IsDead() }) {
+		if d := s.Transform().Position.Sub(origin).Length(); d < bestDist {
+			bestDist, best = d, s
+		}
+	}
+
+	return best, bestDist
 }
 
 // nearestPlayerWhere returns the closest live player matching keep and its

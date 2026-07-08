@@ -17,6 +17,12 @@ type RigidBody struct {
 
 func (r *RigidBody) rigidBody() *RigidBody { return r }
 
+// Vel returns the body's current velocity. It lets other packages read
+// velocity through an interface (e.g. pickup's shover) without depending on
+// the concrete type that embeds RigidBody -- Velocity itself stays a plain
+// field for anything that already has the concrete type in hand.
+func (r *RigidBody) Vel() Vector2 { return r.Velocity }
+
 // physicsBody is the capability PhysicsWorld operates on: a Collidable that
 // carries RigidBody state. Both the standalone Body and any custom node that
 // embeds RigidBody + implements Collidable satisfy it.
