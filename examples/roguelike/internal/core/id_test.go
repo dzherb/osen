@@ -25,7 +25,8 @@ func TestLoadOrCreateAtNoStorage(t *testing.T) {
 	t.Parallel()
 
 	// Empty path = no disk: each call mints a fresh, unsaved id.
-	assert.NotEqual(t, loadOrCreateAt(""), loadOrCreateAt(""))
+	first, second := loadOrCreateAt(""), loadOrCreateAt("")
+	assert.NotEqual(t, first, second)
 }
 
 func TestPlayerIdentityEnvOverride(t *testing.T) {

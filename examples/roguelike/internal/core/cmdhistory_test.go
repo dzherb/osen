@@ -17,8 +17,8 @@ func TestCmdHistoryAddAndAt(t *testing.T) {
 	assert.Equal(t, 2, h.Len())
 	assert.Equal(t, "/kick bob", h.At(0))
 	assert.Equal(t, "/rerun", h.At(1))
-	assert.Equal(t, "", h.At(-1))
-	assert.Equal(t, "", h.At(2))
+	assert.Empty(t, h.At(-1))
+	assert.Empty(t, h.At(2))
 }
 
 func TestCmdHistoryIgnoresConsecutiveDups(t *testing.T) {

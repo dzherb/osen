@@ -52,6 +52,7 @@ func TestNameColor(t *testing.T) {
 
 	// Deterministic: the same id always maps to the same colour (so every client
 	// colours a player's name identically), and the colour is opaque.
-	assert.Equal(t, NameColor("player-7"), NameColor("player-7"))
-	assert.Equal(t, uint8(255), NameColor("player-7").A)
+	first, second := NameColor("player-7"), NameColor("player-7")
+	assert.Equal(t, first, second)
+	assert.Equal(t, uint8(255), first.A)
 }
