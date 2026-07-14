@@ -337,7 +337,10 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	menu := level.NewPauseMenu(eng, true, a.toMenu)
 	nameEntry.SuppressWhile(menu.IsOpen) // an open menu takes input priority over naming
 
-	chat := setupSPChat(a, w, p, gameLog, director, menu, nameEntry)
+	chat := setupSPChat(spChatDeps{
+		app: a, eng: eng, world: w, player: p, gameLog: gameLog,
+		director: director, menu: menu, nameEntry: nameEntry,
+	})
 
 	eng.Scenes.Persistent.SetZIndex(1000)
 	eng.Scenes.Persistent.AddChild(gameLog)
@@ -356,6 +359,17 @@ func buildSP(a *app, worldName string) *engine.Engine {
 	return eng
 }
 
+type spChatDeps struct {
+	app       *app
+	eng       *engine.Engine
+	world     *world.World
+	player    *player.Player
+	gameLog   *level.GameLog
+	director  *level.RealityDirector
+	menu      *level.PauseMenu
+	nameEntry *level.NameEntry
+}
+
 // setupSPChat builds and wires the single-player chat overlay: a slash-command
 // runs locally against the director (its reply is a personal log line, never
 // the shared log); anything else is a chat line, prefixed with the hero's
@@ -363,34 +377,32 @@ func buildSP(a *app, worldName string) *engine.Engine {
 // log history. JustClosed (see its doc comment on Chat/PauseMenu) guards the
 // Enter/Escape race between chat and menu, regardless of which one's Update
 // happens to run first this frame.
-func setupSPChat(
-	a *app, w *world.World, p *player.Player, gameLog *level.GameLog,
-	director *level.RealityDirector, menu *level.PauseMenu, nameEntry *level.NameEntry,
-) *level.Chat {
+func setupSPChat(d spChatDeps) *level.Chat {
 	commands := level.DefaultCommands()
 	chat := level.NewChat(func(text string) {
 		if level.IsCommand(text) {
 			// Echo the command locally so you see what you just typed.
-			gameLog.PushCommand(p.Username(), core.NameColor(p.Username()), text)
-			commands.Dispatch(text, w.CommandsEnabled, level.CommandContext{
-				Mode: level.ModeSinglePlayer, Director: director, Caller: p.Username(),
-				Reply: func(line string) { gameLog.Push(line, core.LogPersonal) },
+			d.gameLog.PushCommand(d.player.Username(), core.NameColor(d.player.Username()), text)
+			commands.Dispatch(text, d.world.CommandsEnabled, level.CommandContext{
+				Mode: level.ModeSinglePlayer, Director: d.director, Caller: d.player.Username(),
+				Reply: func(line string) { d.gameLog.Push(line, core.LogPersonal) },
 			})
 
 			return
 		}
 
-		gameLog.PushChat(p.Username(), core.NameColor(p.Username()), text)
+		d.gameLog.PushChat(d.player.Username(), core.NameColor(d.player.Username()), text)
 	})
 	chat.SuppressWhile(
-		func() bool { return menu.IsOpen() || menu.JustClosed() || nameEntry.IsOpen() },
+		func() bool { return d.menu.IsOpen() || d.menu.JustClosed() || d.nameEntry.IsOpen() },
 	)
-	chat.SuggestWith(spComplete(commands)) // ghost-text + Tab completion for /commands
-	chat.WithHistory(a.historyFor(w.ID))   // Up/Down recall, keyed by the world's stable id
-	gameLog.PinWhile(chat.IsOpen)
+	chat.SuggestWith(spComplete(commands))         // ghost-text + Tab completion for /commands
+	chat.WithHistory(d.app.historyFor(d.world.ID)) // Up/Down recall, keyed by the world's stable id
+	chat.PauseGame(func(open bool) { d.eng.Paused = open })
+	d.gameLog.PinWhile(chat.IsOpen)
 	core.InputCaptured = chat.IsOpen
 
-	menu.SuppressWhile(func() bool { return chat.IsOpen() || chat.JustClosed() })
+	d.menu.SuppressWhile(func() bool { return chat.IsOpen() || chat.JustClosed() })
 
 	return chat
 }

@@ -41,6 +41,7 @@ type Chat struct {
 	send            func(string)
 	suppress        func() bool         // while true (pause menu open), yield input + drawing
 	complete        func(string) string // ghost-text completion for the current line ("" = none)
+	onToggle        func(open bool)     // see PauseGame
 
 	// Bash-style command recall (Up/Down). history is shared/owned by the app (per
 	// world) so it survives reconnects; histIdx and draft are this open session's
@@ -75,6 +76,11 @@ func (c *Chat) SuggestWith(fn func(string) string) { c.complete = fn }
 // reconnect. Only slash-commands are recorded (IsCommand), not chat messages.
 func (c *Chat) WithHistory(h *core.CmdHistory) { c.history = h }
 
+// PauseGame wires a callback fired whenever the chat opens or closes, so
+// single-player can freeze Engine.Paused while typing (co-op leaves this
+// unset -- it can't pause the authoritative server).
+func (c *Chat) PauseGame(fn func(open bool)) { c.onToggle = fn }
+
 // IsOpen reports whether the chat is actively capturing input. False while
 // suppressed, so callers (the log pin, the input gate) treat a chat hidden
 // behind the menu as closed.
@@ -108,7 +114,7 @@ func (c *Chat) Update(float64) {
 	// next time -- so an unexpected fight doesn't force you to send or erase
 	// your half-typed line just to get back to the game.
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		c.open = false
+		c.setOpen(false)
 		c.closedThisFrame = true
 
 		return
@@ -220,12 +226,21 @@ func drawChatBackdrop(screen *ebiten.Image) {
 func (c *Chat) tryOpen() {
 	switch {
 	case engine.IsActionJustPressed("chat"):
-		c.open = true
+		c.setOpen(true)
 		c.resetRecall()
 	case inpututil.IsKeyJustPressed(ebiten.KeySlash):
-		c.open = true
+		c.setOpen(true)
 		c.field.Text = "/"
 		c.resetRecall()
+	}
+}
+
+// setOpen sets the open flag and fires onToggle (see PauseGame).
+func (c *Chat) setOpen(open bool) {
+	c.open = open
+
+	if c.onToggle != nil {
+		c.onToggle(open)
 	}
 }
 
@@ -245,7 +260,7 @@ func (c *Chat) sendLine() {
 	}
 
 	c.field.Text = ""
-	c.open = false
+	c.setOpen(false)
 	c.closedThisFrame = true
 }
 
