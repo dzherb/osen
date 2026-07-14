@@ -46,13 +46,20 @@ const ZShadow = depthBase / 2
 const ZWall = depthBase * 3 / 4
 
 // Shadower is any entity that casts a ground shadow (players, enemies, their
-// projectiles, pickups). Shadow returns the ellipse width in local sprite
-// pixels (the shadow tracks sprite width) and footOffset, the downward distance
-// from the node origin to where the ellipse centres (the feet). Return width 0
-// to skip the shadow this frame (dead, ghost, off).
+// projectiles, pickups). Shadow returns just the ellipse width in world units;
+// return 0 to skip the shadow this frame (dead, ghost, off).
+//
+// There is no offset to pass: a node's origin IS its ground point (see
+// elevation.go), so the shadow always centres on it. That's the whole reason a
+// flying thing reads as flying -- its SPRITE lifts by Z while the shadow stays
+// down here on the floor with the collision.
+//
+// ponytail: the ellipse doesn't shrink or fade with altitude. The sprite/shadow
+// gap already sells the height; add a Z-scale in shadowRect if a high flyer ever
+// looks wrong.
 type Shadower interface {
 	engine.Node
-	Shadow() (width, footOffset float64)
+	Shadow() (width float64)
 }
 
 // ShadowLayer composites every Shadower's ellipse over the scene in one pass.
@@ -90,12 +97,12 @@ func (l *ShadowLayer) Draw(screen *ebiten.Image) {
 	stampH := float64(l.stamp.Bounds().Dy())
 
 	for _, s := range Collect[Shadower](Root(l), nil) {
-		width, foot := s.Shadow()
+		width := s.Shadow()
 		if width <= 0 {
 			continue
 		}
 
-		cx, cy, ew, eh := shadowRect(s.GlobalTransform(), width, foot)
+		cx, cy, ew, eh := shadowRect(s.GlobalTransform(), width)
 		if cx+ew/2 < 0 || cx-ew/2 > float64(w) || cy+eh/2 < 0 || cy-eh/2 > float64(h) {
 			continue // off-screen
 		}
@@ -113,16 +120,14 @@ func (l *ShadowLayer) Draw(screen *ebiten.Image) {
 }
 
 // shadowRect turns a caster's screen-space transform and reported size into the
-// ellipse's centre and screen dimensions. Width comes from the sprite width;
-// camera zoom (baked into the draw-time Scale) scales both the ellipse and the
-// feet offset. Pure, so the placement math is unit-tested without a GPU.
-func shadowRect(g engine.Transform, width, foot float64) (cx, cy, ew, eh float64) {
+// ellipse's centre and screen dimensions. The ellipse centres on the node origin
+// (its ground point); camera zoom, baked into the draw-time Scale, sizes it.
+// Pure, so the placement math is unit-tested without a GPU.
+func shadowRect(g engine.Transform, width float64) (cx, cy, ew, eh float64) {
 	ew = width * shadowWidthMul * g.Scale.X
 	eh = ew * shadowFlatten
-	cx = g.Position.X
-	cy = g.Position.Y + foot*g.Scale.Y
 
-	return cx, cy, ew, eh
+	return g.Position.X, g.Position.Y, ew, eh
 }
 
 // blendMaxAlpha keeps the DARKEST ellipse at each pixel instead of adding them:

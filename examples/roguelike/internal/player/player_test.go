@@ -38,7 +38,7 @@ func TestHitboxShovesPlayerNoDamage(t *testing.T) { //nolint:paralleltest
 		Life:   0.2,
 		Server: true,
 	})
-	hb.Transform().Position = engine.Vector2{X: 100, Y: 100} // over both players' torsos
+	hb.Transform().Position = engine.Vector2{X: 100, Y: 100} // over both players' hurtboxes
 	scene.AddChild(hb)
 
 	eng.Scenes.Goto(scene)

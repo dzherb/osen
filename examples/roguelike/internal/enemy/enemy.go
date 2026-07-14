@@ -20,7 +20,7 @@ import (
 const (
 	enemyIFrames     = 0.05 // tiny; JustEntered already makes one swing hit once
 	contactDamage    = 1
-	contactRange     = 10 * core.Scale  // touch radius around the player's AimPoint (its torso)
+	contactRange     = 10 * core.Scale
 	contactKnockback = 280 * core.Scale // beats player speed briefly so a touch shoves the player
 	enemySize        = 22 * core.Scale
 
@@ -61,8 +61,13 @@ type Enemy struct {
 	core.Health
 	core.Buffs
 	core.NetRole
+	core.Elevation // ground clearance + body height; see core/elevation.go
 
 	Stats Stats
+
+	// artH is the source height of this kind's sprite art, so the chassis can seat
+	// it on the ground origin (core.SeatSprite) without knowing what it draws.
+	artH float64
 
 	fsm   core.Machine[*Enemy]
 	kbVel engine.Vector2
@@ -122,6 +127,7 @@ func New(k Kind) *Enemy {
 	e := engine.InitNode(&Enemy{
 		Stats:         k.Stats,
 		Health:        core.NewHealth(k.Stats.MaxHP),
+		artH:          k.ArtH,
 		kind:          k.Tag,
 		aggro:         k.Aggro,
 		freezeOnDeath: k.FreezeOnDeath,
@@ -140,11 +146,14 @@ func New(k Kind) *Enemy {
 
 		e.sprite = engine.NewSprite(e.imgIdle)
 		e.AddChild(e.sprite)
+		core.SeatSprite(e.sprite, e.artH, e.Z) // stand the art on the ground origin
 	}
 
 	// Hurt area: a detect-only region a player swing lands on (LayerEnemyHurt),
 	// keeping the body's own layer (LayerEnemy) purely physical -- walls, push-out,
-	// separation. Off once dead so a corpse takes no more hits.
+	// separation. Same ground footprint as the body, because in a flat top-down
+	// world they're the same patch of floor. Off once dead so a corpse takes no
+	// more hits.
 	e.AddChild(core.NewHurtbox(
 		e,
 		e.Shape(),
@@ -154,7 +163,8 @@ func New(k Kind) *Enemy {
 
 	// Contact damage: a persistent radial hitbox centred on the body. syncContact
 	// enables it and sets its payload per state; Enabled also keeps it inert on a
-	// client copy (only the server resolves hits).
+	// client copy (only the server resolves hits). It draws nothing (no Tint), so
+	// it needs no Z: touching is a flat, top-down fact.
 	e.contact = core.NewHitbox(core.HitboxParams{
 		Hit: core.Hit{
 			Damage:    contactDamage,
@@ -176,7 +186,9 @@ func New(k Kind) *Enemy {
 }
 
 // EachReflection implements core.Reflective: the enemy's current sprite at its
-// world transform and opacity, so puddles mirror it. No-op on a headless server.
+// world transform and opacity, so puddles mirror it. Lift is the ground
+// clearance, so a flying kind's reflection detaches from its shadow. No-op on a
+// headless server.
 func (e *Enemy) EachReflection(emit func(core.Reflection)) {
 	if e.sprite == nil {
 		return
@@ -186,22 +198,25 @@ func (e *Enemy) EachReflection(emit func(core.Reflection)) {
 		Image:     e.sprite.Image,
 		Transform: e.sprite.GlobalTransform(),
 		Alpha:     e.sprite.Alpha,
+		Lift:      e.Z,
 	})
 }
 
+// Shape is the ground footprint: one square of floor, centred on the origin,
+// used as both the physics body and the hurtbox (see New).
 func (e *Enemy) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: enemySize / 2, HalfHeight: enemySize / 2}
 }
 
-// Shadow sizes the ground shadow from the body width, centred under the feet
-// (origin is the sprite centre, so drop half a body). A corpse casts none --
-// gated on the view state, like the depth sort, since a client's HP is unsynced.
-func (e *Enemy) Shadow() (width, footOffset float64) {
+// Shadow sizes the ground shadow from the footprint; it centres on the origin
+// for free, since that IS the ground point. A corpse casts none -- gated on the
+// view state, like the depth sort, since a client's HP is unsynced.
+func (e *Enemy) Shadow() float64 {
 	if e.viewState() == viewDead {
-		return 0, 0
+		return 0
 	}
 
-	return enemySize, enemySize / 2
+	return enemySize
 }
 
 // Layer drops to 0 once dead so nothing collides against the corpse -- living

@@ -31,6 +31,12 @@ type HitboxParams struct {
 	// owned by a networked entity follow that entity's authority AND its state
 	// (e.g. an enemy's contact box: on only on the server, only while aggressive).
 	Enabled func() bool
+
+	// Z is how high off the ground the box is DRAWN (core.Elevation): a melee
+	// swing renders at chest height, a hazard pool lies flat at 0. Like every
+	// other Z in this game it is view-only -- the box's collision is always the
+	// flat ground footprint of its Shape, wherever the art happens to sit.
+	Z float64
 }
 
 // Hitbox is a reusable area that deals a Hit on contact: damage + knockback (+
@@ -112,9 +118,11 @@ func (h *Hitbox) Draw(screen *ebiten.Image) {
 
 	// Match Sprite.Draw: place the shape's local box, then the node's full world
 	// transform, so during a camera DrawTree the box scales/rotates with the view.
+	// Z is applied in LOCAL units, before the view scale, so the lift zooms with
+	// everything else.
 	gt := h.GlobalTransform()
 	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Translate(ab.Min.X, ab.Min.Y)
+	op.GeoM.Translate(ab.Min.X, ab.Min.Y-h.p.Z)
 	op.GeoM.Scale(gt.Scale.X, gt.Scale.Y)
 	op.GeoM.Rotate(gt.Rotation)
 	op.GeoM.Translate(gt.Position.X, gt.Position.Y)

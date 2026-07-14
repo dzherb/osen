@@ -339,11 +339,9 @@ func (it *Pickup) Shape() engine.Shape {
 	return engine.RectShape{HalfWidth: size / 2, HalfHeight: size / 2}
 }
 
-// Shadow sizes the ground shadow from the item sprite, centred under the feet
-// (origin is the sprite centre, so drop half a body).
-func (it *Pickup) Shadow() (width, footOffset float64) {
-	return size, size / 2
-}
+// Shadow sizes the ground shadow from the item's footprint; it centres on the
+// origin, which IS the item's ground point (see core/elevation.go).
+func (it *Pickup) Shadow() float64 { return size }
 
 func (it *Pickup) EachReflection(emit func(core.Reflection)) {
 	if it.sprite == nil {
@@ -466,6 +464,12 @@ func (it *Pickup) updateSquash(dt float64) {
 	}
 
 	it.sprite.Transform().Scale = engine.Vector2{X: 1 + it.squash, Y: 1 / (1 + it.squash)}
+
+	// Re-seat after the squash: the sprite is centre-pivoted, so a squashed item
+	// would otherwise shrink away from the floor and hover over its own shadow.
+	// Seating it every frame keeps the item planted and squashing UPWARD, which is
+	// what the spring is meant to look like.
+	core.SeatSprite(it.sprite, size, 0)
 }
 
 // remoteVelocity estimates a networked pickup's speed from how far the

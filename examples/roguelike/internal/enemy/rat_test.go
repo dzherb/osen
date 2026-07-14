@@ -58,6 +58,20 @@ func TestRatChaseEntersRunWhenCloseWithStamina(t *testing.T) { //nolint:parallel
 	assert.Less(t, ratViewOf(rat).stamina, ratStaminaMax, "bursting must drain stamina")
 }
 
+// TestRatChaseSteersOnTheGroundPlane: a rat level with the player (same Y) must
+// steer straight across. Regression guard for the whole ground-origin rule --
+// steering reads the target's floor position, so nobody can quietly reintroduce
+// a "chest" offset in Y, which would tilt every chase off-axis.
+func TestRatChaseSteersOnTheGroundPlane(t *testing.T) { //nolint:paralleltest
+	rat := sameRoomRat(t, ratRunRange+500) // far enough to stay in ratChase, not ratRun
+	rat.fsm.Start(rat, stateRatChase)
+
+	rat.Update(1.0 / 60.0)
+
+	assert.InDelta(t, 0, rat.Velocity.Y, 1e-6,
+		"level with the player's feet, a rat aiming at the chest would steer off-axis")
+}
+
 func TestRatChaseWalksWhenFar(t *testing.T) { //nolint:paralleltest
 	rat := sameRoomRat(t, ratRunRange+500) // well outside burst range
 	ratViewOf(rat).stamina = 0.5
@@ -145,6 +159,37 @@ func TestRatStaminaClampsToMax(t *testing.T) { //nolint:paralleltest
 	rat.Update(1.0 / 60.0)
 
 	assert.LessOrEqual(t, ratViewOf(rat).stamina, ratStaminaMax, "stamina must not exceed the tank")
+}
+
+// TestRatContactReachesPlayerFromSouth pins down that contactRange (see
+// enemy.go) is still enough for a close melee attacker to connect: physical
+// push-out settles a chasing rat just outside the player's hurtbox (which
+// matches the physical footprint exactly, no margin), and the bite radius
+// must close that remaining gap on its own.
+func TestRatContactReachesPlayerFromSouth(t *testing.T) { //nolint:paralleltest
+	eng := engine.NewEngine(1024, 768)
+	eng.Physics = &engine.PhysicsWorld{} // push-out settles the rat against the player
+
+	scene := engine.NewScene()
+
+	p := player.New()
+	scene.AddChild(p)
+	p.SetRoom(scene)
+
+	rat := New(Rat)
+	rat.Transform().Position = engine.Vector2{Y: 200} // south of the player
+	scene.AddChild(rat)
+	rat.SetRoom(scene)
+	rat.fsm.Start(rat, stateRatChase) // aggressive: contact damage is armed
+
+	eng.Scenes.Goto(scene)
+
+	for range 60 { // long enough to close the distance and land a bite
+		eng.Simulate(1.0 / 60.0)
+	}
+
+	assert.Less(t, p.HP, player.DefaultStats.MaxHP,
+		"a rat approaching from the south must still land its contact bite")
 }
 
 func TestRatRunViewStateIsSynced(t *testing.T) { //nolint:paralleltest

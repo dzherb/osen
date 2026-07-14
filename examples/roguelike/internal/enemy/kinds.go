@@ -18,6 +18,11 @@ type Kind struct {
 	Color color.RGBA
 	Aggro core.State[*Enemy]
 
+	// ArtH is the source height, in pixels, of this kind's sprite art -- what the
+	// chassis needs to stand the art on the ground origin (core.SeatSprite). It is
+	// a DRAWING fact and nothing else: gameplay never asks how tall an enemy is.
+	ArtH float64
+
 	// FreezeOnDeath stops the corpse the instant it dies instead of letting the
 	// killing blow's knockback carry it. Default (false) = the body slides and
 	// the impulse decays; set true for a kind that will play a death animation.
@@ -29,6 +34,10 @@ type Kind struct {
 	NewView func() View
 }
 
+// enemyArtH is the placeholder square's source size: kinds with no real art draw
+// a solid enemySize block, so the art is exactly as tall as the body.
+const enemyArtH = enemySize
+
 // The built-in kinds. Tags are the wire identifiers (core.Kind*).
 var (
 	Chaser = Kind{ //nolint:gochecknoglobals
@@ -36,6 +45,7 @@ var (
 		Stats: Stats{MaxHP: 6, Speed: 85 * core.Scale, Mass: 1},
 		Color: color.RGBA{R: 220, G: 70, B: 70, A: 255},
 		Aggro: stateChaserChase,
+		ArtH:  enemyArtH,
 	}
 	Dasher = Kind{ //nolint:gochecknoglobals
 		Tag: core.KindDasher,
@@ -46,12 +56,14 @@ var (
 		}, // chases slower than a chaser; heavy, hard to budge
 		Color: color.RGBA{R: 235, G: 140, B: 45, A: 255},
 		Aggro: stateDasherChase,
+		ArtH:  enemyArtH,
 	}
 	Shooter = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindShooter,
 		Stats: Stats{MaxHP: 4, Speed: 55 * core.Scale, Mass: 0.7}, // frail; a swing sends it flying
 		Color: color.RGBA{R: 170, G: 95, B: 215, A: 255},
 		Aggro: stateShooterTrack,
+		ArtH:  enemyArtH,
 	}
 	Rat = Kind{ //nolint:gochecknoglobals
 		Tag:   core.KindRat,
@@ -63,6 +75,7 @@ var (
 			A: 255,
 		}, // corpse fallback only; wander/alert use the sprite
 		Aggro:   stateRatChase,
+		ArtH:    ratArtH,
 		NewView: newRatView,
 	}
 
@@ -203,7 +216,7 @@ func (chaserChase) Update(e *Enemy, _ float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.AimPoint().Sub(e.Transform().Position)
+	to := target.Transform().Position.Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
 	// Contact damage is dealt by the enemy's persistent contact hitbox (see
 	// syncContact), not a range check here.
@@ -226,7 +239,7 @@ func (dasherChase) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.AimPoint().Sub(e.Transform().Position)
+	to := target.Transform().Position.Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
 	// Contact damage handled by the contact hitbox (syncContact).
 
@@ -256,7 +269,7 @@ func (dasherAim) Update(e *Enemy, dt float64) core.State[*Enemy] {
 
 	// Smooth brake: decay the chase momentum toward zero instead of snapping.
 	e.Velocity = e.Velocity.Scale(dasherBrake).Add(e.kbVel)
-	e.dashDir = core.Normalize(target.AimPoint().Sub(e.Transform().Position))
+	e.dashDir = core.Normalize(target.Transform().Position.Sub(e.Transform().Position))
 
 	e.stateTimer -= dt
 	if e.stateTimer <= 0 {
@@ -326,7 +339,7 @@ func (shooterTrack) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.AimPoint().Sub(e.Transform().Position)
+	to := target.Transform().Position.Sub(e.Transform().Position)
 	dir := core.Normalize(to)
 
 	switch dist := to.Length(); {

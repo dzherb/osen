@@ -13,11 +13,11 @@ import (
 	"osen/examples/roguelike/internal/core"
 )
 
-// Player visual identity (not gameplay -- stays const). The art is a tall
-// side-view character drawn top-down (Stardew/Isaac style): the player node's
-// origin is its FEET, the sprite is a child scaled down and shifted up so the
-// feet land on that origin, and the "solid" collision is a short box at the feet
-// -- not the whole body.
+// Player geometry. The art is a tall side-view character in a top-down world
+// (Stardew/Isaac style), so the ground-origin rule in core/elevation.go applies:
+// the node's origin is the player's FEET, the sprite is a child seated so its
+// bottom edge lands there, and the collision footprint is the flat patch of
+// floor the player stands on -- a square, like everything else in this world.
 const (
 	artH = 310.0 // source sprite height (all frames are 114x310)
 
@@ -27,23 +27,19 @@ const (
 	spriteH     = 310.0
 	spriteScale = spriteH / artH
 
-	// Feet collision: roughly the body's width, short in height. The node origin
-	// is the centre of this box.
-	footprintW = 24.0 * core.Scale
-	footprintH = 14.0 * core.Scale
+	// Ground footprint: the square of floor the player occupies, centred on the
+	// origin. It is a SQUARE, not the old short "feet" rectangle, because the
+	// simulation is a flat top-down world -- Y is north, not up, so there is no
+	// reason for the body to be thinner north-south than east-west. This one
+	// shape is both the physics body (walls, doors, enemy push-out) and the
+	// hurtbox -- they are the same patch of floor, and only the Layer differs.
+	footprint = 24.0 * core.Scale
 
-	// The sprite is centre-pivoted, so shift it up by half its height (minus half
-	// the feet box) to seat the feet on the origin.
-	spriteYOffset = -(spriteH/2 - footprintH/2)
-
-	// Torso hurtbox: where shots land and enemies aim. A tall box anchored at the
-	// feet (origin) and rising to the chest -- so a ground-level shot still grazes
-	// its base while it covers the body, and its centre (where enemies aim) is the
-	// lower torso, only mildly raised so ground enemies still reach it. Everything
-	// lives on the one ground plane (world Y), so the box can't float off it.
-	hurtW       = 22.0 * core.Scale
-	hurtH       = 44.0 * core.Scale
-	hurtOffsetY = -hurtH / 2 // box bottom sits on the feet origin; centre at the waist
+	// swingZ is how high the swing box is DRAWN -- mid-body, where the art wants
+	// it. View-only, like every Z: the swing's logic is a flat patch of floor in
+	// front of the player's feet, which is what the top-down world can reason
+	// about. Nothing here decides what the swing can or can't reach.
+	swingZ = 0.35 * spriteH
 
 	walkFPS     = 8.0              // walk-cycle frames per second
 	walkMoveEps = 0.4 * core.Scale // per-frame position delta (world px) that counts as moving
@@ -232,6 +228,7 @@ type Player struct {
 	core.Health
 	core.Buffs
 	core.NetRole
+	core.Elevation // ground clearance + body height; see core/elevation.go
 
 	Stats Stats // mutable combat/movement profile (upgrades mutate this)
 
@@ -284,9 +281,10 @@ type Player struct {
 
 func New() *Player {
 	p := engine.InitNode(&Player{
-		Stats:    DefaultStats,
-		Health:   core.NewHealth(DefaultStats.MaxHP),
-		username: RandomUsername(),     // default; AdoptHero clears it for an unnamed new hero
+		Stats:  DefaultStats,
+		Health: core.NewHealth(DefaultStats.MaxHP),
+		// username is a default; AdoptHero clears it for an unnamed new hero.
+		username: RandomUsername(),
 		facing:   engine.Vector2{Y: 1}, // face down (toward camera) until aimed
 		inputFn:  keyboardInput,
 	})
@@ -298,27 +296,25 @@ func New() *Player {
 		return p.frames[faceDown][0]
 	})
 
-	// Scale the tall art down and seat its feet on the node origin (the feet box).
+	// Scale the tall art down, then seat its feet on the node origin. Seated once
+	// here, not per frame: the player's Z never changes today. A levitation buff
+	// would move it -- call core.SeatSprite from Update at that point.
 	if p.sprite != nil {
-		st := p.sprite.Transform()
-		st.Scale = engine.Vector2{X: spriteScale, Y: spriteScale}
-		st.Position = engine.Vector2{Y: spriteYOffset}
+		p.sprite.Transform().Scale = engine.Vector2{X: spriteScale, Y: spriteScale}
+		core.SeatSprite(p.sprite, artH, p.Z)
 	}
 
-	// Torso hurtbox: a detect-only region routing hits to the player, raised onto
-	// the chest so a shot lands on the body rather than the little feet box. Its
-	// layer drops to 0 while dead or invulnerable -- that (not a Health check) is
-	// how the player's i-frames work: an invulnerable player is simply absent from
-	// the collision world, so no hit reaches it (safe because the 1s window
-	// outlasts any swing overlapping it).
-	hurt := core.NewHurtbox(
-		p,
-		engine.RectShape{HalfWidth: hurtW / 2, HalfHeight: hurtH / 2},
-		core.LayerPlayerHurt,
-		func() bool { return !p.IsDead() && !p.Invulnerable() },
-	)
-	hurt.Transform().Position = engine.Vector2{Y: hurtOffsetY}
-	p.AddChild(hurt)
+	// One detect-only hurtbox, routing to the player and dropping out of collision
+	// while dead or invulnerable -- that (not a Health check) is how the player's
+	// i-frames work: an invulnerable player is simply absent from the collision
+	// world, so no hit reaches it (safe because the 1s window outlasts any swing
+	// overlapping it).
+	//
+	// It shares the body's own footprint shape, because in a flat top-down world
+	// they ARE the same patch of floor. It exists only to carry a second Layer,
+	// not a second geometry.
+	invulnGate := func() bool { return !p.IsDead() && !p.Invulnerable() }
+	p.AddChild(core.NewHurtbox(p, p.Shape(), core.LayerPlayerHurt, invulnGate))
 
 	// A torch the player always carries: a warm glow that follows them. It only
 	// shows where a scene has an engine.LightLayer (the dim forest); in the lit
@@ -353,7 +349,8 @@ func NewNet(local bool) *Player {
 
 // EachReflection implements core.Reflective: the player's current walk frame at
 // the sprite's world transform and opacity (so i-frame flashes dim the mirror
-// too). No-op on a headless server, which has no sprite.
+// too). Lift is the ground clearance, so a levitating player's reflection
+// detaches from their feet. No-op on a headless server, which has no sprite.
 func (p *Player) EachReflection(emit func(core.Reflection)) {
 	if p.sprite == nil {
 		return
@@ -363,19 +360,17 @@ func (p *Player) EachReflection(emit func(core.Reflection)) {
 		Image:     p.sprite.Image,
 		Transform: p.sprite.GlobalTransform(),
 		Alpha:     p.sprite.Alpha,
+		Lift:      p.Z,
 	})
 }
 
-// Center is the player's visual mid-body in world space (the node origin is the
-// feet). The camera frames this so the character sits centred, not its feet.
+// Center is the player's visual mid-body in world space -- a VIEW-only read (the
+// camera frames it so the character sits centred, not their feet). Gameplay never
+// calls this: enemies steer at the ground position like the flat top-down world
+// they live in, and height is settled by core.Elevation, not by aiming at a
+// different point in Y.
 func (p *Player) Center() engine.Vector2 {
-	return p.Transform().Position.Add(engine.Vector2{Y: spriteYOffset})
-}
-
-// AimPoint is the torso point enemies target and measure contact against, so
-// they home on the body rather than the feet collision box.
-func (p *Player) AimPoint() engine.Vector2 {
-	return p.Transform().Position.Add(engine.Vector2{Y: hurtOffsetY})
+	return p.Transform().Position.Add(engine.Vector2{Y: -(spriteH/2 + p.Z)})
 }
 
 // SetInput points the controller at a custom intent source (the server feeds
@@ -433,18 +428,22 @@ func (p *Player) Identity() core.PlayerIdentity { return p.identity }
 // SetIdentity binds the player to its persistent hero; server-side only.
 func (p *Player) SetIdentity(id core.PlayerIdentity) { p.identity = id }
 
+// Shape is the ground footprint: one square, used as the physics body AND the
+// hurtbox. See footprint.
 func (p *Player) Shape() engine.Shape {
-	return engine.RectShape{HalfWidth: footprintW / 2, HalfHeight: footprintH / 2}
+	return engine.RectShape{HalfWidth: footprint / 2, HalfHeight: footprint / 2}
 }
 
-// Shadow sizes the ground shadow from the body width; the node origin already
-// sits at the feet, so no offset. A ghost (dead) casts none -- it's a spirit.
-func (p *Player) Shadow() (width, footOffset float64) {
+// Shadow sizes the ground shadow from the footprint. It centres on the origin
+// for free (the origin IS the ground point), so a levitating player's shadow
+// stays on the floor while the sprite rises. A ghost (dead) casts none -- it's a
+// spirit.
+func (p *Player) Shadow() float64 {
 	if p.IsDead() {
-		return 0, 0
+		return 0
 	}
 
-	return footprintW, footprintH / 2
+	return footprint
 }
 
 // Layer drops to 0 once dead so the ghost is untargetable -- enemies and shots
@@ -704,7 +703,9 @@ func (p *Player) Draw(screen *ebiten.Image) {
 	s := core.UIScale(float64(screen.Bounds().Dy()))
 	gt := p.GlobalTransform()
 	width := engine.TextWidth(p.username)
-	topOfBody := gt.Position.Y - spriteH*gt.Scale.Y // origin is the feet; head ~spriteH up
+	// Origin is the feet, so the head is the body height up -- plus the ground
+	// clearance, so the name rides a levitating player instead of staying behind.
+	topOfBody := gt.Position.Y - (spriteH+p.Z)*gt.Scale.Y
 
 	engine.DrawText(screen, p.username, engine.TextOptions{
 		X:     gt.Position.X - width/2,
@@ -840,14 +841,15 @@ func (p *Player) attack() {
 		Life:   swingLife,
 		Tint:   swingTint,
 		Server: p.IsServer(),
+
+		// Draw the swing at mid-body, riding the player's own elevation so a
+		// levitating player's swing rises with them. View-only (see swingZ).
+		Z: p.Z + swingZ,
 	})
-	// Swing from the torso, not the feet origin: raise the local spawn to the
-	// hurtbox height, then reach out along facing. (hb is a child of the player.)
-	hb.Transform().Position = engine.Vector2{
-		Y: hurtOffsetY,
-	}.Add(
-		aim.Scale(p.Stats.AttackReach),
-	)
+
+	// Reach out along the facing FROM THE GROUND ORIGIN -- a flat, top-down offset,
+	// no chest fudge in Y. (hb is a child of the player, so it rides them.)
+	hb.Transform().Position = aim.Scale(p.Stats.AttackReach)
 
 	p.QueueAddChild(hb)
 }
@@ -954,7 +956,9 @@ func (p *Player) updateBlink() {
 	p.sprite.Alpha = blinkMin + (1-blinkMin)*wave
 }
 
-// The player's torso hurtbox is a core.Hurtbox attached in New (see there): a
-// detect-only region raised onto the chest that routes hits to the player. It is
-// separate from the player Body because a Collidable has one Shape and the body's
-// is the feet (walls, doors, enemy push-out).
+// The player's hurtbox is a core.Hurtbox attached in New (see there): a
+// detect-only region sharing the body's own ground footprint, which routes hits
+// to the player. It exists only because a Collidable has ONE Layer, and the body
+// needs LayerPlayer (walls, doors, enemy push-out) while attacks look for
+// LayerPlayerHurt -- not because the two occupy different space. They don't:
+// height, not geometry, is what decides whether an attack connects.

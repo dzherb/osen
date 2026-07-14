@@ -85,6 +85,10 @@ const (
 	// (the tail eats the right ~40% of the frame) -- shift the sprite the
 	// other way so the body, not the tail, lands on the hitbox/hurtbox.
 	ratBodyOffsetX = 31.0
+
+	// ratArtH is the source height of every rat frame (all are 221x90) -- what the
+	// chassis seats on the ground origin (core.SeatSprite).
+	ratArtH = 90.0
 )
 
 // viewRunning is Rat's own wire-synced view bucket, one past the shared
@@ -116,7 +120,9 @@ func (ratChase) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.AimPoint().Sub(e.Transform().Position)
+	// Steer at the target on the GROUND -- every enemy does, low or tall. A rat
+	// being short is a drawing fact, not a steering one (see core/elevation.go).
+	to := target.Transform().Position.Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), e.Stats.Speed)
 	// Contact damage handled by the contact hitbox (syncContact).
 
@@ -149,7 +155,7 @@ func (ratRun) Update(e *Enemy, dt float64) core.State[*Enemy] {
 		return stateEnemyWander
 	}
 
-	to := target.AimPoint().Sub(e.Transform().Position)
+	to := target.Transform().Position.Sub(e.Transform().Position)
 	e.steer(core.Normalize(to), ratRunSpeed)
 	// Contact damage handled by the contact hitbox (syncContact).
 

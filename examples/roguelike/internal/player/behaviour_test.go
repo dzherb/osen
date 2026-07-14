@@ -260,10 +260,12 @@ func TestAttackSpawnsHitboxInFacing(t *testing.T) { //nolint:paralleltest
 		}
 	}
 
-	// Swing reaches out along facing (right => +X), raised to the torso.
+	// The swing reaches out along the facing (right => +X) as a FLAT top-down
+	// offset from the player's ground origin. No chest fudge in Y: height is
+	// core.Elevation's job now, and it's what lifts the box on screen instead.
 	pos := hb.Transform().Position
 	assert.Positive(t, pos.X, "swing spawns ahead in the facing direction")
-	assert.Equal(t, hurtOffsetY, pos.Y, "swing rises to the torso, not the feet")
+	assert.Zero(t, pos.Y, "swing spawns on the ground plane, not at a faked-up chest Y")
 }
 
 func TestAttackRespectsCooldown(t *testing.T) { //nolint:paralleltest
@@ -375,13 +377,34 @@ func TestEnterRoomResets(t *testing.T) { //nolint:paralleltest
 	assert.False(t, p.CanUseDoor(), "door cooldown is open right after entering")
 }
 
-func TestAimPointAndCenter(t *testing.T) {
+// TestGroundOrigin pins the ground-origin rule (core/elevation.go): the player's
+// position IS their feet. No hidden body-centre offset anywhere in gameplay --
+// that fudge is what made hitboxes and hurtboxes drift out of the top-down world
+// in the first place.
+func TestGroundOrigin(t *testing.T) {
 	t.Parallel()
 
 	p := New()
 	p.Transform().Position = engine.Vector2{X: 100, Y: 200}
 
-	// AimPoint rises to the torso; the feet origin stays at the position.
-	assert.Equal(t, engine.Vector2{X: 100, Y: 200 + hurtOffsetY}, p.AimPoint())
-	assert.Equal(t, engine.Vector2{X: 100, Y: 200 + spriteYOffset}, p.Center())
+	// Center is a VIEW-only read (the camera frames it); nothing in gameplay
+	// steers at it.
+	assert.Equal(t, engine.Vector2{X: 100, Y: 200 - spriteH/2}, p.Center())
+}
+
+// TestElevationNeverMovesTheFootprint is the levitation case, exercised before
+// the buff exists: raising Z lifts the drawn body and the camera framing, and
+// leaves the collision footprint exactly where it was. The floor is still the
+// floor.
+func TestElevationNeverMovesTheFootprint(t *testing.T) {
+	t.Parallel()
+
+	p := New()
+	p.Transform().Position = engine.Vector2{X: 100, Y: 200}
+	p.Z = 60
+
+	assert.Equal(t, engine.Vector2{X: 100, Y: 200}, p.Transform().Position,
+		"elevation must never move the body's ground footprint")
+	assert.Equal(t, engine.Vector2{X: 100, Y: 200 - spriteH/2 - 60}, p.Center(),
+		"the camera frames the body where it is drawn")
 }

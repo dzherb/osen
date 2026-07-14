@@ -16,7 +16,7 @@ const (
 	LayerPlayerHit  uint32 = 1 << 3 // a player's swing hitbox (detect-only)
 	LayerDoor       uint32 = 1 << 4 // room-transition trigger (detect-only, player-only)
 	LayerEnemyShot  uint32 = 1 << 5 // enemy projectile (hits players and walls)
-	LayerPlayerHurt uint32 = 1 << 6 // a player's torso hurtbox: what enemy hits damage (detect-only)
+	LayerPlayerHurt uint32 = 1 << 6 // a player's hurtbox: what any attack lands on (detect-only)
 	LayerEnemyHurt  uint32 = 1 << 7 // an enemy's hurtbox: what player swings damage (detect-only)
 	LayerEnemyHit   uint32 = 1 << 8 // an enemy's contact/melee hitbox (detect-only)
 	LayerPickup     uint32 = 1 << 9 // a dropped item: pushes other pickups, stops at walls

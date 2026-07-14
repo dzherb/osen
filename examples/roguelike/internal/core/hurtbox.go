@@ -1,12 +1,18 @@
 package core
 
-import "osen/engine"
+import (
+	"osen/engine"
+)
 
 // Hurtbox is the mirror of Hitbox: a detect-only collision region that receives
 // a Hit and routes it to its owner. Use one when an entity's hit area differs
-// from its physics body -- a player whose feet box handles walls but whose torso
-// should take the shot, or a boss with separate weak points. An entity whose
-// body already IS its hit area can just implement Hittable directly and skip it.
+// from its physics body -- a boss with separate weak points, or anything whose
+// hittable footprint isn't the one the physics uses. An entity whose body
+// already IS its hit area can just implement Hittable directly and skip it.
+//
+// Bodies do NOT reshape or reposition a hurtbox to fake height: it is the same
+// flat ground footprint as the body (see the ground-origin rule in elevation.go).
+// Height is a drawing concern, and a hurtbox draws nothing.
 //
 // A Hurtbox is itself a Hittable, so a Hitbox delivers to it exactly like any
 // other target and never needs to know a Hurtbox is in play -- TakeHit forwards
@@ -18,7 +24,7 @@ type Hurtbox struct {
 	target Hittable
 	shape  engine.Shape
 	layer  uint32
-	active func() bool // false => box leaves collision (death, i-frames); nil => always on
+	active func() bool // false => box leaves collision; nil => always on
 }
 
 // NewHurtbox builds a hit region on the given layer that routes hits to target.
@@ -27,7 +33,12 @@ type Hurtbox struct {
 // hit can land -- that IS the i-frame implementation for owners with a long
 // enough window (see the note on Layer). Pass nil for always-on.
 func NewHurtbox(target Hittable, shape engine.Shape, layer uint32, active func() bool) *Hurtbox {
-	h := engine.InitNode(&Hurtbox{target: target, shape: shape, layer: layer, active: active})
+	h := engine.InitNode(&Hurtbox{
+		target: target,
+		shape:  shape,
+		layer:  layer,
+		active: active,
+	})
 	h.SetName("Hurtbox")
 
 	return h
