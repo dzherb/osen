@@ -424,6 +424,7 @@ func bindMenu() {
 	engine.Bind("ui_accept", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter, ebiten.KeySpace}})
 	engine.Bind("chat", engine.Binding{Keys: []ebiten.Key{ebiten.KeyEnter}})
 	engine.Bind("debug", engine.Binding{Keys: []ebiten.Key{ebiten.KeyF3}})
+	engine.Bind("debug-shapes", engine.Binding{Keys: []ebiten.Key{ebiten.KeyF4}})
 	engine.Bind("menu_up", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowUp, ebiten.KeyW}})
 	engine.Bind("menu_down", engine.Binding{Keys: []ebiten.Key{ebiten.KeyArrowDown, ebiten.KeyS}})
 	engine.Bind("zoom_in", engine.Binding{Keys: []ebiten.Key{ebiten.KeyE}})

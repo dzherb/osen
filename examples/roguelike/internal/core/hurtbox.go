@@ -1,6 +1,8 @@
 package core
 
 import (
+	"image/color"
+
 	"osen/engine"
 )
 
@@ -46,6 +48,9 @@ func NewHurtbox(target Hittable, shape engine.Shape, layer uint32, active func()
 
 func (h *Hurtbox) Shape() engine.Shape { return h.shape }
 func (h *Hurtbox) Mask() uint32        { return 0 } // detect-only: it is hit, it never hits
+
+// DebugShapeColor marks a Hurtbox green in the F4 debug overlay.
+func (h *Hurtbox) DebugShapeColor() color.Color { return color.RGBA{G: 220, A: 255} }
 
 // Layer drops to 0 when inactive, so an invulnerable or dead owner is simply
 // absent from the collision world. Zeroing the layer during i-frames is only

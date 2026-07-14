@@ -71,6 +71,9 @@ func (h *Hitbox) SetHit(hit Hit) { h.p.Hit = hit }
 
 func (h *Hitbox) Shape() engine.Shape { return h.p.Shape }
 
+// DebugShapeColor marks a Hitbox red in the F4 debug overlay.
+func (h *Hitbox) DebugShapeColor() color.Color { return color.RGBA{R: 220, A: 255} }
+
 // Layer/Mask collapse to 0 while inactive, so an inert copy is simply absent from
 // the collision world -- no overlaps, nothing to resolve.
 func (h *Hitbox) Layer() uint32 {

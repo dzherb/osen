@@ -76,6 +76,10 @@ func (m *PauseMenu) Update(float64) {
 		m.eng.Debug = !m.eng.Debug
 	}
 
+	if engine.IsActionJustPressed("debug-shapes") {
+		m.eng.DebugShapes = !m.eng.DebugShapes
+	}
+
 	if m.settings != nil {
 		m.settings.Update()
 

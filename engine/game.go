@@ -42,6 +42,10 @@ type Engine struct {
 	//	if engine.IsActionJustPressed("debug") { e.Debug = !e.Debug }
 	Debug bool
 
+	// DebugShapes draws every Collidable's outline each frame (see
+	// DebugShapeColorer). Off by default; toggle it like Debug.
+	DebugShapes bool
+
 	ScreenWidth, ScreenHeight int
 
 	startTime time.Time
@@ -129,6 +133,10 @@ func (e *Engine) Draw(screen *ebiten.Image) {
 			e.drawDebug(screen)
 		}
 
+		if e.DebugShapes {
+			e.drawDebugShapes(screen)
+		}
+
 		return
 	}
 
@@ -147,6 +155,10 @@ func (e *Engine) Draw(screen *ebiten.Image) {
 	// land where the nodes drew), then the world cache is restored for logic.
 	if e.Debug {
 		e.drawDebug(screen)
+	}
+
+	if e.DebugShapes {
+		e.drawDebugShapes(screen)
 	}
 
 	refreshTransforms(e.Scenes.Root, NewTransform())

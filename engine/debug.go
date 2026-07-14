@@ -8,7 +8,18 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 )
+
+// shapeStrokeWidth is the outline thickness for Engine.DebugShapes.
+const shapeStrokeWidth = 1.5
+
+const defaultShapeGray = 200 // RGB channel value of defaultShapeColor
+
+// defaultShapeColor outlines a Collidable with no DebugShapeColorer.
+var defaultShapeColor color.Color = color.RGBA{ //nolint:gochecknoglobals
+	R: defaultShapeGray, G: defaultShapeGray, B: defaultShapeGray, A: 255, //nolint:mnd
+}
 
 // Debug overlay layout: labels that land on the same screen point stack one
 // line down each (a child at local origin draws right on its parent), and every
@@ -27,6 +38,16 @@ const (
 //	func (p *Player) DebugInfo() string { return fmt.Sprintf("Player HP:%d", p.HP) }
 type DebugInfoer interface {
 	DebugInfo() string
+}
+
+// DebugShapeColorer is DebugInfoer's counterpart for Engine.DebugShapes: a
+// Collidable implementing it picks its own outline colour instead of
+// defaultShapeColor. The engine has no notion of "hitbox" vs "hurtbox" --
+// that's for the game's own node types to decide:
+//
+//	func (h *Hitbox) DebugShapeColor() color.Color { return color.RGBA{R: 220, A: 255} }
+type DebugShapeColorer interface {
+	DebugShapeColor() color.Color
 }
 
 // debugBox is the 1x1 translucent-dark texture stretched behind each label. It
@@ -70,6 +91,45 @@ func (e *Engine) drawDebug(screen *ebiten.Image) {
 
 	drawDebugText(screen, fmt.Sprintf("FPS %.0f  TPS %.0f",
 		ebiten.ActualFPS(), ebiten.ActualTPS()), 4, 4) //nolint:mnd
+}
+
+// drawDebugShapes outlines every Collidable using toSAT -- the same
+// world-space proxy satOverlap tests against, so a rotated RectShape draws as
+// its true parallelogram, not the axis-aligned AABB.
+func (e *Engine) drawDebugShapes(screen *ebiten.Image) {
+	walk(e.Scenes.Root, func(n Node) {
+		c, ok := n.(Collidable)
+		if !ok {
+			return
+		}
+
+		clr := defaultShapeColor
+		if dc, ok := n.(DebugShapeColorer); ok {
+			clr = dc.DebugShapeColor()
+		}
+
+		drawShapeOutline(screen, toSAT(c), clr)
+	})
+}
+
+// drawShapeOutline strokes a satShape: a circle, or a polygon's 4 edges.
+func drawShapeOutline(screen *ebiten.Image, s satShape, clr color.Color) {
+	if s.circle {
+		vector.StrokeCircle(
+			screen, float32(s.center.X), float32(s.center.Y), float32(s.radius),
+			shapeStrokeWidth, clr, true,
+		)
+
+		return
+	}
+
+	for i, p := range s.pts {
+		next := s.pts[(i+1)%len(s.pts)]
+		vector.StrokeLine(
+			screen, float32(p.X), float32(p.Y), float32(next.X), float32(next.Y),
+			shapeStrokeWidth, clr, true,
+		)
+	}
 }
 
 // drawDebugText draws s at (x,y) over a translucent box sized to the text, so
