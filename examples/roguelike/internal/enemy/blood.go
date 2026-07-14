@@ -145,8 +145,9 @@ func (b *BloodBurst) EachReflection(emit func(core.Reflection)) {
 				},
 				Scale: gt.Scale,
 			},
-			Alpha: p.life / bloodLife,
-			Lift:  bloodLift,
+			Origin: engine.CenterOrigin(img),
+			Alpha:  p.life / bloodLife,
+			Lift:   bloodLift,
 		})
 	}
 }

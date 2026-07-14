@@ -65,7 +65,20 @@ const (
 	flickerHz2     = 13.0
 	secondHarmonic = 0.5 // weight of the second sine in the flicker sum
 	flickerNorm    = 1.5 // normalises the two summed sines back to ~[-1,1]
+
+	// The fire's ground point in SOURCE PIXELS (every frame is 117x208, see
+	// engine.Sprite.Origin): centred across, and low -- down among the logs, not
+	// in the middle of the flame -- so the fire stands on the floor and depth-sorts
+	// against players by where its base is, not by where its tallest lick reaches.
+	// A few px above the bottom edge tucks the logs into the ground.
+	campfireOriginX = 117.0 / 2
+	campfireOriginY = 190.0
 )
+
+// campfireOrigin is the base of the fire in frame pixels.
+func campfireOrigin() engine.Vector2 {
+	return engine.Vector2{X: campfireOriginX, Y: campfireOriginY}
+}
 
 // NewCampfire places a flickering campfire (sprite + light) at localPos
 // within its parent.
@@ -78,7 +91,7 @@ func NewCampfire(localPos engine.Vector2) *Campfire {
 
 	c.AddChild(c.light)
 
-	core.AttachAnimatedSprite(
+	fire := core.AttachAnimatedSprite(
 		c,
 		func() []*ebiten.Image {
 			if campfireFrames == nil {
@@ -88,14 +101,8 @@ func NewCampfire(localPos engine.Vector2) *Campfire {
 				img4 := engine.MustLoadImage(campfireAssets, "assets/campfire4.png")
 				img5 := engine.MustLoadImage(campfireAssets, "assets/campfire5.png")
 				campfireFrames = []*ebiten.Image{
-					img1,
-					img2,
-					img3,
-					img4,
-					img5,
-					img4,
-					img3,
-					img2,
+					img1, img2, img3, img4, img5,
+					img4, img3, img2,
 				}
 			}
 
@@ -103,6 +110,10 @@ func NewCampfire(localPos engine.Vector2) *Campfire {
 		},
 		8,
 	)
+	// Every frame shares the one origin, so seating it once is enough.
+	if fire != nil {
+		core.SeatSprite(&fire.Sprite, campfireOrigin(), 0)
+	}
 
 	return c
 }

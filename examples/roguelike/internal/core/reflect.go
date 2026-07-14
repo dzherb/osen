@@ -7,12 +7,14 @@ import (
 )
 
 // Reflection is one mirrorable visual piece: an image, its world (global)
-// transform, opacity, and how far it floats above the floor. Lift > 0 mirrors
-// the piece about a ground line below the sprite (for flying things like a
-// projectile); 0 mirrors about the sprite's bottom edge (a grounded body).
+// transform, the origin it is drawn about, opacity, and how far it floats above
+// the floor. The mirror line is the image's bottom edge (found from the origin,
+// so art already standing on its own ground point mirrors about it) pushed a
+// further Lift down, so a flying thing's reflection detaches from it.
 type Reflection struct {
 	Image     *ebiten.Image
 	Transform engine.Transform
+	Origin    engine.Vector2 // as engine.Sprite.Origin, in image px; pass the sprite's own
 	Alpha     float64
 	Lift      float64
 }

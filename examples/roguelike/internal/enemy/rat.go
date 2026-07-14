@@ -81,15 +81,17 @@ const (
 	// state itself (see viewRunning below).
 	ratMoveEps = 1.5
 
-	// The art's geometric centre sits this far right of the rat's actual body
-	// (the tail eats the right ~40% of the frame) -- shift the sprite the
-	// other way so the body, not the tail, lands on the hitbox/hurtbox.
-	ratBodyOffsetX = 31.0
-
-	// ratArtH is the source height of every rat frame (all are 221x90) -- what the
-	// chassis seats on the ground origin (core.SeatSprite).
-	ratArtH = 90.0
+	// The rat's ground point in SOURCE PIXELS (every frame is 221x90): the tail
+	// eats the right ~40% of the frame, so the body -- not the geometric centre --
+	// has to land on the hitbox/hurtbox, which puts the origin 31px left of the
+	// middle. Mirroring is Scale.X = -1, which flips about the origin, so one pair
+	// of numbers covers both facings.
+	ratOriginX = 221.0/2 - 31.0
+	ratOriginY = 86.0
 )
+
+// ratOrigin stands the body (not the tail, not the frame) on the ground point.
+func ratOrigin() engine.Vector2 { return engine.Vector2{X: ratOriginX, Y: ratOriginY} }
 
 // viewRunning is Rat's own wire-synced view bucket, one past the shared
 // wander/alert/dead three in enemy.go. stateRatRun reports it via ViewState
@@ -205,7 +207,10 @@ func (rv *ratView) UpdateView(e *Enemy, dt float64) {
 		if e.shownState != viewDead {
 			e.shownState = viewDead
 			e.sprite.Image = e.imgDead
-			e.SetZIndex(core.ZCorpse) // client corpses sink behind living bodies too
+			e.sprite.Origin = engine.BottomOrigin(e.imgDead)
+			e.SetZIndex(
+				core.ZCorpse,
+			) // client corpses sink behind living bodies too
 		}
 
 		return
@@ -235,11 +240,14 @@ func (rv *ratView) UpdateView(e *Enemy, dt float64) {
 		e.sprite.Image = frames.idle
 	}
 
-	st := e.sprite.Transform()
+	// Mirror for the facing: the origin is inside the body, so a flipped rat keeps
+	// its body on the ground point with no counter-offset.
+	e.sprite.Origin = ratOrigin()
+
 	if rv.facingLeft {
-		st.Scale.X, st.Position.X = 1, ratBodyOffsetX
+		e.sprite.Transform().Scale.X = 1
 	} else {
-		st.Scale.X, st.Position.X = -1, -ratBodyOffsetX
+		e.sprite.Transform().Scale.X = -1
 	}
 }
 

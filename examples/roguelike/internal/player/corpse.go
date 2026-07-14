@@ -77,6 +77,7 @@ func (c *Corpse) EachReflection(emit func(core.Reflection)) {
 	emit(core.Reflection{
 		Image:     c.sprite.Image,
 		Transform: c.sprite.GlobalTransform(),
+		Origin:    c.sprite.Origin,
 		Alpha:     c.sprite.Alpha,
 		Lift:      corpseReflectLift,
 	})

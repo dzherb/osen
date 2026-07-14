@@ -59,7 +59,11 @@ func newProjectile(pos, vel engine.Vector2) *Projectile {
 	p.SetName("Projectile")
 
 	p.sprite = core.AttachSprite(p, projectileImage)
-	core.SeatSprite(p.sprite, shotSize, p.Z) // draw it up in the air, over its own shadow
+	if p.sprite != nil {
+		// Up in the air, over its own shadow: the shot's block stands on the middle
+		// of its bottom edge, like every placeholder square.
+		core.SeatSprite(p.sprite, engine.BottomOrigin(p.sprite.Image), p.Z)
+	}
 
 	return p
 }
@@ -84,6 +88,7 @@ func (p *Projectile) EachReflection(emit func(core.Reflection)) {
 	emit(core.Reflection{
 		Image:     p.sprite.Image,
 		Transform: p.sprite.GlobalTransform(),
+		Origin:    p.sprite.Origin,
 		Alpha:     p.sprite.Alpha,
 		Lift:      p.Z,
 	})

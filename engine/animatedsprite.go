@@ -29,6 +29,7 @@ func NewAnimatedSprite(frames []*ebiten.Image, fps float64) *AnimatedSprite {
 
 	if len(frames) > 0 {
 		a.Image = frames[0]
+		a.Origin = CenterOrigin(a.Image) // frames share one origin; set Origin to move it
 	}
 
 	return InitNode(a)

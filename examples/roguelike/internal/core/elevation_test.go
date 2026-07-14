@@ -9,28 +9,33 @@ import (
 	"osen/engine"
 )
 
-// TestSeatSprite pins the one formula that maps the ground-origin rule onto the
-// art: a centre-pivoted sprite is pushed up half its drawn height so its bottom
-// edge lands on the origin, then lifted by the elevation.
+// TestSeatSprite pins the ground-origin rule as it now meets the art: the sprite
+// origin (the image PIXEL standing on the node's ground point) does the seating,
+// and the sprite's local position carries nothing but the elevation.
 func TestSeatSprite(t *testing.T) {
 	t.Parallel()
 
 	s := engine.NewSprite(nil)
+	feet := engine.Vector2{X: 57, Y: 310} // 114x310 art, standing on its bottom edge
 
-	SeatSprite(s, 300, 0)
-	assert.InDelta(t, -150.0, s.Transform().Position.Y, 1e-9, "feet on the ground origin")
+	SeatSprite(s, feet, 0)
+	assert.Equal(t, feet, s.Origin, "art stands on the pixel the game named")
+	assert.InDelta(t, 0.0, s.Transform().Position.Y, 1e-9, "on the ground point")
 
-	SeatSprite(s, 300, 40)
-	assert.InDelta(t, -190.0, s.Transform().Position.Y, 1e-9, "elevation lifts it further")
+	SeatSprite(s, feet, 40)
+	assert.InDelta(t, -40.0, s.Transform().Position.Y, 1e-9, "elevation lifts it")
 
-	// The sprite's own draw scale maps art pixels to world units, so halving the
-	// scale halves the seat -- re-drawing art at another resolution needs no
-	// change here.
+	// Art whose ground point sits a bit above its bottom edge (feet sunk into the
+	// floor) is a different origin and nothing else -- no draw-scale or art-height
+	// math to keep in sync.
+	sunk := engine.Vector2{X: 57, Y: 288}
 	s.Transform().Scale = engine.Vector2{X: 0.5, Y: 0.5}
-	SeatSprite(s, 300, 0)
-	assert.InDelta(t, -75.0, s.Transform().Position.Y, 1e-9, "seat follows the draw scale")
+	SeatSprite(s, sunk, 0)
+	assert.Equal(t, sunk, s.Origin)
+	assert.InDelta(t, 0.0, s.Transform().Position.Y, 1e-9, "seat is scale-independent")
 
-	require.NotPanics(t, func() { SeatSprite(nil, 300, 0) }, "headless server: no sprite to seat")
+	require.NotPanics(t, func() { SeatSprite(nil, feet, 0) },
+		"headless server: no sprite to seat")
 }
 
 // elevatedBody is a body that owns an Elevation, like a real Player or Enemy.
@@ -50,17 +55,19 @@ func TestElevationIsViewOnly(t *testing.T) {
 	b := engine.InitNode(&elevatedBody{})
 	b.Transform().Position = engine.Vector2{X: 100, Y: 200}
 
+	feet := engine.Vector2{X: 57, Y: 310}
+
 	sprite := engine.NewSprite(nil)
 	b.AddChild(sprite)
-	SeatSprite(sprite, 300, b.Z)
+	SeatSprite(sprite, feet, b.Z)
 
 	assert.Zero(t, b.Z, "a new body stands on the floor")
 
 	b.Z = 60 // levitate
-	SeatSprite(sprite, 300, b.Z)
+	SeatSprite(sprite, feet, b.Z)
 
 	assert.Equal(t, engine.Vector2{X: 100, Y: 200}, b.Transform().Position,
 		"elevation must never move the body's ground footprint -- collision is flat")
-	assert.InDelta(t, -210.0, sprite.Transform().Position.Y, 1e-9,
+	assert.InDelta(t, -60.0, sprite.Transform().Position.Y, 1e-9,
 		"only the drawn sprite rises")
 }

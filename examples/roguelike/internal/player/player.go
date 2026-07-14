@@ -15,9 +15,9 @@ import (
 
 // Player geometry. The art is a tall side-view character in a top-down world
 // (Stardew/Isaac style), so the ground-origin rule in core/elevation.go applies:
-// the node's origin is the player's FEET, the sprite is a child seated so its
-// bottom edge lands there, and the collision footprint is the flat patch of
-// floor the player stands on -- a square, like everything else in this world.
+// the node's origin is the player's ground point, the sprite is a child seated
+// on it by its pivot, and the collision footprint is the flat patch of floor the
+// player stands on -- a square, like everything else in this world.
 const (
 	artH = 310.0 // source sprite height (all frames are 114x310)
 
@@ -27,13 +27,23 @@ const (
 	spriteH     = 310.0
 	spriteScale = spriteH / artH
 
+	// The art's ground point, in SOURCE PIXELS from the top-left of a frame (see
+	// engine.Sprite.Origin) -- a GameMaker-style sprite origin, hardcoded here
+	// until the art files can carry their own. The bottom edge would be y=310
+	// (feet dead-centre on the node origin); sitting a bit above it sinks the
+	// feet slightly INTO the floor and lifts the origin -- and with it the
+	// footprint/hurtbox square centred on it -- to the ankles, which is where the
+	// F4 overlay wants to see it. Pure feel: nudge originY, nothing else moves.
+	originX = 57.0  // 114 wide, centred
+	originY = 300.0 // ~22px up from the soles
+
 	// Ground footprint: the square of floor the player occupies, centred on the
 	// origin. It is a SQUARE, not the old short "feet" rectangle, because the
 	// simulation is a flat top-down world -- Y is north, not up, so there is no
 	// reason for the body to be thinner north-south than east-west. This one
 	// shape is both the physics body (walls, doors, enemy push-out) and the
 	// hurtbox -- they are the same patch of floor, and only the Layer differs.
-	footprint = 24.0 * core.Scale
+	footprint = 20.0 * core.Scale
 
 	// swingZ is how high the swing box is DRAWN -- mid-body, where the art wants
 	// it. View-only, like every Z: the swing's logic is a flat patch of floor in
@@ -61,6 +71,9 @@ const (
 	swingW, swingH = 44.0 * core.Scale, 44.0 * core.Scale
 	swingLife      = 0.15
 )
+
+// spriteOrigin is the art's ground point in image pixels.
+func spriteOrigin() engine.Vector2 { return engine.Vector2{X: originX, Y: originY} }
 
 // swingTint is the translucent yellow of the swing hitbox. ponytail: one flat
 // rect, no animation -- swap for a swing-arc sprite when art exists.
@@ -296,12 +309,13 @@ func New() *Player {
 		return p.frames[faceDown][0]
 	})
 
-	// Scale the tall art down, then seat its feet on the node origin. Seated once
-	// here, not per frame: the player's Z never changes today. A levitation buff
-	// would move it -- call core.SeatSprite from Update at that point.
+	// Scale the tall art down, then seat it on the node origin by its pivot.
+	// Seated once here, not per frame: the player's Z never changes today. A
+	// levitation buff would move it -- call core.SeatSprite from Update at that
+	// point.
 	if p.sprite != nil {
 		p.sprite.Transform().Scale = engine.Vector2{X: spriteScale, Y: spriteScale}
-		core.SeatSprite(p.sprite, artH, p.Z)
+		core.SeatSprite(p.sprite, spriteOrigin(), p.Z)
 	}
 
 	// One detect-only hurtbox, routing to the player and dropping out of collision
@@ -359,6 +373,7 @@ func (p *Player) EachReflection(emit func(core.Reflection)) {
 	emit(core.Reflection{
 		Image:     p.sprite.Image,
 		Transform: p.sprite.GlobalTransform(),
+		Origin:    p.sprite.Origin,
 		Alpha:     p.sprite.Alpha,
 		Lift:      p.Z,
 	})

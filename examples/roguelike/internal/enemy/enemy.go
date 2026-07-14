@@ -65,10 +65,6 @@ type Enemy struct {
 
 	Stats Stats
 
-	// artH is the source height of this kind's sprite art, so the chassis can seat
-	// it on the ground origin (core.SeatSprite) without knowing what it draws.
-	artH float64
-
 	fsm   core.Machine[*Enemy]
 	kbVel engine.Vector2
 	room  engine.Node // which room this enemy belongs to (world.*Room, opaque here)
@@ -127,7 +123,6 @@ func New(k Kind) *Enemy {
 	e := engine.InitNode(&Enemy{
 		Stats:         k.Stats,
 		Health:        core.NewHealth(k.Stats.MaxHP),
-		artH:          k.ArtH,
 		kind:          k.Tag,
 		aggro:         k.Aggro,
 		freezeOnDeath: k.FreezeOnDeath,
@@ -146,7 +141,10 @@ func New(k Kind) *Enemy {
 
 		e.sprite = engine.NewSprite(e.imgIdle)
 		e.AddChild(e.sprite)
-		core.SeatSprite(e.sprite, e.artH, e.Z) // stand the art on the ground origin
+		// Stand the art on the ground point: the placeholder block is a square that
+		// sits on the floor, so the middle of its bottom edge IS the origin. A kind
+		// with real art (Rat) re-origins its own sprite in UpdateView.
+		core.SeatSprite(e.sprite, engine.BottomOrigin(e.imgIdle), e.Z)
 	}
 
 	// Hurt area: a detect-only region a player swing lands on (LayerEnemyHurt),
@@ -197,6 +195,7 @@ func (e *Enemy) EachReflection(emit func(core.Reflection)) {
 	emit(core.Reflection{
 		Image:     e.sprite.Image,
 		Transform: e.sprite.GlobalTransform(),
+		Origin:    e.sprite.Origin,
 		Alpha:     e.sprite.Alpha,
 		Lift:      e.Z,
 	})

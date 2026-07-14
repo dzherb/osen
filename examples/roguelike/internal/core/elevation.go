@@ -47,18 +47,21 @@ type Elevation struct {
 	Z float64 // ground clearance of the origin (0 = on the floor)
 }
 
-// SeatSprite is the ONE place the ground-origin convention meets the art: it
-// places s so the bottom edge of its (centre-pivoted, possibly scaled) image
-// lands on the node's ground origin, then lifts it by z. Call it once at
-// construction for a body of fixed elevation, or each frame for one whose Z or
-// draw scale moves. artH is the source image height in pixels; the sprite's own
-// Scale.Y maps it to world units, so re-drawing the art at a different
-// resolution changes nothing here.
-func SeatSprite(s *engine.Sprite, artH, z float64) {
+// SeatSprite is the ONE place the ground-origin convention meets the art: origin
+// is the PIXEL of the image that stands on the node's ground point (see
+// engine.Sprite.Origin -- engine.BottomOrigin for art whose bottom edge is the
+// floor, a bit higher for art that should sink its feet into it), and z lifts
+// the drawing off that ground point. Call it once at construction for a body of
+// fixed elevation, or each frame for one whose Z moves.
+//
+// The origin does the seating, so the art's height and draw scale don't appear
+// here at all: swapping in art of another size, or squashing the sprite, keeps
+// it planted for free.
+func SeatSprite(s *engine.Sprite, origin engine.Vector2, z float64) {
 	if s == nil {
 		return // headless server: no sprite, nothing to seat
 	}
 
-	t := s.Transform()
-	t.Position.Y = -artH*t.Scale.Y/2 - z
+	s.Origin = origin
+	s.Transform().Position.Y = -z
 }

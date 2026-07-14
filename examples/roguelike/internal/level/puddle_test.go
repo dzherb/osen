@@ -17,26 +17,26 @@ func TestRippleAt(t *testing.T) {
 
 	// Centred over a 100x60 puddle: wake at the feet (cy + imgH/2 = 30+10=40).
 	sgt := engine.NewTransform()
-	x, y, ok := rippleAt(pgt, sgt, 100, 60, 20)
+	x, y, ok := rippleAt(pgt, sgt, 100, 60, 20, 10)
 	assert.True(t, ok)
 	assert.InDelta(t, 50.0, x, 1e-9)
 	assert.InDelta(t, 40.0, y, 1e-9)
 
 	// Body centre above the puddle (cy = -5) but feet in it (5): still a wake.
 	sgt.Position = engine.Vector2{Y: -35}
-	x, y, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	x, y, ok = rippleAt(pgt, sgt, 100, 60, 20, 10)
 	assert.True(t, ok)
 	assert.InDelta(t, 50.0, x, 1e-9)
 	assert.InDelta(t, 5.0, y, 1e-9)
 
 	// Feet below the puddle: no wake.
 	sgt.Position = engine.Vector2{Y: 40}
-	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20, 10)
 	assert.False(t, ok)
 
 	// Feet off to the side: no wake.
 	sgt.Position = engine.Vector2{X: 200}
-	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20)
+	_, _, ok = rippleAt(pgt, sgt, 100, 60, 20, 10)
 	assert.False(t, ok)
 }
 
@@ -100,7 +100,7 @@ func TestReflectPlace(t *testing.T) {
 	sgt := engine.NewTransform()
 	sgt.Position = engine.Vector2{X: 10, Y: 8}
 
-	cx, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 20, 0)
+	cx, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 20, 10, 0)
 
 	assert.Equal(t, 60.0, cx)
 	assert.Equal(t, 38.0, cy)
@@ -108,6 +108,11 @@ func TestReflectPlace(t *testing.T) {
 
 	// The mirror is feet-anchored: reflected centre = 2*feetY - cy, below the feet.
 	assert.Equal(t, 58.0, 2*feetY-cy)
+
+	// Art already standing on its own ground point (origin on the bottom edge,
+	// y = imgH) mirrors about that point, with no half-height to add.
+	_, cy, feetY = reflectPlace(pgt, sgt, 100, 60, 20, 20, 0)
+	assert.Equal(t, cy, feetY)
 }
 
 // Camera zoom is baked into both transforms during draw. reflectPlace must
@@ -124,7 +129,7 @@ func TestReflectPlaceZoom(t *testing.T) {
 	sgt.Scale = engine.Vector2{X: zoom, Y: zoom}             // sprite local 1 * zoom
 	sgt.Position = engine.Vector2{X: 10 * zoom, Y: 8 * zoom} // local (10,8) about origin
 
-	cx, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 20, 0)
+	cx, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 20, 10, 0)
 
 	assert.InDelta(t, 60.0, cx, 1e-9)    // 50 + 10 local, zoom removed
 	assert.InDelta(t, 38.0, cy, 1e-9)    // 30 + 8 local
@@ -139,7 +144,7 @@ func TestReflectPlaceLift(t *testing.T) {
 	pgt := engine.NewTransform()
 	sgt := engine.NewTransform()
 
-	_, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 10, 24)
+	_, cy, feetY := reflectPlace(pgt, sgt, 100, 60, 10, 5, 24)
 
 	assert.InDelta(t, cy+5+24, feetY, 1e-9) // cy + imgH/2 + lift
 }
@@ -155,7 +160,7 @@ func TestReflectPlaceFollowsPuddle(t *testing.T) {
 	sgt := engine.NewTransform()
 	sgt.Position = engine.Vector2{X: 510, Y: 308} // same +10,+8 offset, shifted world
 
-	cx, cy, _ := reflectPlace(pgt, sgt, 100, 60, 20, 0)
+	cx, cy, _ := reflectPlace(pgt, sgt, 100, 60, 20, 10, 0)
 
 	assert.InDelta(t, 60.0, cx, 1e-9)
 	assert.InDelta(t, 38.0, cy, 1e-9)

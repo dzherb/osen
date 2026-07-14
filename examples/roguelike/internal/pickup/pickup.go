@@ -281,13 +281,13 @@ func New(k Kind) *Pickup {
 	})
 	it.SetName("Pickup")
 
-	// Anchor the sprite by the bottom edge of the body square (the ground line
-	// the shadow and reflection sit on), not its centre. A downscaled sprite
-	// shorter than the body would otherwise float centred, leaving a gap beneath
-	// it -- visible under the shadow and in the puddle reflection.
+	// Stand the art on its bottom edge -- the ground line the shadow and the puddle
+	// reflection sit on. Taken from the image rather than a constant because each
+	// kind brings its own icon: art of any size stays planted (no gap beneath it),
+	// and the squash spring below scales about that same edge, so the item squashes
+	// UPWARD off the floor instead of shrinking away from it.
 	if it.sprite != nil {
-		half := float64(it.sprite.Image.Bounds().Dy()) / 2
-		it.sprite.Transform().Position = engine.Vector2{Y: float64(size)/2 - half}
+		core.SeatSprite(it.sprite, engine.BottomOrigin(it.sprite.Image), 0)
 	}
 
 	return it
@@ -351,6 +351,7 @@ func (it *Pickup) EachReflection(emit func(core.Reflection)) {
 	emit(core.Reflection{
 		Image:     it.sprite.Image,
 		Transform: it.sprite.GlobalTransform(),
+		Origin:    it.sprite.Origin,
 		Alpha:     it.sprite.Alpha,
 	})
 }
@@ -464,12 +465,6 @@ func (it *Pickup) updateSquash(dt float64) {
 	}
 
 	it.sprite.Transform().Scale = engine.Vector2{X: 1 + it.squash, Y: 1 / (1 + it.squash)}
-
-	// Re-seat after the squash: the sprite is centre-pivoted, so a squashed item
-	// would otherwise shrink away from the floor and hover over its own shadow.
-	// Seating it every frame keeps the item planted and squashing UPWARD, which is
-	// what the spring is meant to look like.
-	core.SeatSprite(it.sprite, size, 0)
 }
 
 // remoteVelocity estimates a networked pickup's speed from how far the

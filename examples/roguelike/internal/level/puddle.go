@@ -140,7 +140,7 @@ func (p *Puddle) Update(dt float64) {
 
 			ih := float64(rf.Image.Bounds().Dy())
 
-			x, y, ok := rippleAt(pgt, rf.Transform, p.w, p.h, ih)
+			x, y, ok := rippleAt(pgt, rf.Transform, p.w, p.h, ih, rf.Origin.Y)
 			if !ok {
 				return
 			}
@@ -215,8 +215,8 @@ func buildMask(img *ebiten.Image) []bool {
 // with its body above the water but its feet in it, and that should still splash.
 // Pure geometry (reuses reflectPlace), unit-tested; inside() then refines the
 // rect to the actual silhouette.
-func rippleAt(pgt, sgt engine.Transform, w, h, imgH float64) (x, y float64, ok bool) {
-	cx, _, feetY := reflectPlace(pgt, sgt, w, h, imgH, 0)
+func rippleAt(pgt, sgt engine.Transform, w, h, imgH, originY float64) (x, y float64, ok bool) {
+	cx, _, feetY := reflectPlace(pgt, sgt, w, h, imgH, originY, 0)
 	if cx < 0 || cx > w || feetY < 0 || feetY > h {
 		return 0, 0, false // the feet aren't over the puddle
 	}
@@ -247,7 +247,7 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 			ib := rf.Image.Bounds()
 			iw, ih := float64(ib.Dx()), float64(ib.Dy())
 			sgt := rf.Transform
-			cx, cy, feetY := reflectPlace(pgt, sgt, p.w, p.h, ih, rf.Lift)
+			cx, cy, feetY := reflectPlace(pgt, sgt, p.w, p.h, ih, rf.Origin.Y, rf.Lift)
 
 			// Cull entities whose mirror can't touch this puddle's silhouette (the
 			// common case with rooms full of far-off puddles): the reflection sits
@@ -262,7 +262,7 @@ func (p *Puddle) Draw(screen *ebiten.Image) {
 			// shared camera zoom during draw, so dividing cancels it -- the
 			// composite (geomFrom(pgt)) reapplies zoom once, matching the sprite.
 			op := &ebiten.DrawImageOptions{}
-			op.GeoM.Translate(-iw/2, -ih/2)
+			op.GeoM.Translate(-rf.Origin.X, -rf.Origin.Y) // same origin Sprite.Draw uses
 			op.GeoM.Scale(sgt.Scale.X/pgt.Scale.X, sgt.Scale.Y/pgt.Scale.Y)
 			op.GeoM.Rotate(sgt.Rotation - pgt.Rotation)
 			op.GeoM.Translate(cx, cy)
@@ -355,7 +355,7 @@ func (p *Puddle) addRipple(x, y float64) {
 // for things that fly. Pure geometry, unit-tested.
 func reflectPlace(
 	pgt, sgt engine.Transform,
-	bufW, bufH, imgH, lift float64,
+	bufW, bufH, imgH, originY, lift float64,
 ) (cx, cy, feetY float64) {
 	// Unapply removes the puddle's transform AND the shared camera (both sprite
 	// and puddle carry it during draw), leaving an offset from the puddle centre
@@ -364,10 +364,12 @@ func reflectPlace(
 	cx = bufW/2 + local.X
 	cy = bufH/2 + local.Y
 
-	// Sprite height in buffer-local units: strip the shared camera zoom (in
-	// pgt.Scale) so the feet line doesn't drift outward as the player zooms.
+	// The feet are the image's bottom edge, which sits (imgH - originY) px below
+	// the origin the sprite is drawn about -- 0 for art already standing on its
+	// ground point, half a height for centre-origin art. Strip the shared camera
+	// zoom (in pgt.Scale) so the line doesn't drift outward as the player zooms.
 	relScaleY := sgt.Scale.Y / pgt.Scale.Y
-	feetY = cy + imgH*relScaleY/2 + lift
+	feetY = cy + (imgH-originY)*relScaleY + lift
 
 	return cx, cy, feetY
 }
